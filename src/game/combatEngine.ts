@@ -1,0 +1,1409 @@
+import * as THREE from 'three';
+import type { FighterRig } from '../model1/fighterAssembler';
+import {
+  getRigLimbWorldPos,
+  type FighterActionState,
+  type PoseInputState,
+} from './combatPose';
+import { getFighterMoveLabel, getMoveTotalFrames, VF1_MOVES, type MoveId } from './moves';
+
+export type CpuDifficulty = 'easy' | 'normal' | 'hard' | 'human';
+export type MatchPhase = 'intro' | 'fighting' | 'round_end' | 'match_end';
+export type CombatSfxKind =
+  | 'whoosh'
+  | 'hitLight'
+  | 'hitHeavy'
+  | 'guard'
+  | 'throw'
+  | 'ko'
+  | 'ringOut'
+  | 'timeOver'
+  | 'roundStart'
+  | 'roundGo'
+  | 'victory';
+
+export interface CombatSfxEvent {
+  kind: CombatSfxKind;
+  fighterId?: string;
+  roundNumber?: number;
+  isExcellent?: boolean;
+}
+
+export interface HitSparkEvent {
+  x: number;
+  y: number;
+  z: number;
+  kind: 'hit' | 'heavy' | 'guard' | 'throw';
+}
+
+export interface FighterInput {
+  /** Move toward opponent */
+  forward: boolean;
+  /** Move away from opponent */
+  back: boolean;
+  /** Jump */
+  up: boolean;
+  /** Crouch */
+  down: boolean;
+  /** Punch held */
+  p: boolean;
+  /** Kick held */
+  k: boolean;
+  /** Guard held */
+  g: boolean;
+  /** Edge triggers (true on frame pressed) */
+  pPressed: boolean;
+  kPressed: boolean;
+  gPressed: boolean;
+  throwPressed: boolean;
+  pkPressed: boolean;
+  kgPressed: boolean;
+  dashFwdPressed: boolean;
+  backstepPressed: boolean;
+}
+
+export function createEmptyInput(): FighterInput {
+  return {
+    forward: false,
+    back: false,
+    up: false,
+    down: false,
+    p: false,
+    k: false,
+    g: false,
+    pPressed: false,
+    kPressed: false,
+    gPressed: false,
+    throwPressed: false,
+    pkPressed: false,
+    kgPressed: false,
+    dashFwdPressed: false,
+    backstepPressed: false,
+  };
+}
+
+export interface FighterState extends PoseInputState {
+  slot: 0 | 1;
+  fighterId: string;
+  name: string;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  facingYaw: number;
+  hp: number;
+  maxHp: number;
+  /** Smoothly decaying yellow/red damage trail bar value */
+  trailHp: number;
+  wins: number;
+  state: FighterActionState;
+  stateFrame: number;
+  moveId: MoveId | null;
+  moveFrame: number;
+  moveHasHit: boolean;
+  bufferedChain: MoveId | null;
+  stunFrames: number;
+  hitstunLow: boolean;
+  juggleCount: number;
+  comboCount: number;
+  comboTimer: number;
+  invulnFrames: number;
+  downHitTaken: boolean;
+  /** True once detachable headwear (Pai's hat #210 / Kage's headband #107) fell off on knockdown */
+  hatKnockedOff: boolean;
+  /** One-shot world velocity impulse [vx, vy, vz] consumed by viewer when headwear flies off */
+  hatKnockImpulse: [number, number, number] | null;
+  /** Alternating authentic ROM Victory pose variant (0 = V60 k=118 WinA, 1 = V60 k=119 WinB) */
+  victoryVariant: 0 | 1;
+  lastMoveLabel: string;
+}
+
+export interface MatchHudSnapshot {
+  phase: MatchPhase;
+  roundNumber: number;
+  roundsToWin: number;
+  timerSec: number;
+  bannerTitle: string;
+  bannerSub: string;
+  calloutP1: string;
+  calloutP2: string;
+  p1: {
+    name: string;
+    hp: number;
+    trailHp: number;
+    maxHp: number;
+    wins: number;
+    combo: number;
+    state: FighterActionState;
+    lastMove: string;
+  };
+  p2: {
+    name: string;
+    hp: number;
+    trailHp: number;
+    maxHp: number;
+    wins: number;
+    combo: number;
+    state: FighterActionState;
+    lastMove: string;
+  };
+  winnerSlot: 0 | 1 | -1;
+}
+
+// Authentic 1993 Virtua Fighter 1 physics tuning (60 Hz fixed timestep)
+const DT = 1 / 60;
+const VF1_GRAVITY = -14.8; // Iconic VF1 floaty jump & juggle arc!
+const VF1_JUMP_VY = 7.5;
+const WALK_FWD_SPEED = 2.65;
+const WALK_BACK_SPEED = 2.05;
+const DASH_FWD_SPEED = 5.4;
+const BACKSTEP_SPEED = 4.6;
+const MIN_SEPARATION = 0.72;
+const MAX_HP = 160;
+const ROUND_TIME_FRAMES = 30 * 60; // Classic VF1 30-second arcade timer!
+const ROUNDS_TO_WIN = 2;
+
+// Scratch vectors for zero-allocation 3D collision tests
+const _limbPos = new THREE.Vector3();
+const _hurtHead = new THREE.Vector3();
+const _hurtTorso = new THREE.Vector3();
+const _hurtPelvis = new THREE.Vector3();
+
+function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterState {
+  return {
+    slot,
+    fighterId,
+    name,
+    x: slot === 0 ? -1.15 : 1.15,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    facingYaw: slot === 0 ? Math.PI * 0.5 : -Math.PI * 0.5,
+    hp: MAX_HP,
+    maxHp: MAX_HP,
+    trailHp: MAX_HP,
+    wins: 0,
+    state: 'idle',
+    stateFrame: 0,
+    moveId: null,
+    moveFrame: 0,
+    moveHasHit: false,
+    bufferedChain: null,
+    stunFrames: 0,
+    hitstunLow: false,
+    juggleCount: 0,
+    comboCount: 0,
+    comboTimer: 0,
+    invulnFrames: 0,
+    downHitTaken: false,
+    hatKnockedOff: false,
+    hatKnockImpulse: null,
+    victoryVariant: 0,
+    lastMoveLabel: '',
+  };
+}
+
+export class Vf1CombatEngine {
+  public p1: FighterState;
+  public p2: FighterState;
+  public phase: MatchPhase = 'intro';
+  public phaseFrame = 0;
+  public roundNumber = 1;
+  public timerFrames = ROUND_TIME_FRAMES;
+  public hitstopFrames = 0;
+  public slowMoCounter = 0;
+  public ringHalfExtent = 3.72;
+  public ringOutEnabled = true;
+  public difficulty: CpuDifficulty = 'normal';
+
+  public bannerTitle = 'ROUND 1';
+  public bannerSub = 'READY...';
+  public calloutP1 = '';
+  public calloutP2 = '';
+  public calloutTimerP1 = 0;
+  public calloutTimerP2 = 0;
+  public winnerSlot: 0 | 1 | -1 = -1;
+  public cameraShake = 0;
+
+  public sfxQueue: CombatSfxEvent[] = [];
+  public sparkQueue: HitSparkEvent[] = [];
+
+  // CPU AI internal timer state
+  private aiDecisionCooldown = 0;
+  private aiAction: 'idle' | 'approach' | 'retreat' | 'guard' | 'crouch_guard' = 'idle';
+  private aiActionTimer = 0;
+  private aiInput: FighterInput = createEmptyInput();
+
+  private roundWinnerSlot: 0 | 1 | -1 = -1;
+  private roundVictoryTriggered = false;
+
+  constructor(p1Name = 'AKIRA', p2Name = 'DURAL') {
+    this.p1 = createFighter(0, p1Name, 'akira');
+    this.p2 = createFighter(1, p2Name, 'dural');
+    this.resetMatch(p1Name, p2Name, 'akira', 'dural');
+  }
+
+  public setRingBounds(hasStageRing: boolean): void {
+    this.ringOutEnabled = hasStageRing;
+    this.ringHalfExtent = hasStageRing ? 3.72 : 4.5;
+  }
+
+  public setDifficulty(diff: CpuDifficulty): void {
+    this.difficulty = diff;
+  }
+
+  public resetMatch(p1Name?: string, p2Name?: string, p1Id?: string, p2Id?: string): void {
+    if (p1Name) this.p1.name = p1Name;
+    if (p2Name) this.p2.name = p2Name;
+    if (p1Id) this.p1.fighterId = p1Id;
+    if (p2Id) this.p2.fighterId = p2Id;
+    this.p1.wins = 0;
+    this.p2.wins = 0;
+    this.roundNumber = 1;
+    this.winnerSlot = -1;
+    this.startRound();
+  }
+
+  public startRound(): void {
+    const resetF = (f: FighterState, slot: 0 | 1) => {
+      f.x = slot === 0 ? -1.15 : 1.15;
+      f.y = 0;
+      f.z = 0;
+      f.vx = 0;
+      f.vy = 0;
+      f.vz = 0;
+      f.facingYaw = slot === 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+      f.hp = MAX_HP;
+      f.trailHp = MAX_HP;
+      f.state = 'idle';
+      f.stateFrame = 0;
+      f.moveId = null;
+      f.moveFrame = 0;
+      f.moveHasHit = false;
+      f.bufferedChain = null;
+      f.stunFrames = 0;
+      f.hitstunLow = false;
+      f.juggleCount = 0;
+      f.comboCount = 0;
+      f.comboTimer = 0;
+      f.invulnFrames = 0;
+      f.downHitTaken = false;
+      f.hatKnockedOff = false;
+      f.hatKnockImpulse = null;
+      f.lastMoveLabel = '';
+    };
+    resetF(this.p1, 0);
+    resetF(this.p2, 1);
+
+    this.phase = 'intro';
+    this.phaseFrame = 0;
+    this.roundWinnerSlot = -1;
+    this.roundVictoryTriggered = false;
+    this.timerFrames = ROUND_TIME_FRAMES;
+    this.hitstopFrames = 0;
+    this.slowMoCounter = 0;
+    this.bannerTitle = `ROUND ${this.roundNumber}`;
+    this.bannerSub = 'READY...';
+    this.calloutP1 = '';
+    this.calloutP2 = '';
+    this.calloutTimerP1 = 0;
+    this.calloutTimerP2 = 0;
+    this.cameraShake = 0;
+    this.sfxQueue.push({ kind: 'roundStart', roundNumber: this.roundNumber });
+  }
+
+  public consumeSfx(): CombatSfxEvent[] {
+    if (this.sfxQueue.length === 0) return [];
+    const out = this.sfxQueue.slice();
+    this.sfxQueue.length = 0;
+    return out;
+  }
+
+  public consumeSparks(): HitSparkEvent[] {
+    if (this.sparkQueue.length === 0) return [];
+    const out = this.sparkQueue.slice();
+    this.sparkQueue.length = 0;
+    return out;
+  }
+
+  /**
+   * Advance the deterministic 60 Hz VF1 combat simulation by 1 frame.
+   */
+  public step(
+    p1Input: FighterInput,
+    p2HumanInput: FighterInput | null,
+    p1Rig: FighterRig | null,
+    p2Rig: FighterRig | null
+  ): void {
+    // Decay camera shake and damage trail bars every frame
+    this.cameraShake *= 0.84;
+    if (this.cameraShake < 0.002) this.cameraShake = 0;
+
+    for (const f of [this.p1, this.p2]) {
+      if (f.trailHp > f.hp) {
+        f.trailHp = Math.max(f.hp, f.trailHp - 1.15);
+      } else {
+        f.trailHp = f.hp;
+      }
+      if (f.comboTimer > 0) {
+        f.comboTimer--;
+        if (f.comboTimer === 0) f.comboCount = 0;
+      }
+      if (f.invulnFrames > 0) f.invulnFrames--;
+    }
+
+    if (this.calloutTimerP1 > 0 && --this.calloutTimerP1 === 0) this.calloutP1 = '';
+    if (this.calloutTimerP2 > 0 && --this.calloutTimerP2 === 0) this.calloutP2 = '';
+
+    // Dramatic slow-motion on K.O. / Ring Out finish!
+    if (this.phase === 'round_end' && this.phaseFrame < 48) {
+      this.slowMoCounter++;
+      if ((this.slowMoCounter & 1) === 1) {
+        this.phaseFrame++;
+        return;
+      }
+    }
+
+    // Impact Hitstop freeze
+    if (this.hitstopFrames > 0) {
+      this.hitstopFrames--;
+      return;
+    }
+
+    this.phaseFrame++;
+
+    if (this.phase === 'intro') {
+      if (this.phaseFrame === 42) {
+        this.bannerTitle = 'GO!';
+        this.bannerSub = 'FIGHT!';
+        this.sfxQueue.push({ kind: 'roundGo' });
+      } else if (this.phaseFrame >= 66) {
+        this.phase = 'fighting';
+        this.phaseFrame = 0;
+        this.bannerTitle = '';
+        this.bannerSub = '';
+      }
+      this.updateFacing(this.p1, this.p2);
+      this.updateFacing(this.p2, this.p1);
+      return;
+    }
+
+    if (this.phase === 'round_end') {
+      // Keep physics running so KO / Ring-Out tumble completes cleanly!
+      this.stepFighterPhysicsOnly(this.p1);
+      this.stepFighterPhysicsOnly(this.p2);
+
+      // Right after KO slow-mo finishes, trigger authentic Victory pose + Per-Fighter ROM Victory Voice!
+      if (!this.roundVictoryTriggered && this.phaseFrame >= 48 && this.roundWinnerSlot !== -1) {
+        this.roundVictoryTriggered = true;
+        const roundWinner = this.roundWinnerSlot === 0 ? this.p1 : this.p2;
+        roundWinner.state = 'victory';
+        roundWinner.stateFrame = 0;
+        roundWinner.victoryVariant = ((this.roundNumber - 1) & 1) as 0 | 1;
+        roundWinner.vx = 0;
+        roundWinner.vz = 0;
+        this.sfxQueue.push({ kind: 'victory', fighterId: roundWinner.fighterId });
+      }
+
+      if (this.phaseFrame >= 175) {
+        if (this.p1.wins >= ROUNDS_TO_WIN || this.p2.wins >= ROUNDS_TO_WIN) {
+          this.phase = 'match_end';
+          this.phaseFrame = 0;
+          const winner = this.p1.wins >= ROUNDS_TO_WIN ? this.p1 : this.p2;
+          this.winnerSlot = winner.slot;
+          this.bannerTitle = `${winner.name} WINS!`;
+          this.bannerSub = 'PRESS ENTER OR REMATCH';
+          if (winner.state !== 'victory') {
+            winner.state = 'victory';
+            winner.stateFrame = 0;
+            this.sfxQueue.push({ kind: 'victory', fighterId: winner.fighterId });
+          }
+        } else {
+          this.roundNumber++;
+          this.startRound();
+        }
+      }
+      return;
+    }
+
+    if (this.phase === 'match_end') {
+      this.p1.stateFrame++;
+      this.p2.stateFrame++;
+      this.stepFighterPhysicsOnly(this.p1);
+      this.stepFighterPhysicsOnly(this.p2);
+      return;
+    }
+
+    // === ACTIVE FIGHTING PHASE ===
+    if (this.timerFrames > 0) {
+      this.timerFrames--;
+      if (this.timerFrames === 0) {
+        this.resolveTimeOver();
+        return;
+      }
+    }
+
+    // Generate CPU AI input if not 2P Human
+    const p2Input =
+      this.difficulty === 'human' && p2HumanInput
+        ? p2HumanInput
+        : this.computeCpuInput(this.p2, this.p1);
+
+    // Step fighter state machines & movement
+    this.stepFighter(this.p1, this.p2, p1Input);
+    this.stepFighter(this.p2, this.p1, p2Input);
+
+    // Pushbox separation & ring boundaries
+    this.resolveBodyCollision();
+    this.checkRingOut();
+    if (this.phase !== 'fighting') return;
+
+    // Update facing toward opponent when grounded & mobile
+    this.updateFacing(this.p1, this.p2);
+    this.updateFacing(this.p2, this.p1);
+
+    // Sync Three.js rig transforms temporarily for exact 3D joint hitbox queries
+    if (p1Rig) {
+      p1Rig.root.position.set(this.p1.x, this.p1.y, this.p1.z);
+      p1Rig.root.rotation.y = this.p1.facingYaw;
+      p1Rig.root.updateMatrixWorld(true);
+    }
+    if (p2Rig) {
+      p2Rig.root.position.set(this.p2.x, this.p2.y, this.p2.z);
+      p2Rig.root.rotation.y = this.p2.facingYaw;
+      p2Rig.root.updateMatrixWorld(true);
+    }
+
+    // 3D Skeleton Hitbox vs Hurtbox detection!
+    this.checkAttackHit(this.p1, this.p2, p1Rig, p2Rig);
+    if (this.phase === 'fighting') {
+      this.checkAttackHit(this.p2, this.p1, p2Rig, p1Rig);
+    }
+  }
+
+  private updateFacing(me: FighterState, opp: FighterState): void {
+    if (
+      me.state === 'idle' ||
+      me.state === 'walk_fwd' ||
+      me.state === 'walk_back' ||
+      me.state === 'crouch' ||
+      me.state === 'guard_high' ||
+      me.state === 'guard_low'
+    ) {
+      const dx = opp.x - me.x;
+      const dz = opp.z - me.z;
+      if (dx * dx + dz * dz > 0.002) {
+        me.facingYaw = Math.atan2(dx, dz);
+      }
+    }
+  }
+
+  private stepFighter(f: FighterState, opp: FighterState, inp: FighterInput): void {
+    f.stateFrame++;
+
+    const fwdX = Math.sin(f.facingYaw);
+    const fwdZ = Math.cos(f.facingYaw);
+
+    // Airborne states: jump, juggle, or air attack
+    if (f.y > 0 || f.vy > 0 || f.state === 'jump' || f.state === 'juggle') {
+      if (f.state === 'jump') {
+        if (inp.kPressed) {
+          this.startAttack(f, 'jk');
+        } else if (inp.pPressed) {
+          this.startAttack(f, 'jp');
+        }
+      } else if (f.state === 'attack' && f.moveId) {
+        f.moveFrame++;
+        const spec = VF1_MOVES[f.moveId];
+        if (f.moveFrame >= getMoveTotalFrames(spec)) {
+          f.state = 'jump';
+          f.moveId = null;
+          f.stateFrame = 0;
+        }
+      }
+
+      // Apply VF1 floaty gravity
+      f.vy += VF1_GRAVITY * DT;
+      f.x += f.vx * DT;
+      f.y += f.vy * DT;
+      f.z += f.vz * DT;
+
+      if (f.y <= 0 && f.vy <= 0) {
+        f.y = 0;
+        f.vy = 0;
+        if (f.state === 'juggle') {
+          // Land on back -> knockdown (vulnerable to VF1 Down Attack!)
+          f.state = 'knockdown';
+          f.stateFrame = 0;
+          f.downHitTaken = false;
+          // Knockdown drops Pai's hat (#210) and Kage's headband (#107) cleanly upon hitting the ring floor!
+          this.dropHeadgearOnKnockdown(f, f.vx * 0.45, 3.4, f.vz * 0.45);
+          f.vx *= 0.35;
+          f.vz *= 0.35;
+          f.juggleCount = 0;
+          this.cameraShake = Math.max(this.cameraShake, 0.06);
+          this.sfxQueue.push({ kind: 'hitLight' });
+        } else {
+          f.state = 'idle';
+          f.moveId = null;
+          f.stateFrame = 0;
+          f.vx = 0;
+          f.vz = 0;
+        }
+      }
+      return;
+    }
+
+    // Grounded locked states
+    if (f.state === 'hitstun') {
+      f.x += f.vx * DT;
+      f.z += f.vz * DT;
+      f.vx *= 0.82;
+      f.vz *= 0.82;
+      f.stunFrames--;
+      if (f.stunFrames <= 0) {
+        f.state = 'idle';
+        f.stateFrame = 0;
+        f.vx = 0;
+        f.vz = 0;
+      }
+      return;
+    }
+
+    if (f.state === 'knockdown') {
+      f.x += f.vx * DT;
+      f.z += f.vz * DT;
+      f.vx *= 0.82;
+      f.vz *= 0.82;
+      if (f.stateFrame >= 52) {
+        f.state = 'getup';
+        f.stateFrame = 0;
+        f.invulnFrames = 18;
+      }
+      return;
+    }
+
+    if (f.state === 'getup') {
+      if (f.stateFrame >= 22) {
+        f.state = 'idle';
+        f.stateFrame = 0;
+      }
+      return;
+    }
+
+    if (f.state === 'dash_fwd') {
+      f.x += f.vx * DT;
+      f.z += f.vz * DT;
+      f.vx *= 0.92;
+      f.vz *= 0.92;
+      if (inp.throwPressed) {
+        this.startAttack(f, 'throw');
+        return;
+      }
+      if (inp.pkPressed) {
+        this.startAttack(f, 'sigPK');
+        return;
+      }
+      if (inp.kgPressed) {
+        this.startAttack(f, 'sigKG');
+        return;
+      }
+      if (inp.pPressed) {
+        this.startAttack(f, 'dashP');
+        return;
+      }
+      if (inp.kPressed) {
+        this.startAttack(f, 'fk');
+        return;
+      }
+      if (f.stateFrame >= 14) {
+        f.state = 'idle';
+        f.stateFrame = 0;
+      }
+      return;
+    }
+
+    if (f.state === 'backstep') {
+      f.x += f.vx * DT;
+      f.z += f.vz * DT;
+      f.vx *= 0.89;
+      f.vz *= 0.89;
+      if (f.stateFrame >= 15) {
+        f.state = 'idle';
+        f.stateFrame = 0;
+      }
+      return;
+    }
+
+    if (f.state === 'attack' && f.moveId) {
+      f.moveFrame++;
+      const spec = VF1_MOVES[f.moveId];
+
+      // 4-frame VF1 simultaneous chord-cancel window!
+      // When pressing P+G (or P+K / K+G) together on keyboard, one key often arrives 1-3 frames early;
+      // allow cancelling early startup of basic P/K moves into Throw / P+K / K+G cleanly!
+      if (
+        f.moveFrame <= 4 &&
+        (f.moveId === 'p1' ||
+          f.moveId === 'fp' ||
+          f.moveId === 'bp' ||
+          f.moveId === 'cp' ||
+          f.moveId === 'k' ||
+          f.moveId === 'fk' ||
+          f.moveId === 'bk' ||
+          f.moveId === 'ck')
+      ) {
+        if (inp.throwPressed || (inp.p && inp.g)) {
+          this.startAttack(f, 'throw');
+          return;
+        }
+        if (inp.pkPressed || (inp.p && inp.k)) {
+          this.startAttack(f, 'sigPK');
+          return;
+        }
+        if (inp.kgPressed || (inp.k && inp.g)) {
+          this.startAttack(f, 'sigKG');
+          return;
+        }
+      }
+
+      // Responsive VF1 arcade combo buffering (P-P, P-P-P, P-P-P-K, P-P-K, P-K, K-K!)
+      if (spec.chainWindowStart !== undefined && f.moveFrame >= 3) {
+        if (inp.pPressed && spec.nextChainP) {
+          f.bufferedChain = spec.nextChainP;
+        } else if (inp.kPressed && spec.nextChainK) {
+          f.bufferedChain = spec.nextChainK;
+        }
+      }
+
+      // Transition into chained follow-up smoothly right after active frames!
+      if (f.bufferedChain && f.moveFrame >= spec.startup + spec.active) {
+        const nextMove = f.bufferedChain;
+        this.startAttack(f, nextMove);
+        return;
+      }
+
+      // Forward lunge during startup & active
+      if (f.moveFrame <= spec.startup + spec.active && spec.lungeSpeed > 0) {
+        const lunge = spec.lungeSpeed * (1 - f.moveFrame / (spec.startup + spec.active + 4));
+        f.x += fwdX * lunge * DT;
+        f.z += fwdZ * lunge * DT;
+      }
+
+      if (f.moveFrame >= getMoveTotalFrames(spec)) {
+        f.state = 'idle';
+        f.moveId = null;
+        f.stateFrame = 0;
+      }
+      return;
+    }
+
+    // === FREE NEUTRAL / WALK / CROUCH / GUARD STATES ===
+    // 0. Check VF1 Down Attacks (追い討ち) when opponent is knocked down on the ring!
+    if (opp.state === 'knockdown' && !opp.downHitTaken) {
+      const distToDown = Math.hypot(opp.x - f.x, opp.z - f.z);
+      if (inp.pPressed && inp.up && distToDown < 3.4) {
+        this.startPounceAttack(f, opp);
+        return;
+      }
+      if (inp.pPressed && (inp.down || distToDown < 1.65)) {
+        this.startAttack(f, 'lowDown');
+        return;
+      }
+    }
+
+    // 1. Check Throw (P+G simultaneous or Throw button)
+    if (inp.throwPressed || (inp.pPressed && inp.g) || (inp.gPressed && inp.p)) {
+      this.startAttack(f, 'throw');
+      return;
+    }
+
+    // 1b. Check VF1 Signature 2-Button Specials (P+K / K+G)
+    if (inp.pkPressed) {
+      this.startAttack(f, 'sigPK');
+      return;
+    }
+    if (inp.kgPressed) {
+      this.startAttack(f, 'sigKG');
+      return;
+    }
+
+    // 2. Check Attacks (P / K + Directional Signature Moves)
+    if (inp.pPressed) {
+      if (inp.down) this.startAttack(f, 'cp');
+      else if (inp.forward) this.startAttack(f, 'fp');
+      else if (inp.back) this.startAttack(f, 'bp');
+      else this.startAttack(f, 'p1');
+      return;
+    }
+
+    if (inp.kPressed) {
+      if (inp.down) this.startAttack(f, 'ck');
+      else if (inp.forward) this.startAttack(f, 'fk');
+      else if (inp.back) this.startAttack(f, 'bk');
+      else this.startAttack(f, 'k');
+      return;
+    }
+
+    // 3. Guard (G)
+    if (inp.g) {
+      f.vx = 0;
+      f.vz = 0;
+      f.state = inp.down ? 'guard_low' : 'guard_high';
+      return;
+    }
+
+    // 4. Jump (Up) — iconic VF1 high jump!
+    if (inp.up) {
+      f.state = 'jump';
+      f.stateFrame = 0;
+      f.vy = VF1_JUMP_VY;
+      const horiz = inp.forward ? 2.85 : inp.back ? -2.25 : 0;
+      f.vx = fwdX * horiz;
+      f.vz = fwdZ * horiz;
+      this.sfxQueue.push({ kind: 'whoosh' });
+      return;
+    }
+
+    // 5. Dash / Backstep
+    if (inp.dashFwdPressed) {
+      f.state = 'dash_fwd';
+      f.stateFrame = 0;
+      f.vx = fwdX * DASH_FWD_SPEED;
+      f.vz = fwdZ * DASH_FWD_SPEED;
+      return;
+    }
+    if (inp.backstepPressed) {
+      f.state = 'backstep';
+      f.stateFrame = 0;
+      f.vx = -fwdX * BACKSTEP_SPEED;
+      f.vz = -fwdZ * BACKSTEP_SPEED;
+      return;
+    }
+
+    // 6. Crouch
+    if (inp.down) {
+      f.vx = 0;
+      f.vz = 0;
+      f.state = 'crouch';
+      return;
+    }
+
+    // 7. Walk Forward / Back (with subtle 3D lateral pivot when very close!)
+    if (inp.forward) {
+      f.state = 'walk_fwd';
+      f.vx = fwdX * WALK_FWD_SPEED;
+      f.vz = fwdZ * WALK_FWD_SPEED;
+      f.x += f.vx * DT;
+      f.z += f.vz * DT;
+      return;
+    }
+
+    if (inp.back) {
+      f.state = 'walk_back';
+      f.vx = -fwdX * WALK_BACK_SPEED;
+      f.vz = -fwdZ * WALK_BACK_SPEED;
+      f.x += f.vx * DT;
+      f.z += f.vz * DT;
+      return;
+    }
+
+    // 8. Idle
+    f.vx = 0;
+    f.vz = 0;
+    if (f.state !== 'idle') {
+      f.state = 'idle';
+      f.stateFrame = 0;
+    }
+    void opp;
+  }
+
+  private stepFighterPhysicsOnly(f: FighterState): void {
+    f.stateFrame++;
+    if (f.state === 'ringout') {
+      f.vy += VF1_GRAVITY * 1.15 * DT;
+      f.x += f.vx * DT;
+      f.y += f.vy * DT;
+      f.z += f.vz * DT;
+      if (f.y < -6.5) {
+        f.y = -6.5;
+        f.vy = 0;
+        f.vx *= 0.85;
+        f.vz *= 0.85;
+      }
+      return;
+    }
+    if (f.y > 0 || f.vy !== 0) {
+      f.vy += VF1_GRAVITY * DT;
+      f.x += f.vx * DT;
+      f.y += f.vy * DT;
+      f.z += f.vz * DT;
+      if (f.y <= 0) {
+        f.y = 0;
+        f.vy = 0;
+        f.vx *= 0.35;
+        f.vz *= 0.35;
+        if (f.hp <= 0) f.state = 'ko';
+      }
+    } else {
+      f.x += f.vx * DT;
+      f.z += f.vz * DT;
+      f.vx *= 0.82;
+      f.vz *= 0.82;
+    }
+  }
+
+  private startAttack(f: FighterState, moveId: MoveId): void {
+    f.state = 'attack';
+    f.stateFrame = 0;
+    f.moveId = moveId;
+    f.moveFrame = 0;
+    f.moveHasHit = false;
+    f.bufferedChain = null;
+    f.lastMoveLabel = getFighterMoveLabel(f.fighterId, moveId);
+    this.sfxQueue.push({ kind: 'whoosh' });
+  }
+
+  /** Authentic 1993 VF1 Leaping Down Attack (↑+P Pounce onto knocked-down opponent!) */
+  private startPounceAttack(f: FighterState, opp: FighterState): void {
+    this.startAttack(f, 'pounce');
+    const dx = opp.x - f.x;
+    const dz = opp.z - f.z;
+    const flightTime = 0.44;
+    f.vy = 5.4;
+    f.y = 0.08;
+    f.vx = Math.max(-5.5, Math.min(5.5, dx / flightTime));
+    f.vz = Math.max(-5.5, Math.min(5.5, dz / flightTime));
+    f.facingYaw = Math.atan2(dx, dz);
+  }
+
+  private resolveBodyCollision(): void {
+    // Allow jumping over opponent cleanly
+    if (Math.abs(this.p1.y - this.p2.y) > 0.95) return;
+
+    const dx = this.p2.x - this.p1.x;
+    const dz = this.p2.z - this.p1.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < MIN_SEPARATION) {
+      const nx = dist > 0.001 ? dx / dist : 1;
+      const nz = dist > 0.001 ? dz / dist : 0;
+      const push = (MIN_SEPARATION - dist) * 0.52;
+      this.p1.x -= nx * push;
+      this.p1.z -= nz * push;
+      this.p2.x += nx * push;
+      this.p2.z += nz * push;
+    }
+  }
+
+  private checkRingOut(): void {
+    const lim = this.ringHalfExtent;
+    if (!this.ringOutEnabled) {
+      // Soft invisible wall when no stage ring is loaded
+      for (const f of [this.p1, this.p2]) {
+        f.x = Math.max(-lim, Math.min(lim, f.x));
+        f.z = Math.max(-lim, Math.min(lim, f.z));
+      }
+      return;
+    }
+
+    for (const [loser, winner] of [
+      [this.p1, this.p2],
+      [this.p2, this.p1],
+    ] as const) {
+      if (Math.abs(loser.x) > lim || Math.abs(loser.z) > lim) {
+        loser.state = 'ringout';
+        loser.stateFrame = 0;
+        // Propel outward off the stone platform edge
+        const outX = Math.abs(loser.x) > lim ? Math.sign(loser.x) * 2.4 : loser.vx * 0.6;
+        const outZ = Math.abs(loser.z) > lim ? Math.sign(loser.z) * 2.4 : loser.vz * 0.6;
+        loser.vx = outX;
+        loser.vz = outZ;
+        loser.vy = Math.max(loser.vy, 2.2);
+
+        winner.wins++;
+        this.roundWinnerSlot = winner.slot;
+        this.roundVictoryTriggered = false;
+        this.phase = 'round_end';
+        this.phaseFrame = 0;
+        this.bannerTitle = 'RING OUT!';
+        this.bannerSub = `${winner.name} TAKES ROUND ${this.roundNumber}`;
+        this.cameraShake = 0.14;
+        this.sfxQueue.push({ kind: 'ringOut' });
+        return;
+      }
+    }
+  }
+
+  private checkAttackHit(
+    att: FighterState,
+    def: FighterState,
+    attRig: FighterRig | null,
+    defRig: FighterRig | null
+  ): void {
+    if (att.state !== 'attack' || !att.moveId || att.moveHasHit) return;
+    if (def.invulnFrames > 0 || def.state === 'ko' || def.state === 'ringout') {
+      return;
+    }
+
+    const spec = VF1_MOVES[att.moveId];
+    if (att.moveFrame < spec.startup || att.moveFrame >= spec.startup + spec.active) {
+      return;
+    }
+
+    // Handle VF1 Down Attacks (Pounce / Ground Strike) against knocked-down opponents!
+    if (def.state === 'knockdown') {
+      if (!spec.hitsDowned || def.downHitTaken) return;
+      const distDown = Math.hypot(def.x - att.x, def.z - att.z);
+      const maxDownReach = spec.isPounce ? 1.15 : 1.55;
+      if (distDown > maxDownReach || (spec.isPounce && att.y > 0.72)) return;
+
+      att.moveHasHit = true;
+      def.downHitTaken = true;
+      def.hp = Math.max(0, def.hp - spec.damage);
+      att.comboCount++;
+      att.comboTimer = 55;
+      if (att.slot === 0) {
+        this.calloutP1 = 'DOWN ATTACK!';
+        this.calloutTimerP1 = 55;
+      } else {
+        this.calloutP2 = 'DOWN ATTACK!';
+        this.calloutTimerP2 = 55;
+      }
+      this.hitstopFrames = spec.hitstop;
+      this.cameraShake = 0.12;
+      if (def.hp <= 0) {
+        this.triggerKo(att, def);
+      } else {
+        this.sfxQueue.push({ kind: 'hitHeavy' });
+      }
+      return;
+    }
+    if (spec.hitsDowned && !spec.isPounce) {
+      // Allow lowDown to still hit standing low if opponent stood up
+    } else if (spec.isPounce) {
+      return;
+    }
+
+    // Throws connect against any grounded standing/crouching/guarding opponent at close range (P+G!)
+    if (spec.isThrow) {
+      if (def.y > 0.25) return;
+      const dist = Math.hypot(def.x - att.x, def.z - att.z);
+      if (dist > 1.55) return;
+
+      att.moveHasHit = true;
+      this.applyThrowImpact(att, def);
+      return;
+    }
+
+    // High attacks whiff cleanly over crouching opponents (classic VF1 ducking!)
+    const defCrouching =
+      def.state === 'crouch' ||
+      def.state === 'guard_low' ||
+      (def.state === 'attack' && (def.moveId === 'cp' || def.moveId === 'ck'));
+    if (spec.hitLevel === 'high' && defCrouching && def.y <= 0.05) {
+      return;
+    }
+
+    // 1. Obtain attacker's active limb 3D world position from the real ROM skeleton!
+    if (attRig) {
+      getRigLimbWorldPos(attRig, spec.activeLimb, spec.reachOffset, att.facingYaw, _limbPos);
+    } else {
+      const fx = Math.sin(att.facingYaw);
+      const fz = Math.cos(att.facingYaw);
+      const limbY = spec.hitLevel === 'low' ? 0.35 : spec.hitLevel === 'high' ? 1.4 : 1.0;
+      _limbPos.set(att.x + fx * 0.9, att.y + limbY, att.z + fz * 0.9);
+    }
+
+    // 2. Obtain defender's 3D hurtbox spheres (Head, Torso, Pelvis) from real ROM skeleton!
+    if (defRig) {
+      defRig.joints.head.getWorldPosition(_hurtHead);
+      defRig.joints.torso.getWorldPosition(_hurtTorso);
+      defRig.joints.pelvis.getWorldPosition(_hurtPelvis);
+    } else {
+      const crouchOff = defCrouching ? -0.42 : 0;
+      _hurtHead.set(def.x, def.y + 1.55 + crouchOff, def.z);
+      _hurtTorso.set(def.x, def.y + 1.15 + crouchOff, def.z);
+      _hurtPelvis.set(def.x, def.y + 0.78 + crouchOff * 0.6, def.z);
+    }
+
+    const rHit = spec.hitRadius;
+    const hitHead = _limbPos.distanceTo(_hurtHead) < rHit + 0.24;
+    const hitTorso = _limbPos.distanceTo(_hurtTorso) < rHit + 0.32;
+    const hitPelvis = _limbPos.distanceTo(_hurtPelvis) < rHit + 0.32;
+
+    // For low sweeps, also allow hitting shin/ankle height near defender's horizontal radius
+    const horizDist = Math.hypot(_limbPos.x - def.x, _limbPos.z - def.z);
+    const hitLowSweep =
+      spec.hitLevel === 'low' && def.y < 0.35 && horizDist < rHit + 0.42;
+
+    if (!hitHead && !hitTorso && !hitPelvis && !hitLowSweep) return;
+
+    att.moveHasHit = true;
+
+    // Check Guard rules:
+    // - Standing Guard (guard_high) blocks HIGH & MID (fails vs LOW)
+    // - Crouching Guard (guard_low) blocks LOW (fails vs MID; HIGH already whiffed)
+    const blocked =
+      def.y <= 0.05 &&
+      ((def.state === 'guard_high' && (spec.hitLevel === 'high' || spec.hitLevel === 'mid')) ||
+        (def.state === 'guard_low' && spec.hitLevel === 'low'));
+
+    const pushDirX = Math.sin(att.facingYaw);
+    const pushDirZ = Math.cos(att.facingYaw);
+
+    if (blocked) {
+      def.vx = pushDirX * spec.blockPush;
+      def.vz = pushDirZ * spec.blockPush;
+      def.stunFrames = spec.blockstun;
+      this.hitstopFrames = Math.max(3, Math.floor(spec.hitstop * 0.7));
+      this.cameraShake = Math.max(this.cameraShake, 0.025);
+      this.sparkQueue.push({
+        x: _limbPos.x,
+        y: _limbPos.y,
+        z: _limbPos.z,
+        kind: 'guard',
+      });
+      this.sfxQueue.push({ kind: 'guard' });
+      return;
+    }
+
+    // === CLEAN HIT! ===
+    const isCounter = def.state === 'attack' && def.moveFrame < 14;
+    const isAirJuggle = def.y > 0.12 || def.state === 'juggle';
+
+    let dmg = spec.damage;
+    if (isCounter) dmg = Math.round(dmg * 1.25);
+    if (isAirJuggle) {
+      // VF1 juggle scaling
+      dmg = Math.max(5, Math.round(dmg * Math.pow(0.82, def.juggleCount)));
+    }
+
+    def.hp = Math.max(0, def.hp - dmg);
+    att.comboCount++;
+    att.comboTimer = 55;
+
+    // Callouts (COUNTER / COMBO!)
+    const callout =
+      att.comboCount >= 2
+        ? `${att.comboCount} HIT COMBO!`
+        : isCounter
+          ? 'COUNTER HIT!'
+          : '';
+    if (callout) {
+      if (att.slot === 0) {
+        this.calloutP1 = callout;
+        this.calloutTimerP1 = 54;
+      } else {
+        this.calloutP2 = callout;
+        this.calloutTimerP2 = 54;
+      }
+    }
+
+    this.hitstopFrames = spec.hitstop + (isCounter ? 2 : 0);
+    this.cameraShake = Math.max(this.cameraShake, spec.sfxHeavy || isCounter ? 0.095 : 0.045);
+
+    this.sparkQueue.push({
+      x: _limbPos.x,
+      y: _limbPos.y,
+      z: _limbPos.z,
+      kind: spec.sfxHeavy || isCounter ? 'heavy' : 'hit',
+    });
+
+    // K.O. check! (Pai's hat / Kage's headband falls off on Knockdown / Throw / KO — NOT on standing hits!)
+    if (def.hp <= 0) {
+      def.state = 'juggle';
+      def.stateFrame = 0;
+      def.vx = pushDirX * Math.max(4.5, spec.knockback * 1.1);
+      def.vz = pushDirZ * Math.max(4.5, spec.knockback * 1.1);
+      def.vy = Math.max(4.2, spec.launchY);
+      this.dropHeadgearOnKnockdown(def, pushDirX * 3.0, 5.0, pushDirZ * 3.0);
+      this.triggerKo(att, def);
+      return;
+    }
+
+    this.sfxQueue.push({ kind: spec.sfxHeavy || isCounter ? 'hitHeavy' : 'hitLight' });
+
+    // Apply launch / juggle / sweep / grounded hitstun
+    const shouldLaunch =
+      spec.launchY > 0 || isAirJuggle || spec.isSweep;
+
+    if (shouldLaunch) {
+      def.state = 'juggle';
+      def.stateFrame = 0;
+      def.juggleCount = isAirJuggle ? def.juggleCount + 1 : 1;
+      const launchScale = isAirJuggle ? Math.max(0.55, 1 - def.juggleCount * 0.14) : 1.0;
+      def.vy = Math.max(3.6, spec.launchY > 0 ? spec.launchY : 4.8) * launchScale;
+      def.vx = pushDirX * spec.knockback * (isAirJuggle ? 0.75 : 0.9);
+      def.vz = pushDirZ * spec.knockback * (isAirJuggle ? 0.75 : 0.9);
+      if (def.y < 0.08) def.y = 0.08;
+    } else {
+      def.state = 'hitstun';
+      def.stateFrame = 0;
+      def.stunFrames = spec.hitstun + (isCounter ? 4 : 0);
+      def.hitstunLow = spec.hitLevel === 'low';
+      def.vx = pushDirX * spec.knockback;
+      def.vz = pushDirZ * spec.knockback;
+    }
+  }
+
+  private applyThrowImpact(att: FighterState, def: FighterState): void {
+    const spec = VF1_MOVES.throw;
+    const pushDirX = Math.sin(att.facingYaw);
+    const pushDirZ = Math.cos(att.facingYaw);
+
+    def.hp = Math.max(0, def.hp - spec.damage);
+    att.comboCount = 1;
+    att.comboTimer = 50;
+
+    if (att.slot === 0) {
+      this.calloutP1 = 'THROW!';
+      this.calloutTimerP1 = 55;
+    } else {
+      this.calloutP2 = 'THROW!';
+      this.calloutTimerP2 = 55;
+    }
+
+    this.hitstopFrames = spec.hitstop;
+    this.cameraShake = 0.12;
+    this.sparkQueue.push({
+      x: (att.x + def.x) * 0.5,
+      y: 1.15,
+      z: (att.z + def.z) * 0.5,
+      kind: 'throw',
+    });
+
+    // Hurl opponent across the ring (great for Ring Out!)
+    def.state = 'juggle';
+    def.stateFrame = 0;
+    def.juggleCount = 1;
+    def.y = 0.15;
+    def.vx = pushDirX * spec.knockback;
+    def.vz = pushDirZ * spec.knockback;
+    def.vy = spec.launchY;
+
+    // Subtle 3D ring axis twist on throw for authentic VF1 3D ring rotation!
+    const perpX = -pushDirZ;
+    const perpZ = pushDirX;
+    def.vx += perpX * 1.4;
+    def.vz += perpZ * 1.4;
+
+    // Throwing Pai or Kage knocks them down and sends their hat / headband flying off!
+    this.dropHeadgearOnKnockdown(def, pushDirX * 3.2, 5.2, pushDirZ * 3.2);
+
+    if (def.hp <= 0) {
+      this.triggerKo(att, def);
+    } else {
+      this.sfxQueue.push({ kind: 'throw' });
+    }
+  }
+
+  /** Detach Pai's hat (#210) or Kage's headband (#107) cleanly on Knockdown / Throw / KO */
+  private dropHeadgearOnKnockdown(f: FighterState, baseVx: number, baseVy: number, baseVz: number): void {
+    if (f.hatKnockedOff) return;
+    f.hatKnockedOff = true;
+    const side = Math.random() > 0.5 ? 1 : -1;
+    f.hatKnockImpulse = [
+      baseVx + side * (0.9 + Math.random() * 0.7),
+      baseVy + Math.random() * 1.1,
+      baseVz - side * (0.8 + Math.random() * 0.7),
+    ];
+  }
+
+  private triggerKo(winner: FighterState, loser: FighterState): void {
+    winner.wins++;
+    this.roundWinnerSlot = winner.slot;
+    this.roundVictoryTriggered = false;
+    this.phase = 'round_end';
+    this.phaseFrame = 0;
+    this.hitstopFrames = 12;
+    this.cameraShake = 0.16;
+    const isExcellent = winner.hp === winner.maxHp;
+    this.bannerTitle = isExcellent ? 'EXCELLENT!' : 'K.O.!';
+    this.bannerSub = `${winner.name} TAKES ROUND ${this.roundNumber}`;
+    this.sfxQueue.push({ kind: 'ko', isExcellent });
+    void loser;
+  }
+
+  private resolveTimeOver(): void {
+    this.phase = 'round_end';
+    this.phaseFrame = 0;
+    this.roundVictoryTriggered = false;
+    const winner = this.p1.hp >= this.p2.hp ? this.p1 : this.p2;
+    winner.wins++;
+    this.roundWinnerSlot = winner.slot;
+    winner.state = 'victory';
+    winner.stateFrame = 0;
+    this.roundVictoryTriggered = true;
+    this.bannerTitle = 'TIME OVER';
+    this.bannerSub = `${winner.name} WINS ON LIFE`;
+    this.sfxQueue.push({ kind: 'timeOver' });
+    this.sfxQueue.push({ kind: 'victory', fighterId: winner.fighterId });
+  }
+
+  /**
+   * Responsive VF1 Arcade CPU AI (Easy / Normal / Hard):
+   * Handles spacing, ring-edge safety, defensive guarding, P-P-K / launcher juggles, sweeps & throws!
+   */
+  private computeCpuInput(me: FighterState, opp: FighterState): FighterInput {
+    const inp = this.aiInput;
+    inp.forward = false;
+    inp.back = false;
+    inp.up = false;
+    inp.down = false;
+    inp.p = false;
+    inp.k = false;
+    inp.g = false;
+    inp.pPressed = false;
+    inp.kPressed = false;
+    inp.gPressed = false;
+    inp.throwPressed = false;
+    inp.pkPressed = false;
+    inp.kgPressed = false;
+    inp.dashFwdPressed = false;
+    inp.backstepPressed = false;
+
+    const dx = opp.x - me.x;
+    const dz = opp.z - me.z;
+    const dist = Math.hypot(dx, dz);
+
+    // Difficulty parameters
+    const blockProb = this.difficulty === 'easy' ? 0.2 : this.difficulty === 'normal' ? 0.52 : 0.78;
+    const aggroProb = this.difficulty === 'easy' ? 0.025 : this.difficulty === 'normal' ? 0.055 : 0.095;
+    const comboProb = this.difficulty === 'easy' ? 0.25 : this.difficulty === 'normal' ? 0.62 : 0.88;
+
+    // 1. Continue P-P-P / P-P-K combo chain if attacking!
+    if (me.state === 'attack' && me.moveId && (me.moveId === 'p1' || me.moveId === 'p2')) {
+      const spec = VF1_MOVES[me.moveId];
+      if (me.moveFrame === spec.startup + 2 && dist < 1.85 && Math.random() < comboProb) {
+        if (Math.random() < 0.55) inp.pPressed = true;
+        else inp.kPressed = true;
+        return inp;
+      }
+    }
+
+    // 2. Juggle follow-up when player is floating in mid-air!
+    if (opp.state === 'juggle' && dist < 1.9 && opp.y > 0.25 && opp.y < 1.65) {
+      if (Math.random() < comboProb * 0.2) {
+        inp.pPressed = true;
+        return inp;
+      }
+    }
+
+    // 3. Reactive Guard when player attacks nearby
+    if (opp.state === 'attack' && opp.moveId && dist < 2.15) {
+      const oppMove = VF1_MOVES[opp.moveId];
+      if (this.aiActionTimer <= 0 && Math.random() < blockProb) {
+        this.aiAction = oppMove.hitLevel === 'low' ? 'crouch_guard' : 'guard';
+        this.aiActionTimer = 14 + Math.floor(Math.random() * 10);
+      }
+    }
+
+    if (this.aiActionTimer > 0) {
+      this.aiActionTimer--;
+      if (this.aiAction === 'guard') {
+        inp.g = true;
+        return inp;
+      }
+      if (this.aiAction === 'crouch_guard') {
+        inp.g = true;
+        inp.down = true;
+        return inp;
+      }
+    }
+
+    // 4. Ring-edge danger check (don't blindly walk backwards off the ring!)
+    const nearEdge =
+      Math.abs(me.x) > this.ringHalfExtent - 0.85 ||
+      Math.abs(me.z) > this.ringHalfExtent - 0.85;
+
+    if (this.aiDecisionCooldown > 0) {
+      this.aiDecisionCooldown--;
+    }
+
+    // 5. Offensive decision when in range
+    if (this.aiDecisionCooldown === 0 && dist < 1.95 && Math.random() < aggroProb) {
+      const r = Math.random();
+      if (dist < 1.15 && (opp.state === 'guard_high' || opp.state === 'guard_low') && r < 0.45) {
+        inp.throwPressed = true;
+      } else if (r < 0.28) {
+        inp.pPressed = true; // Jab -> combo
+      } else if (r < 0.48) {
+        inp.forward = true;
+        inp.pPressed = true; // Mid Elbow
+      } else if (r < 0.66) {
+        inp.forward = true;
+        inp.kPressed = true; // Launching Knee!
+      } else if (r < 0.82) {
+        inp.down = true;
+        inp.kPressed = true; // Low Sweep
+      } else {
+        inp.kPressed = true; // High Kick
+      }
+      this.aiDecisionCooldown = this.difficulty === 'easy' ? 28 : this.difficulty === 'normal' ? 16 : 9;
+      return inp;
+    }
+
+    // 6. Spacing / Footwork movement
+    if (this.aiActionTimer <= 0) {
+      if (dist > 1.75) {
+        this.aiAction = 'approach';
+        this.aiActionTimer = 18 + Math.floor(Math.random() * 16);
+      } else if (dist < 1.05 && !nearEdge && Math.random() < 0.35) {
+        this.aiAction = 'retreat';
+        this.aiActionTimer = 12 + Math.floor(Math.random() * 10);
+      } else {
+        this.aiAction = Math.random() < 0.5 ? 'approach' : 'idle';
+        this.aiActionTimer = 10 + Math.floor(Math.random() * 14);
+      }
+    }
+
+    if (this.aiAction === 'approach') {
+      inp.forward = true;
+      if (dist > 2.8 && Math.random() < 0.04) {
+        inp.dashFwdPressed = true;
+      }
+    } else if (this.aiAction === 'retreat' && !nearEdge) {
+      inp.back = true;
+    }
+
+    return inp;
+  }
+
+  public getHudSnapshot(): MatchHudSnapshot {
+    return {
+      phase: this.phase,
+      roundNumber: this.roundNumber,
+      roundsToWin: ROUNDS_TO_WIN,
+      timerSec: Math.ceil(this.timerFrames / 60),
+      bannerTitle: this.bannerTitle,
+      bannerSub: this.bannerSub,
+      calloutP1: this.calloutP1,
+      calloutP2: this.calloutP2,
+      p1: {
+        name: this.p1.name,
+        hp: this.p1.hp,
+        trailHp: this.p1.trailHp,
+        maxHp: this.p1.maxHp,
+        wins: this.p1.wins,
+        combo: this.p1.comboCount,
+        state: this.p1.state,
+        lastMove: this.p1.lastMoveLabel,
+      },
+      p2: {
+        name: this.p2.name,
+        hp: this.p2.hp,
+        trailHp: this.p2.trailHp,
+        maxHp: this.p2.maxHp,
+        wins: this.p2.wins,
+        combo: this.p2.comboCount,
+        state: this.p2.state,
+        lastMove: this.p2.lastMoveLabel,
+      },
+      winnerSlot: this.winnerSlot,
+    };
+  }
+}

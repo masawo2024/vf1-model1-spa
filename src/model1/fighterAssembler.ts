@@ -1,0 +1,1578 @@
+import * as THREE from 'three';
+import { decodeModel1Object, type PolyCatalog, type PolyObjectMeta } from './polyParser';
+import type { Model1RomSet } from './romLoader';
+import type { Model1PalettePreset } from './palettes';
+import {
+  sampleRomMotionFrame,
+  VF1_BANK1_MOTIONS,
+  VF1_MOTION_CHANNELS,
+  type DecodedRomMotion,
+  type RomMotionCatalog,
+} from './motionDecoder';
+
+export type FighterPoseMode = 'stance' | 'punch' | 'kick' | 'guard' | 'tpose';
+
+export interface HairChainDef {
+  /** Which skeleton joint anchors this chain (default 'head', or 'pelvis' for Akira's black belt!) */
+  attachTo?: 'head' | 'pelvis';
+  /** Attachment point in M2-style anchor space (X=left, Y=up, Z=forward) */
+  anchor: [number, number, number];
+  /** Initial pitch backward (radians) */
+  basePitchX: number;
+  /** Initial yaw (radians) */
+  baseYawY?: number;
+  /** ROM object indices (in Bank 0) chained sequentially from root to tip */
+  objectIds: number[];
+  /** Spacing multiplier between consecutive links (default 0.88; smaller for compact overlapping ponytails) */
+  segSpacingScale?: number;
+  /** Uniform visual scale for each link mesh (default 1.0) */
+  meshScale?: number;
+  /** If true, hide this chain whenever headProp detaches (e.g. Kage's headband tails!) */
+  detachWithHeadProp?: boolean;
+  /** Physical hair/cloth tuning (stiffness, damping, inertia) */
+  stiffness?: number;
+  damping?: number;
+  inertia?: number;
+}
+
+export interface HandMorphDef {
+  /** Bank 1 object index for Right hand closed fist (frame 0) */
+  rightStart: number;
+  /** Bank 1 object index for Left hand closed fist (frame 0) */
+  leftStart: number;
+  /** Total ROM morph frames per hand (16 or 32, closed fist -> open spread fingers) */
+  frameCount: number;
+  /** Override Model 1 chrome bit (for Dural metallic hands) */
+  forceChrome?: boolean;
+}
+
+export interface HeadPropDef {
+  /** ROM Bank 0 object index for rigid headwear (e.g. Pai Chan's Chinese cap #210) */
+  objectId: number;
+  /** Position in M2-style Head anchor space (X=left, Y=up, Z=forward) */
+  pos: [number, number, number];
+  /** Rotation [rx, ry, rz] in radians */
+  rot: [number, number, number];
+  /** Scale multiplier (Pai #210 is stored at 0.1x scale in ROM -> 10.0x!) */
+  scale: number;
+}
+
+export interface FighterBlockDef {
+  id: string;
+  name: string;
+  bankIndex: number;
+  baseObjectIndex: number;
+  defaultPaletteId: string;
+  description: string;
+  /** Optional fallback bank+object indices for any part scaled abnormally tiny in ROM (e.g. Pai hands) */
+  partFallback?: Partial<Record<number, { bank: number; obj: number }>>;
+  neckYScale?: number;
+  headZOffset?: number;
+  /** Rigid headwear attached to Head (e.g. Pai Chan's iconic blue Chinese hat #210) */
+  headProp?: HeadPropDef;
+  /** Secondary articulated hair / ponytail / braid / scarf chains attached to Head */
+  hairChains?: HairChainDef[];
+  /** Verified Sega Model 1 Bank 1 animated hand/finger morph sequences (closed fist -> spread fingers) */
+  handMorphBank1?: HandMorphDef;
+  /** Default fighting-stance finger openness [0=tight fist .. 1=open palm] */
+  stanceHandOpen?: [number, number];
+}
+
+/**
+ * Complete verified Virtua Fighter 1 (1993 Sega Model 1) ROM fighter roster!
+ * Identified via true per-polygon RGB555 ROM colors (mpr-16090+91 -> epr-16082+83 @ 0x0d963c).
+ * Every block follows the identical 16-object Model 1 humanoid part layout (+0..+15):
+ *   +0/+1 Foot R/L, +2 marker, +3/+4 Shin R/L, +5 Head,
+ *   +6/+7 UpperArm R/L, +8 Pelvis, +9/+10 Thigh R/L, +11 Torso,
+ *   +12/+13 Hand R/L, +14/+15 Forearm R/L
+ * Plus exact Bank 1 (mpr-16098+99) animated finger morphs matched by RGB555 palette indices!
+ */
+export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
+  {
+    id: 'akira',
+    name: 'Akira Yuki (結城 晶)',
+    bankIndex: 0,
+    baseObjectIndex: 449,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 0 #449–#464 + 白鉢巻(#465)・黒帯(#466–#467) — 八極拳',
+    neckYScale: 0.99,
+    hairChains: [
+      {
+        attachTo: 'head',
+        anchor: [0.016, 0.138, -0.106],
+        basePitchX: 0.38,
+        baseYawY: 0.24,
+        objectIds: [465, 465, 465],
+        stiffness: 13,
+        damping: 1.75,
+        inertia: 5.4,
+      },
+      {
+        attachTo: 'head',
+        anchor: [-0.016, 0.138, -0.106],
+        basePitchX: 0.3,
+        baseYawY: -0.24,
+        objectIds: [465, 465, 465],
+        stiffness: 14,
+        damping: 1.85,
+        inertia: 5.2,
+      },
+      {
+        attachTo: 'pelvis',
+        anchor: [0.03, -0.018, 0.116],
+        basePitchX: -0.14,
+        baseYawY: 0.18,
+        objectIds: [466, 466, 466],
+        stiffness: 14,
+        damping: 1.85,
+        inertia: 5.2,
+      },
+      {
+        attachTo: 'pelvis',
+        anchor: [-0.03, -0.018, 0.116],
+        basePitchX: -0.1,
+        baseYawY: -0.18,
+        objectIds: [466, 467],
+        stiffness: 15,
+        damping: 1.9,
+        inertia: 5.0,
+      },
+    ],
+    handMorphBank1: { rightStart: 598, leftStart: 614, frameCount: 16 },
+    stanceHandOpen: [0.75, 0.75],
+  },
+  {
+    id: 'pai',
+    name: 'Pai Chan (パイ・チェン)',
+    bankIndex: 0,
+    baseObjectIndex: 194,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 0 #194–#209 + 帽子(#210) + 髪飾り房(#212–#221) — 燕青拳',
+    partFallback: {
+      12: { bank: 0, obj: 133 },
+      13: { bank: 0, obj: 134 },
+    },
+    headProp: {
+      // Bank 0 #210 (125p blue/gold Chinese cap) is stored at exact 0.1x scale in ROM!
+      // After Rx(PI), Y=[-0.102..0] becomes [0..+0.102] dome up; seat brim cleanly on crown at Y=+0.155
+      objectId: 210,
+      pos: [0, 0.155, -0.008],
+      rot: [Math.PI, 0, 0],
+      scale: 10.0,
+    },
+    hairChains: [
+      {
+        attachTo: 'head',
+        anchor: [0.082, 0.115, -0.048],
+        basePitchX: 0.22,
+        baseYawY: 0.28,
+        objectIds: [212, 214, 216, 218, 220],
+        stiffness: 13,
+        damping: 1.8,
+        inertia: 5.2,
+      },
+      {
+        attachTo: 'head',
+        anchor: [-0.082, 0.115, -0.048],
+        basePitchX: 0.22,
+        baseYawY: -0.28,
+        objectIds: [213, 215, 217, 219, 221],
+        stiffness: 13,
+        damping: 1.8,
+        inertia: 5.2,
+      },
+    ],
+    handMorphBank1: { rightStart: 598, leftStart: 614, frameCount: 16 },
+    stanceHandOpen: [0.85, 0.85],
+  },
+  {
+    id: 'lau',
+    name: 'Lau Chan (ラウ・チェン)',
+    bankIndex: 0,
+    baseObjectIndex: 51,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 0 #51–#66 + 辮髪チェーン(#68–#72) — 虎燕拳',
+    // ROM audit proved Lau's Bank 0 UpperArm #57(+6) & #58(+7) have inverted shoulder-cap Z slant
+    // relative to every other fighter (+0.0056 vs -0.004..-0.021). Swapping +6/+7 fixes his deltoid/sleeve!
+    partFallback: {
+      6: { bank: 0, obj: 58 },
+      7: { bank: 0, obj: 57 },
+    },
+    headZOffset: 0.02,
+    hairChains: [
+      {
+        attachTo: 'head',
+        anchor: [0, -0.015, -0.175],
+        basePitchX: 0.22,
+        objectIds: [68, 69, 70, 71, 72],
+        stiffness: 15,
+        damping: 1.9,
+        inertia: 5.2,
+      },
+    ],
+    handMorphBank1: { rightStart: 0, leftStart: 32, frameCount: 32 },
+    stanceHandOpen: [0.9, 0.9],
+  },
+  {
+    id: 'wolf',
+    name: 'Wolf Hawkfield (ウルフ)',
+    bankIndex: 0,
+    baseObjectIndex: 158,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 0 #158–#173 + 後ろ髪(#176–#177) — プロレス',
+    hairChains: [
+      {
+        attachTo: 'head',
+        anchor: [0, 0.01, -0.165],
+        basePitchX: 0.28,
+        objectIds: [176, 177],
+        stiffness: 20,
+        damping: 2.3,
+        inertia: 4.2,
+      },
+    ],
+    handMorphBank1: { rightStart: 374, leftStart: 406, frameCount: 32 },
+    stanceHandOpen: [0.75, 0.75],
+  },
+  {
+    id: 'jeffry',
+    name: 'Jeffry McWild (ジェフリー)',
+    bankIndex: 0,
+    baseObjectIndex: 73,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 0 #73–#88 — 褐色肌・髭・大柄体格・パンクラチオン',
+    handMorphBank1: { rightStart: 502, leftStart: 534, frameCount: 32 },
+    stanceHandOpen: [0.2, 0.2],
+  },
+  {
+    id: 'kage',
+    name: 'Kage-Maru (影丸)',
+    bankIndex: 0,
+    baseObjectIndex: 90,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 0 #90–#105 + 素顔頭部(#108) + 着脱額当て(#107) + 垂れ(#110–#120) — 葉隠流柔術',
+    // Use bare head #108 (335p, no headband) + detachable metal headband #107 (102p) so it falls off on knockdown!
+    partFallback: {
+      5: { bank: 0, obj: 108 },
+    },
+    headProp: {
+      // Exact vertex-diff alignment vs #95-#108: front metal plate at +Z=0.1225, vertical Y=0.160..0.194
+      objectId: 107,
+      pos: [0, 0.16, 0.108],
+      rot: [Math.PI, 0, 0],
+      scale: 0.85,
+    },
+    hairChains: [
+      {
+        attachTo: 'head',
+        anchor: [0.022, 0.165, -0.118],
+        basePitchX: 0.42,
+        baseYawY: 0.22,
+        objectIds: [110, 111, 112, 113, 114],
+        detachWithHeadProp: true,
+        stiffness: 11,
+        damping: 1.55,
+        inertia: 6.2,
+      },
+      {
+        attachTo: 'head',
+        anchor: [-0.022, 0.165, -0.118],
+        basePitchX: 0.32,
+        baseYawY: -0.22,
+        objectIds: [116, 117, 118, 119, 120],
+        detachWithHeadProp: true,
+        stiffness: 12,
+        damping: 1.65,
+        inertia: 6.0,
+      },
+    ],
+    handMorphBank1: { rightStart: 64, leftStart: 96, frameCount: 32 },
+    stanceHandOpen: [0.8, 0.8],
+  },
+  {
+    id: 'sarah',
+    name: 'Sarah Bryant (サラ)',
+    bankIndex: 0,
+    baseObjectIndex: 121,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 0 #121–#136 + ポニーテール(#137–#141) — マーシャルアーツ',
+    hairChains: [
+      {
+        attachTo: 'head',
+        // Anchored high right at the sculpted hair-tie on #126, compact 1993 VF1 mid-back length (~21cm)
+        anchor: [0, 0.128, -0.138],
+        basePitchX: 0.34,
+        objectIds: [137, 138, 139, 141],
+        segSpacingScale: 0.56,
+        meshScale: 0.78,
+        stiffness: 10.5,
+        damping: 1.55,
+        inertia: 6.6,
+      },
+    ],
+    handMorphBank1: { rightStart: 566, leftStart: 582, frameCount: 16 },
+    stanceHandOpen: [0.55, 0.55],
+  },
+  {
+    id: 'jacky',
+    name: 'Jacky Bryant (ジャッキー)',
+    bankIndex: 0,
+    baseObjectIndex: 142,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 0 #142–#157 — 逆立て金髪・黒タンクトップ・截拳道',
+    handMorphBank1: { rightStart: 438, leftStart: 470, frameCount: 32 },
+    stanceHandOpen: [0.35, 0.35],
+  },
+  {
+    id: 'dural',
+    name: 'Dural (デュラル)',
+    bankIndex: 0,
+    baseObjectIndex: 222,
+    defaultPaletteId: 'dural-chrome',
+    description: 'Bank 0 #222–#237 — 全身クローム金属シェーディング（bit 18 / 0x105）',
+    headZOffset: 0.012,
+    handMorphBank1: { rightStart: 598, leftStart: 614, frameCount: 16, forceChrome: true },
+    stanceHandOpen: [0.85, 0.85],
+  },
+  {
+    id: 'akira-2p',
+    name: 'Akira Yuki 2P (結城 晶 2P)',
+    bankIndex: 0,
+    baseObjectIndex: 468,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 0 #468–#483 — 2P カラー衣装バリエーション',
+    hairChains: [
+      {
+        attachTo: 'head',
+        anchor: [0.016, 0.138, -0.106],
+        basePitchX: 0.38,
+        baseYawY: 0.24,
+        objectIds: [465, 465, 465],
+        stiffness: 13,
+        damping: 1.75,
+        inertia: 5.4,
+      },
+      {
+        attachTo: 'pelvis',
+        anchor: [0.03, -0.018, 0.116],
+        basePitchX: -0.14,
+        baseYawY: 0.18,
+        objectIds: [466, 466, 466],
+        stiffness: 14,
+        damping: 1.85,
+        inertia: 5.2,
+      },
+    ],
+    handMorphBank1: { rightStart: 0, leftStart: 32, frameCount: 32 },
+    stanceHandOpen: [0.75, 0.75],
+  },
+  {
+    id: 'siba-unused',
+    name: '[未実装] Siba (シバ・アラビア拳法)',
+    bankIndex: 0,
+    baseObjectIndex: 178,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 0 #178–#193 — 開発終盤でアキラと差し替えられた幻のボツキャラ',
+    handMorphBank1: { rightStart: 310, leftStart: 342, frameCount: 32 },
+    stanceHandOpen: [0.55, 0.45],
+  },
+  {
+    id: 'beta-b1-278',
+    name: '[試作] Beta Fighter A (Bank 1 #278)',
+    bankIndex: 1,
+    baseObjectIndex: 278,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 1 #278–#293 — ROM内に残存する試作モデルA',
+    handMorphBank1: { rightStart: 0, leftStart: 32, frameCount: 32 },
+    stanceHandOpen: [0.5, 0.5],
+  },
+  {
+    id: 'beta-b1-294',
+    name: '[試作] Beta Fighter B (Bank 1 #294)',
+    bankIndex: 1,
+    baseObjectIndex: 294,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 1 #294–#309 — 胸傷のある試作モデルB',
+    handMorphBank1: { rightStart: 0, leftStart: 32, frameCount: 32 },
+    stanceHandOpen: [0.5, 0.5],
+  },
+];
+
+export interface HairPhysicsLink {
+  node: THREE.Group;
+  parentNode: THREE.Object3D;
+  attachTo: 'head' | 'pelvis';
+  detachWithHeadProp: boolean;
+  basePitchX: number;
+  baseYawY: number;
+  linkIndex: number;
+  chainId: number;
+  /** Current dynamic 2-axis pendulum swing angles (radians) */
+  angleX: number;
+  angleZ: number;
+  /** Angular velocities (rad/s) */
+  velX: number;
+  velZ: number;
+  stiffness: number;
+  damping: number;
+  inertia: number;
+}
+
+export interface HandMorphSlot {
+  holders: THREE.Group[];
+  activeIdx: number;
+  currentOpen: number;
+}
+
+export interface HeadPropState {
+  mesh: THREE.Group;
+  restParent: THREE.Group;
+  restPos: THREE.Vector3;
+  restRot: THREE.Euler;
+  restScale: number;
+  detached: boolean;
+  worldPos: THREE.Vector3;
+  worldVel: THREE.Vector3;
+  angVel: THREE.Vector3;
+  settled: boolean;
+}
+
+export interface FighterRig {
+  def: FighterBlockDef;
+  root: THREE.Group;
+  /** Sega Model 1 motion root (Ry(PI) aligns ROM -Z forward to game +Z forward) */
+  motionRoot: THREE.Group;
+  /** Waist/root transform driven directly by ROM ch0..5 */
+  rootPose: THREE.Group;
+  joints: {
+    pelvis: THREE.Group;
+    torso: THREE.Group;
+    head: THREE.Group;
+    shoulderL: THREE.Group;
+    elbowL: THREE.Group;
+    wristL: THREE.Group;
+    shoulderR: THREE.Group;
+    elbowR: THREE.Group;
+    wristR: THREE.Group;
+    hipL: THREE.Group;
+    kneeL: THREE.Group;
+    ankleL: THREE.Group;
+    hipR: THREE.Group;
+    kneeR: THREE.Group;
+    ankleR: THREE.Group;
+  };
+  /** Detachable headwear (e.g. Pai Chan's Bank 0 #210 blue Chinese cap that flies off when hit!) */
+  headProp: HeadPropState | null;
+  hairLinks: HairPhysicsLink[];
+  hairPhysics: {
+    prevHeadPos: THREE.Vector3;
+    prevHeadVel: THREE.Vector3;
+    prevHeadForward: THREE.Vector3;
+    prevPelvisPos: THREE.Vector3;
+    prevPelvisVel: THREE.Vector3;
+    prevPelvisForward: THREE.Vector3;
+    initialized: boolean;
+  };
+  /** Pre-decoded Bank 1 ROM animated hand morph slots (Left & Right) */
+  handMorphL: HandMorphSlot | null;
+  handMorphR: HandMorphSlot | null;
+  /** Reference waist height (meters) for proportional RootY scaling across fighters */
+  basePelvisY: number;
+  /** Sole depth below ankle joint (meters) for floor contact alignment */
+  footSoleDepth: number;
+  /** Smooth true SO(3) Quaternion cross-fade state for all 12 3-DOF joints + 4 hinges + root XYZ */
+  blendChannels: Float32Array;
+  blendQuats: THREE.Quaternion[];
+  hasBlendInit: boolean;
+  totalTriangles: number;
+  partCount: number;
+  geometries: THREE.BufferGeometry[];
+  wireMeshes: THREE.Mesh[];
+  shadowMeshes: THREE.Mesh[];
+  normalLines: THREE.LineSegments[];
+  dispose: () => void;
+}
+
+const HAND_MORPH_STEPS = 8; // 8 pre-decoded ROM keyframes per hand (0=clenched fist .. 7=fully spread fingers)
+
+/**
+ * Assemble a complete 15-part Sega Model 1 fighter in the EXACT native AM2 skeletal
+ * coordinate convention proved from mpr-16088+89 & epr-16082+83:
+ *
+ *   R_root(ch3, ch4, ch5)     = Ry(ch4) · Rx(ch3) · Rz(ch5)       (order 'YXZ')
+ *   R_joint(c0, c1, c2)       = Rx(c0)  · Rz(-c2) · Ry(c1)        (order 'XZY')
+ *   R_ankle(c0, c1, c2)       = Rx(c0)  · Ry(-c2) · Rz(c1)        (order 'XYZ' — flexion on Rz!)
+ *   R_hinge(elbow / knee)     = Rz(-angle)
+ *
+ *   Every decoded bone (+3,+4,+6,+7,+8,+9,+10,+11,+12,+13,+14,+15) uses exact Rx(PI) at (0,0,0)
+ *   to restore Model 1 native bone space (+X along bone, waist at Pelvis/Torso X=0).
+ */
+export function buildFighterRig(
+  romSet: Model1RomSet,
+  catalog: PolyCatalog,
+  def: FighterBlockDef,
+  palette: Model1PalettePreset,
+  mainMaterial: THREE.Material,
+  shadowMaterial: THREE.Material,
+  wireMaterial: THREE.Material,
+  normalMaterial: THREE.Material,
+  showWire: boolean,
+  showShadow: boolean,
+  showNormals: boolean
+): FighterRig {
+  const bankObjs = catalog.byBank[def.bankIndex];
+  const base = def.baseObjectIndex;
+
+  const geometries: THREE.BufferGeometry[] = [];
+  const wireMeshes: THREE.Mesh[] = [];
+  const shadowMeshes: THREE.Mesh[] = [];
+  const normalLines: THREE.LineSegments[] = [];
+  let totalTriangles = 0;
+  let partCount = 0;
+
+  const getPart = (offset: number): { bankIdx: number; meta: PolyObjectMeta } | null => {
+    const fb = def.partFallback?.[offset];
+    if (fb) {
+      const m = catalog.byBank[fb.bank]?.[fb.obj];
+      if (m) return { bankIdx: fb.bank, meta: m };
+    }
+    const idx = base + offset;
+    const m = idx >= 0 && idx < bankObjs.length ? bankObjs[idx] : null;
+    return m ? { bankIdx: def.bankIndex, meta: m } : null;
+  };
+
+  const romColorSrc = {
+    polyColorIndices: romSet.polyColorIndices,
+    romPaletteRgb555: romSet.romPaletteRgb555,
+    useTrueRomColors: palette.id !== 'material-debug',
+  };
+
+  const buildMeshHolder = (
+    bankIdx: number,
+    meta: PolyObjectMeta,
+    rotX: number,
+    rotY: number,
+    rotZ: number,
+    posX = 0,
+    posY = 0,
+    posZ = 0,
+    countStats = true,
+    forceChrome = false
+  ): THREE.Group => {
+    const partBank = romSet.polyBanks[bankIdx];
+    const decoded = decodeModel1Object(partBank, meta, palette, romColorSrc);
+    if (forceChrome) {
+      const flags = decoded.geometry.getAttribute('aM1Flags') as THREE.BufferAttribute;
+      const cols = decoded.geometry.getAttribute('color') as THREE.BufferAttribute;
+      if (flags && cols) {
+        for (let i = 0; i < flags.count; i++) {
+          flags.setY(i, 1.0);
+          cols.setXYZ(i, 0.96, 0.98, 1.0);
+        }
+        flags.needsUpdate = true;
+        cols.needsUpdate = true;
+      }
+    }
+    geometries.push(decoded.geometry, decoded.normalLines);
+    if (countStats) {
+      totalTriangles += decoded.emittedTriangles;
+      partCount++;
+    }
+
+    const holder = new THREE.Group();
+    holder.position.set(posX, posY, posZ);
+    holder.rotation.set(rotX, rotY, rotZ);
+
+    const mesh = new THREE.Mesh(decoded.geometry, mainMaterial);
+    holder.add(mesh);
+
+    const wire = new THREE.Mesh(decoded.geometry, wireMaterial);
+    wire.visible = showWire;
+    holder.add(wire);
+    wireMeshes.push(wire);
+
+    const shadow = new THREE.Mesh(decoded.geometry, shadowMaterial);
+    shadow.visible = showShadow;
+    holder.add(shadow);
+    shadowMeshes.push(shadow);
+
+    const nlines = new THREE.LineSegments(decoded.normalLines, normalMaterial);
+    nlines.visible = showNormals;
+    holder.add(nlines);
+    normalLines.push(nlines);
+
+    return holder;
+  };
+
+  const attachPart = (
+    parent: THREE.Group,
+    offset: number,
+    rotX: number,
+    rotY: number,
+    rotZ: number,
+    posX = 0,
+    posY = 0,
+    posZ = 0
+  ): PolyObjectMeta | null => {
+    const entry = getPart(offset);
+    if (!entry) return null;
+    const holder = buildMeshHolder(
+      entry.bankIdx,
+      entry.meta,
+      rotX,
+      rotY,
+      rotZ,
+      posX,
+      posY,
+      posZ,
+      true,
+      false
+    );
+    parent.add(holder);
+    return entry.meta;
+  };
+
+  /**
+   * Build 8 pre-decoded Bank 1 ROM animated finger morph frames (closed fist -> spread open palm)
+   * on a wrist joint, toggling visibility for zero runtime allocations & constant draw calls!
+   */
+  const attachAnimatedHand = (
+    wrist: THREE.Group,
+    staticOffset: number,
+    side: 'L' | 'R'
+  ): HandMorphSlot | null => {
+    const morphDef = def.handMorphBank1;
+    const bank1Objs = catalog.byBank[1];
+    if (morphDef && bank1Objs) {
+      const startIdx = side === 'L' ? morphDef.leftStart : morphDef.rightStart;
+      const maxFrame = morphDef.frameCount - 1;
+      const holders: THREE.Group[] = [];
+
+      for (let s = 0; s < HAND_MORPH_STEPS; s++) {
+        const frameOffset = Math.round((s / (HAND_MORPH_STEPS - 1)) * maxFrame);
+        const meta = bank1Objs[startIdx + frameOffset];
+        if (!meta) continue;
+        const holder = buildMeshHolder(
+          1,
+          meta,
+          Math.PI,
+          0,
+          0,
+          0,
+          0,
+          0,
+          s === 0, // Count triangles once since only 1 morph frame is visible at a time
+          morphDef.forceChrome ?? false
+        );
+        holder.visible = s === 0;
+        wrist.add(holder);
+        holders.push(holder);
+      }
+
+      if (holders.length >= 2) {
+        return { holders, activeIdx: 0, currentOpen: 0 };
+      }
+    }
+
+    // Fallback to static Bank 0 hand if Bank 1 morph unavailable
+    attachPart(wrist, staticOffset, Math.PI, 0, 0);
+    return null;
+  };
+
+  // Exact bone lengths from ROM bounding boxes
+  const pelvisMeta = getPart(8)?.meta ?? null;
+  const torsoMeta = getPart(11)?.meta ?? null;
+  const thighMeta = getPart(9)?.meta ?? null;
+  const shinMeta = getPart(3)?.meta ?? null;
+  const footMeta = getPart(0)?.meta ?? null;
+  const upperArmMeta = getPart(6)?.meta ?? null;
+  const forearmMeta = getPart(14)?.meta ?? null;
+
+  // Pelvis (+8) spans X=0 (waist/belt) -> maxX (crotch); hip sockets sit at ~56% down Pelvis!
+  const hipDrop = pelvisMeta ? Math.max(0.11, pelvisMeta.maxX * 0.56) : 0.14;
+  const torsoTopY = torsoMeta ? torsoMeta.maxX : 0.40;
+  const torsoLen = torsoMeta ? Math.max(0.32, torsoMeta.maxX * 0.94) : 0.39;
+  const shoulderX = torsoTopY * 0.85;
+  const shoulderHalfW = torsoMeta ? Math.max(0.14, torsoMeta.sizeZ * 0.44) : 0.185;
+  const hipHalfW = pelvisMeta ? Math.max(0.085, pelvisMeta.sizeZ * 0.29) : 0.105;
+  const thighLen = thighMeta ? Math.max(0.35, thighMeta.maxX * 0.90) : 0.40;
+  const shinLen = shinMeta ? Math.max(0.38, shinMeta.maxX * 0.90) : 0.41;
+  const footSoleDepth = footMeta ? Math.max(0.06, footMeta.maxY * 0.92) : 0.10;
+  const upperArmLen = upperArmMeta ? Math.max(0.24, upperArmMeta.maxX * 0.88) : 0.26;
+  const forearmLen = forearmMeta ? Math.max(0.18, forearmMeta.maxX * 0.88) : 0.20;
+
+  // Standing hip height (hipDrop + thigh + shin + sole) for exact floor-grounded RootY scaling
+  const basePelvisY = hipDrop + thighLen + shinLen + footSoleDepth;
+
+  const root = new THREE.Group();
+
+  // Model 1 motion space faces -Z; rotate 180° around Y so game world +Z is forward!
+  const motionRoot = new THREE.Group();
+  motionRoot.rotation.y = Math.PI;
+  root.add(motionRoot);
+
+  // Root waist transform driven by ROM ch0..5 (Euler order YXZ: Ry(ch4) · Rx(ch3) · Rz(ch5))
+  const rootPose = new THREE.Group();
+  rootPose.rotation.order = 'YXZ';
+  rootPose.position.set(0, basePelvisY * 0.88, 0);
+  motionRoot.add(rootPose);
+
+  // Native Model 1 Foot orientation in motionRoot space:
+  //   Decoded Foot (+0 Right / +1 Left) has +Y=SOLE, -Z=TOES, medial big toe on +X (+0) / -X (+1).
+  //   Rotating by Rz(PI) gives -Y=SOLE (down), -Z=TOES (forward in motionRoot -> +Z forward in game!),
+  //   and puts both big toes cleanly on the medial/inner side!
+  const footMeshRotZ = Math.PI;
+
+  // Native Hair anchor basis mapping M2 Head coords (+X=left, +Y=up, +Z=forward) -> Native Head (+X=forward, +Y=left, +Z=up)
+  const mHairBasis = new THREE.Matrix4().makeBasis(
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(0, 0, 1),
+    new THREE.Vector3(1, 0, 0)
+  );
+  const eHairBasis = new THREE.Euler().setFromRotationMatrix(mHairBasis);
+
+  // Native Pelvis belt anchor basis mapping (+X=left, +Y=up, +Z=forward) -> Native Pelvis (+X=down, +Y=front, +Z=right)
+  const mPelvisBeltBasis = new THREE.Matrix4().makeBasis(
+    new THREE.Vector3(0, 0, -1),
+    new THREE.Vector3(-1, 0, 0),
+    new THREE.Vector3(0, 1, 0)
+  );
+  const ePelvisBeltBasis = new THREE.Euler().setFromRotationMatrix(mPelvisBeltBasis);
+
+  // === UPPER BODY SUBTREE (rootPose -> torso -> head, shoulderL, shoulderR) ===
+  const torso = new THREE.Group();
+  torso.rotation.order = 'XZY';
+  rootPose.add(torso);
+  // Decoded Torso (+11) has +X=UP (waist at 0, neck at maxX), +Y=FRONT, +Z=LEFT -> Rx(PI) gives native +X=UP, -Y=FRONT, +Z=RIGHT!
+  attachPart(torso, 11, Math.PI, 0, 0, 0, 0, 0);
+
+  // Head (+5) attached at top of torso along local +X
+  const head = new THREE.Group();
+  head.rotation.order = 'XZY';
+  const computedHeadX = def.neckYScale ? torsoLen * def.neckYScale : torsoTopY - 0.008;
+  head.position.set(computedHeadX, -(def.headZOffset ?? 0.012), 0);
+  torso.add(head);
+  // Decoded Head (+5) already has +X=FACE, +Y=LEFT, +Z=UP = EXACT native Model 1 Head frame!
+  attachPart(head, 5, 0, 0, 0, 0, 0, 0);
+
+  // Secondary articulated hair / ponytail / braid / headband / belt chains built after pelvis exists
+  const hairLinks: HairPhysicsLink[] = [];
+  const headHairAnchor = new THREE.Group();
+  headHairAnchor.rotation.copy(eHairBasis);
+  head.add(headHairAnchor);
+
+  // Attach rigid ROM headwear if defined (e.g. Pai Chan's Bank 0 #210 blue Chinese cap!)
+  let headProp: HeadPropState | null = null;
+  if (def.headProp) {
+    const propMeta = catalog.byBank[0]?.[def.headProp.objectId];
+    if (propMeta) {
+      const holder = buildMeshHolder(
+        0,
+        propMeta,
+        def.headProp.rot[0],
+        def.headProp.rot[1],
+        def.headProp.rot[2],
+        def.headProp.pos[0],
+        def.headProp.pos[1],
+        def.headProp.pos[2],
+        true,
+        false
+      );
+      holder.scale.setScalar(def.headProp.scale);
+      headHairAnchor.add(holder);
+      headProp = {
+        mesh: holder,
+        restParent: headHairAnchor,
+        restPos: new THREE.Vector3(def.headProp.pos[0], def.headProp.pos[1], def.headProp.pos[2]),
+        restRot: new THREE.Euler(def.headProp.rot[0], def.headProp.rot[1], def.headProp.rot[2]),
+        restScale: def.headProp.scale,
+        detached: false,
+        worldPos: new THREE.Vector3(),
+        worldVel: new THREE.Vector3(),
+        angVel: new THREE.Vector3(),
+        settled: false,
+      };
+    }
+  }
+
+  // LEFT ARM (ArmA, ch12..18): attached cleanly at Torso shoulder line
+  const shoulderL = new THREE.Group();
+  shoulderL.rotation.order = 'XZY';
+  shoulderL.position.set(shoulderX, 0, -shoulderHalfW);
+  torso.add(shoulderL);
+  attachPart(shoulderL, 7, Math.PI, 0, 0);
+
+  const elbowL = new THREE.Group();
+  elbowL.position.set(upperArmLen, 0, 0);
+  shoulderL.add(elbowL);
+  attachPart(elbowL, 15, Math.PI, 0, 0);
+
+  const wristL = new THREE.Group();
+  wristL.rotation.order = 'XZY';
+  wristL.position.set(forearmLen, 0, 0);
+  elbowL.add(wristL);
+  const handMorphL = attachAnimatedHand(wristL, 13, 'L');
+
+  // RIGHT ARM (ArmB, ch19..25): attached cleanly at Torso shoulder line
+  const shoulderR = new THREE.Group();
+  shoulderR.rotation.order = 'XZY';
+  shoulderR.position.set(shoulderX, 0, +shoulderHalfW);
+  torso.add(shoulderR);
+  attachPart(shoulderR, 6, Math.PI, 0, 0);
+
+  const elbowR = new THREE.Group();
+  elbowR.position.set(upperArmLen, 0, 0);
+  shoulderR.add(elbowR);
+  attachPart(elbowR, 14, Math.PI, 0, 0);
+
+  const wristR = new THREE.Group();
+  wristR.rotation.order = 'XZY';
+  wristR.position.set(forearmLen, 0, 0);
+  elbowR.add(wristR);
+  const handMorphR = attachAnimatedHand(wristR, 12, 'R');
+
+  // === LOWER BODY SUBTREE (rootPose -> pelvis -> hipL, hipR) ===
+  const pelvis = new THREE.Group();
+  pelvis.rotation.order = 'XZY';
+  rootPose.add(pelvis);
+  // PROVED: Decoded Pelvis (+8) has +X=DOWN (waist/black-belt at X=0, crotch at +maxX) & -Y=FRONT (belt knot).
+  // Exact Rx(PI) at (0,0,0) restores Model 1 native Pelvis (+X=DOWN, +Y=FRONT, +Z=RIGHT) seamlessly flush with Torso!
+  attachPart(pelvis, 8, Math.PI, 0, 0, 0, 0, 0);
+
+  const pelvisBeltAnchor = new THREE.Group();
+  pelvisBeltAnchor.rotation.copy(ePelvisBeltBasis);
+  pelvis.add(pelvisBeltAnchor);
+
+  // Build ALL articulated secondary chains (ponytails, braids, headbands, scarves, AND Akira's black belt!)
+  if (def.hairChains) {
+    const bank0 = romSet.polyBanks[0];
+    const bank0Objs = catalog.byBank[0];
+    for (let chainIdx = 0; chainIdx < def.hairChains.length; chainIdx++) {
+      const chain = def.hairChains[chainIdx];
+      const attachTo = chain.attachTo ?? 'head';
+      let parentNode: THREE.Group = attachTo === 'pelvis' ? pelvisBeltAnchor : headHairAnchor;
+
+      for (let ci = 0; ci < chain.objectIds.length; ci++) {
+        const objId = chain.objectIds[ci];
+        const hMeta = bank0Objs[objId];
+        if (!hMeta) continue;
+        const decoded = decodeModel1Object(bank0, hMeta, palette, romColorSrc);
+        geometries.push(decoded.geometry, decoded.normalLines);
+        totalTriangles += decoded.emittedTriangles;
+        partCount++;
+
+        const linkPivot = new THREE.Group();
+        linkPivot.rotation.order = 'YXZ';
+        const basePitch = ci === 0 ? chain.basePitchX : 0.04;
+        const baseYaw = ci === 0 ? (chain.baseYawY ?? 0) : 0;
+        const spacingScale = chain.segSpacingScale ?? 0.88;
+        const linkMeshScale = chain.meshScale ?? 1.0;
+        if (ci === 0) {
+          linkPivot.position.set(chain.anchor[0], chain.anchor[1], chain.anchor[2]);
+          linkPivot.rotation.set(basePitch, baseYaw, 0);
+        } else {
+          const prevMeta = bank0Objs[chain.objectIds[ci - 1]];
+          const segLen = prevMeta
+            ? Math.max(0.036, prevMeta.maxY * spacingScale * linkMeshScale)
+            : 0.065;
+          linkPivot.position.set(0, -segLen, 0);
+        }
+        parentNode.add(linkPivot);
+
+        const holder = new THREE.Group();
+        holder.rotation.set(Math.PI, 0, 0);
+        if (linkMeshScale !== 1.0) holder.scale.setScalar(linkMeshScale);
+        holder.add(new THREE.Mesh(decoded.geometry, mainMaterial));
+
+        const wire = new THREE.Mesh(decoded.geometry, wireMaterial);
+        wire.visible = showWire;
+        holder.add(wire);
+        wireMeshes.push(wire);
+
+        const shadow = new THREE.Mesh(decoded.geometry, shadowMaterial);
+        shadow.visible = showShadow;
+        holder.add(shadow);
+        shadowMeshes.push(shadow);
+
+        const nlines = new THREE.LineSegments(decoded.normalLines, normalMaterial);
+        nlines.visible = showNormals;
+        holder.add(nlines);
+        normalLines.push(nlines);
+
+        linkPivot.add(holder);
+        const rootStiff = chain.stiffness ?? 12;
+        const rootDamp = chain.damping ?? 1.7;
+        const rootInertia = chain.inertia ?? 5.6;
+        // Root link (ci === 0) is the primary free-swinging hinge with LOW stiffness & HIGH inertia
+        // while child links stay cohesive so Sarah's ponytail & Akira's headband swing RIGHT FROM THE ROOT!
+        hairLinks.push({
+          node: linkPivot,
+          parentNode,
+          attachTo,
+          detachWithHeadProp: chain.detachWithHeadProp ?? false,
+          basePitchX: basePitch,
+          baseYawY: baseYaw,
+          linkIndex: ci,
+          chainId: chainIdx,
+          angleX: basePitch,
+          angleZ: 0,
+          velX: 0,
+          velZ: 0,
+          stiffness: ci === 0 ? rootStiff * 0.68 : rootStiff * (1.35 + ci * 0.12),
+          damping: ci === 0 ? rootDamp * 0.72 : rootDamp * (1.15 + ci * 0.06),
+          inertia: ci === 0 ? rootInertia * 1.55 : rootInertia * Math.pow(0.76, ci),
+        });
+        parentNode = linkPivot;
+      }
+    }
+  }
+
+  // LEFT LEG (LegA, ch29..35): attached at true Pelvis hip socket (hipDrop, 0, -hipHalfW)
+  const hipL = new THREE.Group();
+  hipL.rotation.order = 'XZY';
+  hipL.position.set(hipDrop, 0, -hipHalfW);
+  pelvis.add(hipL);
+  attachPart(hipL, 10, Math.PI, 0, 0);
+
+  const kneeL = new THREE.Group();
+  kneeL.position.set(thighLen, 0, 0);
+  hipL.add(kneeL);
+  attachPart(kneeL, 4, Math.PI, 0, 0);
+
+  // PROVED: Ankle channels (ch33..35, ch40..42) are absolute motionRoot-space 'XZY' orientations!
+  // We apply ankle.quaternion = inv(q_knee_in_motionRoot) * q_foot_motionRoot, with Foot mesh at Rz(PI).
+  const ankleL = new THREE.Group();
+  ankleL.rotation.order = 'XZY';
+  ankleL.position.set(shinLen, 0, 0);
+  kneeL.add(ankleL);
+  attachPart(ankleL, 1, 0, 0, footMeshRotZ);
+
+  // RIGHT LEG (LegA, ch29..35): attached at true Pelvis hip socket (hipDrop, 0, +hipHalfW)
+  const hipR = new THREE.Group();
+  hipR.rotation.order = 'XZY';
+  hipR.position.set(hipDrop, 0, +hipHalfW);
+  pelvis.add(hipR);
+  attachPart(hipR, 9, Math.PI, 0, 0);
+
+  const kneeR = new THREE.Group();
+  kneeR.position.set(thighLen, 0, 0);
+  hipR.add(kneeR);
+  attachPart(kneeR, 3, Math.PI, 0, 0);
+
+  const ankleR = new THREE.Group();
+  ankleR.rotation.order = 'XZY';
+  ankleR.position.set(shinLen, 0, 0);
+  kneeR.add(ankleR);
+  attachPart(ankleR, 0, 0, 0, footMeshRotZ);
+
+  return {
+    def,
+    root,
+    motionRoot,
+    rootPose,
+    joints: {
+      pelvis,
+      torso,
+      head,
+      shoulderL,
+      elbowL,
+      wristL,
+      shoulderR,
+      elbowR,
+      wristR,
+      hipL,
+      kneeL,
+      ankleL,
+      hipR,
+      kneeR,
+      ankleR,
+    },
+    headProp,
+    hairLinks,
+    hairPhysics: {
+      prevHeadPos: new THREE.Vector3(),
+      prevHeadVel: new THREE.Vector3(),
+      prevHeadForward: new THREE.Vector3(0, 0, 1),
+      prevPelvisPos: new THREE.Vector3(),
+      prevPelvisVel: new THREE.Vector3(),
+      prevPelvisForward: new THREE.Vector3(0, 0, 1),
+      initialized: false,
+    },
+    handMorphL,
+    handMorphR,
+    basePelvisY,
+    footSoleDepth,
+    blendChannels: new Float32Array(VF1_MOTION_CHANNELS),
+    blendQuats: Array.from({ length: 12 }, () => new THREE.Quaternion()),
+    hasBlendInit: false,
+    totalTriangles,
+    partCount,
+    geometries,
+    wireMeshes,
+    shadowMeshes,
+    normalLines,
+    dispose: () => {
+      for (const g of geometries) g.dispose();
+    },
+  };
+}
+
+function updateHandSlot(slot: HandMorphSlot | null, targetOpen: number, rate: number): void {
+  if (!slot || slot.holders.length < 2) return;
+  const clamped = Math.max(0, Math.min(1, targetOpen));
+  slot.currentOpen += (clamped - slot.currentOpen) * rate;
+  const nextIdx = Math.round(slot.currentOpen * (slot.holders.length - 1));
+  if (nextIdx !== slot.activeIdx) {
+    slot.holders[slot.activeIdx].visible = false;
+    slot.holders[nextIdx].visible = true;
+    slot.activeIdx = nextIdx;
+  }
+}
+
+/**
+ * Smoothly morph Left & Right ROM Bank 1 hands between clenched fist (0.0) and spread open fingers (1.0).
+ */
+export function setRigHandOpenness(
+  rig: FighterRig,
+  targetLeftOpen: number,
+  targetRightOpen: number,
+  smoothRate = 0.28
+): void {
+  updateHandSlot(rig.handMorphL, targetLeftOpen, smoothRate);
+  updateHandSlot(rig.handMorphR, targetRightOpen, smoothRate);
+}
+
+const _tmpHeadPos = new THREE.Vector3();
+const _tmpHeadVel = new THREE.Vector3();
+const _tmpHeadAcc = new THREE.Vector3();
+const _tmpHeadQuat = new THREE.Quaternion();
+const _tmpHeadFwd = new THREE.Vector3();
+const _tmpHeadSpin = new THREE.Vector3();
+const _tmpPelvisPos = new THREE.Vector3();
+const _tmpPelvisVel = new THREE.Vector3();
+const _tmpPelvisAcc = new THREE.Vector3();
+const _tmpPelvisQuat = new THREE.Quaternion();
+const _tmpPelvisFwd = new THREE.Vector3();
+const _tmpPelvisSpin = new THREE.Vector3();
+const _tmpForceWorld = new THREE.Vector3();
+const _tmpForceLocal = new THREE.Vector3();
+const _tmpParentQuat = new THREE.Quaternion();
+const _tmpAnkleLPos = new THREE.Vector3();
+const _tmpAnkleRPos = new THREE.Vector3();
+const _tmpPropQuat = new THREE.Quaternion();
+const _tmpPropScale = new THREE.Vector3();
+const _tmpDeltaQ = new THREE.Quaternion();
+const _tmpDeltaE = new THREE.Euler();
+
+/**
+ * Knock off detachable headwear (e.g. Pai Chan's Bank 0 #210 blue Chinese cap!)
+ * into world-space 3D ballistic tumble + ring floor bounce until next round!
+ */
+export function knockOffHeadProp(
+  rig: FighterRig,
+  worldContainer: THREE.Object3D,
+  impX: number,
+  impY: number,
+  impZ: number
+): void {
+  const hp = rig.headProp;
+  if (!hp || hp.detached) return;
+
+  rig.root.updateMatrixWorld(true);
+  hp.mesh.getWorldPosition(hp.worldPos);
+  hp.mesh.getWorldQuaternion(_tmpPropQuat);
+  hp.mesh.getWorldScale(_tmpPropScale);
+
+  // Detach from headHairAnchor into arena world space cleanly
+  worldContainer.add(hp.mesh);
+  hp.mesh.position.copy(hp.worldPos);
+  hp.mesh.quaternion.copy(_tmpPropQuat);
+  hp.mesh.scale.copy(_tmpPropScale);
+
+  hp.worldVel.set(impX, impY, impZ);
+  hp.angVel.set(
+    (Math.random() > 0.5 ? 1 : -1) * (8.5 + Math.random() * 5.0),
+    (Math.random() - 0.5) * 9.0,
+    (Math.random() > 0.5 ? 1 : -1) * (6.5 + Math.random() * 4.5)
+  );
+  hp.detached = true;
+  hp.settled = false;
+
+  // Hide headband tails attached to the fallen headwear (e.g. Kage's #110-#120 headband tails)
+  for (const hl of rig.hairLinks) {
+    if (hl.detachWithHeadProp && hl.linkIndex === 0) {
+      hl.node.visible = false;
+    }
+  }
+}
+
+/** Re-seat Pai's cap / Kage's headband cleanly back onto the head at the start of a new round! */
+export function resetHeadProp(rig: FighterRig): void {
+  const hp = rig.headProp;
+  if (!hp) return;
+  if (hp.mesh.parent !== hp.restParent) {
+    hp.restParent.add(hp.mesh);
+  }
+  hp.mesh.position.copy(hp.restPos);
+  hp.mesh.rotation.copy(hp.restRot);
+  hp.mesh.scale.setScalar(hp.restScale);
+  hp.detached = false;
+  hp.settled = false;
+  hp.worldVel.set(0, 0, 0);
+  hp.angVel.set(0, 0, 0);
+
+  for (const hl of rig.hairLinks) {
+    if (hl.detachWithHeadProp && hl.linkIndex === 0) {
+      hl.node.visible = true;
+    }
+  }
+}
+
+/** Step 3D rigid-body ballistic flight, spin, and ring-deck bounce for knocked-off headwear! */
+export function stepHeadPropPhysics(rig: FighterRig, dtSec: number): void {
+  const hp = rig.headProp;
+  if (!hp || !hp.detached || hp.settled) return;
+
+  const dt = Math.min(Math.max(dtSec, 1 / 240), 1 / 30);
+  hp.worldVel.y -= 14.8 * dt; // Authentic VF1 gravity
+  hp.worldPos.addScaledVector(hp.worldVel, dt);
+
+  // Spin in 3D space
+  _tmpDeltaE.set(hp.angVel.x * dt, hp.angVel.y * dt, hp.angVel.z * dt);
+  _tmpDeltaQ.setFromEuler(_tmpDeltaE);
+  hp.mesh.quaternion.premultiply(_tmpDeltaQ).normalize();
+
+  // Ring deck bounce (top of ring is Y=0; if flying outside 3.9m ring edge, let it fall off the stage!)
+  const onRing = Math.abs(hp.worldPos.x) < 4.05 && Math.abs(hp.worldPos.z) < 4.05;
+  const floorY = onRing ? 0.05 : -6.0;
+
+  if (hp.worldPos.y <= floorY) {
+    hp.worldPos.y = floorY;
+    if (Math.abs(hp.worldVel.y) > 0.55) {
+      hp.worldVel.y = -hp.worldVel.y * 0.44;
+      hp.worldVel.x *= 0.68;
+      hp.worldVel.z *= 0.68;
+      hp.angVel.multiplyScalar(0.55);
+    } else {
+      hp.worldVel.y = 0;
+      hp.worldVel.x *= 0.78;
+      hp.worldVel.z *= 0.78;
+      hp.angVel.multiplyScalar(0.7);
+      if (hp.worldVel.lengthSq() < 0.008 && hp.angVel.lengthSq() < 0.04) {
+        hp.settled = true;
+      }
+    }
+  }
+
+  hp.mesh.position.copy(hp.worldPos);
+}
+
+/**
+ * Dramatic 1993 VF1 arcade-grade 3D damped 2-axis spring-pendulum physics for:
+ * - Akira's white headband (#465) & black belt (#466-#467)
+ * - Sarah's full 5-link blonde ponytail (#137-#141)
+ * - Lau's 5-link braid (#68-#72)
+ * - Pai's full 5-link twin hair braids/ribbons (#212-#221)
+ * - Wolf's back hair (#176-#177)
+ * - Kage's twin 5-link headband tails (#110-#120)
+ * Pivots freely RIGHT FROM THE ROOT LINK (ci === 0) via linear acceleration,
+ * rotational turn-whip torque, gravity, and aerodynamic drag!
+ */
+export function stepFighterHairPhysics(rig: FighterRig, dtSec: number): void {
+  if (rig.hairLinks.length === 0) return;
+  const dt = Math.min(Math.max(dtSec, 1 / 240), 1 / 30);
+
+  rig.root.updateMatrixWorld(true);
+  rig.joints.head.getWorldPosition(_tmpHeadPos);
+  rig.joints.head.getWorldQuaternion(_tmpHeadQuat);
+  _tmpHeadFwd.set(1, 0, 0).applyQuaternion(_tmpHeadQuat);
+
+  rig.joints.pelvis.getWorldPosition(_tmpPelvisPos);
+  rig.joints.pelvis.getWorldQuaternion(_tmpPelvisQuat);
+  _tmpPelvisFwd.set(0, 1, 0).applyQuaternion(_tmpPelvisQuat);
+
+  const phys = rig.hairPhysics;
+  if (!phys.initialized || _tmpHeadPos.distanceToSquared(phys.prevHeadPos) > 1.6) {
+    phys.prevHeadPos.copy(_tmpHeadPos);
+    phys.prevHeadVel.set(0, 0, 0);
+    phys.prevHeadForward.copy(_tmpHeadFwd);
+    phys.prevPelvisPos.copy(_tmpPelvisPos);
+    phys.prevPelvisVel.set(0, 0, 0);
+    phys.prevPelvisForward.copy(_tmpPelvisFwd);
+    phys.initialized = true;
+    for (const hl of rig.hairLinks) {
+      hl.angleX = hl.basePitchX;
+      hl.angleZ = 0;
+      hl.velX = 0;
+      hl.velZ = 0;
+      hl.node.rotation.set(hl.angleX, hl.baseYawY, hl.angleZ, 'YXZ');
+    }
+    return;
+  }
+
+  // Head & Pelvis world linear velocity, acceleration, AND rotational spin whip!
+  _tmpHeadVel.subVectors(_tmpHeadPos, phys.prevHeadPos).divideScalar(dt);
+  _tmpHeadAcc.subVectors(_tmpHeadVel, phys.prevHeadVel).divideScalar(dt);
+  _tmpHeadSpin.subVectors(_tmpHeadFwd, phys.prevHeadForward).divideScalar(dt);
+  if (_tmpHeadAcc.length() > 80) _tmpHeadAcc.setLength(80);
+  if (_tmpHeadVel.length() > 22) _tmpHeadVel.setLength(22);
+  if (_tmpHeadSpin.length() > 14) _tmpHeadSpin.setLength(14);
+  phys.prevHeadPos.copy(_tmpHeadPos);
+  phys.prevHeadVel.lerp(_tmpHeadVel, 0.45);
+  phys.prevHeadForward.copy(_tmpHeadFwd);
+
+  _tmpPelvisVel.subVectors(_tmpPelvisPos, phys.prevPelvisPos).divideScalar(dt);
+  _tmpPelvisAcc.subVectors(_tmpPelvisVel, phys.prevPelvisVel).divideScalar(dt);
+  _tmpPelvisSpin.subVectors(_tmpPelvisFwd, phys.prevPelvisForward).divideScalar(dt);
+  if (_tmpPelvisAcc.length() > 80) _tmpPelvisAcc.setLength(80);
+  if (_tmpPelvisVel.length() > 22) _tmpPelvisVel.setLength(22);
+  if (_tmpPelvisSpin.length() > 14) _tmpPelvisSpin.setLength(14);
+  phys.prevPelvisPos.copy(_tmpPelvisPos);
+  phys.prevPelvisVel.lerp(_tmpPelvisVel, 0.45);
+  phys.prevPelvisForward.copy(_tmpPelvisFwd);
+
+  let prevChainId = -1;
+  let prevVelX = 0;
+  let prevVelZ = 0;
+
+  for (const hl of rig.hairLinks) {
+    if (hl.chainId !== prevChainId) {
+      prevChainId = hl.chainId;
+      prevVelX = 0;
+      prevVelZ = 0;
+    }
+
+    const isBelt = hl.attachTo === 'pelvis';
+    const isRoot = hl.linkIndex === 0;
+    const vel = isBelt ? _tmpPelvisVel : _tmpHeadVel;
+    const acc = isBelt ? _tmpPelvisAcc : _tmpHeadAcc;
+    const spin = isBelt ? _tmpPelvisSpin : _tmpHeadSpin;
+    // Root knot receives strong rotational turn-whip & lower gravity stiffness so hair/ponytail swings RIGHT FROM THE ROOT!
+    const spinSign = isBelt ? (isRoot ? -2.4 : -1.1) : (isRoot ? 3.2 : 1.2);
+    const velDrag = isRoot ? 7.4 : 4.2;
+    const gravY = isRoot ? -5.4 : -9.0;
+
+    _tmpForceWorld.set(
+      -acc.x * hl.inertia - vel.x * velDrag + spin.x * spinSign * hl.inertia,
+      gravY - acc.y * hl.inertia - vel.y * (velDrag * 0.78) + spin.y * spinSign * hl.inertia,
+      -acc.z * hl.inertia - vel.z * velDrag + spin.z * spinSign * hl.inertia
+    );
+
+    hl.parentNode.updateWorldMatrix(true, false);
+    hl.parentNode.getWorldQuaternion(_tmpParentQuat);
+    _tmpParentQuat.invert();
+    _tmpForceLocal.copy(_tmpForceWorld).applyQuaternion(_tmpParentQuat);
+
+    // In linkPivot local space, hair/belt hangs along -Y:
+    //   Rx(+theta)*(0,-1,0) = (0, -cos, -sin) -> theta = atan2(-fz, -fy)
+    //   Rz(+phi)  *(0,-1,0) = (+sin, -cos, 0) -> phi   = atan2(fx, -fy)
+    const downComp = Math.max(1.0, -_tmpForceLocal.y);
+    const rawTargetX = Math.atan2(-_tmpForceLocal.z, downComp);
+    const rawTargetZ = Math.atan2(_tmpForceLocal.x, downComp);
+
+    // Root link (ci === 0) pivots widest & earliest; child links follow coherently without bending only in the middle!
+    const restBlend = isRoot ? 0.03 : 0.14;
+    const minPitchX = isBelt ? (isRoot ? -2.2 : -0.85) : isRoot ? -1.45 : -0.78;
+    const maxPitchX = isBelt ? (isRoot ? 1.35 : 0.75) : isRoot ? 2.35 : 0.85;
+    const maxRollZ = isRoot ? 2.05 : 0.72;
+    const targetX = Math.max(
+      minPitchX,
+      Math.min(maxPitchX, rawTargetX * (1 - restBlend) + hl.basePitchX * restBlend)
+    );
+    const targetZ = Math.max(-maxRollZ, Math.min(maxRollZ, rawTargetZ));
+
+    // Cohesive wave propagation from root down to tip (root leads, tip trails smoothly)
+    const whipX = isRoot ? 0 : prevVelX * 0.18;
+    const whipZ = isRoot ? 0 : prevVelZ * 0.18;
+    const accX = hl.stiffness * (targetX - hl.angleX) - hl.damping * hl.velX + whipX * 5.2;
+    const accZ = hl.stiffness * (targetZ - hl.angleZ) - hl.damping * hl.velZ + whipZ * 5.2;
+
+    hl.velX = Math.max(-28, Math.min(28, hl.velX + accX * dt));
+    hl.velZ = Math.max(-28, Math.min(28, hl.velZ + accZ * dt));
+    hl.angleX = Math.max(minPitchX, Math.min(maxPitchX, hl.angleX + hl.velX * dt));
+    hl.angleZ = Math.max(-maxRollZ, Math.min(maxRollZ, hl.angleZ + hl.velZ * dt));
+
+    hl.node.rotation.set(hl.angleX, hl.baseYawY, hl.angleZ, 'YXZ');
+
+    prevVelX = hl.velX;
+    prevVelZ = hl.velZ;
+  }
+}
+
+const _sampleBuf = new Float32Array(VF1_MOTION_CHANNELS);
+const _targetEuler = new THREE.Euler();
+const _targetQuat = new THREE.Quaternion();
+const _kneeWorldQ = new THREE.Quaternion();
+const _kneeInvQ = new THREE.Quaternion();
+
+function blendQuatSlot(
+  slot: THREE.Quaternion,
+  ex: number,
+  ey: number,
+  ez: number,
+  order: THREE.EulerOrder,
+  alpha: number,
+  hasInit: boolean
+): void {
+  _targetEuler.set(ex, ey, ez, order);
+  _targetQuat.setFromEuler(_targetEuler);
+  if (hasInit && alpha < 0.999) {
+    slot.slerp(_targetQuat, alpha);
+  } else {
+    slot.copy(_targetQuat);
+  }
+}
+
+function applyBlendedQuat(
+  targetObj: THREE.Object3D,
+  slot: THREE.Quaternion,
+  ex: number,
+  ey: number,
+  ez: number,
+  order: THREE.EulerOrder,
+  alpha: number,
+  hasInit: boolean
+): void {
+  blendQuatSlot(slot, ex, ey, ez, order, alpha, hasInit);
+  targetObj.quaternion.copy(slot);
+}
+
+/**
+ * Apply a decoded 43-channel Sega AM2 ROM pose directly onto the native Model 1 FighterRig!
+ * Uses true SO(3) Quaternion SLERP across every 3-DOF joint so clip transitions and
+ * gimbal-lock crossings (e.g. B1 #7 Crouching Kick Pelvis -90° ↔ +90°) NEVER flip backwards!
+ */
+export function applyRomChannelsToRig(
+  rig: FighterRig,
+  ch: Float32Array,
+  _timeSec: number,
+  _tgpSinLut: Float32Array | null,
+  options?: {
+    /** Apply horizontal X/Z root displacement from the motion (false in combat where physics owns X/Z) */
+    applyRootXZ?: boolean;
+    /** Apply vertical Y root height from the motion (true for grounded/crouch/kd, false when physics owns jump Y) */
+    applyRootY?: boolean;
+    /** Blend factor [0..1] for smooth AM2 transition between clips (1.0 = exact raw ROM frame) */
+    blendAlpha?: number;
+    /** Keep grounded feet flush with floor plane Y=0 (prevents foot sink/hover across differing fighter proportions) */
+    groundFeet?: boolean;
+  }
+): void {
+  const applyRootXZ = options?.applyRootXZ ?? false;
+  const applyRootY = options?.applyRootY ?? true;
+  const alpha = options?.blendAlpha ?? 1.0;
+  const hasInit = rig.hasBlendInit;
+
+  // Smooth root XYZ (ch 0..2) and 1-DOF hinges (elbowL 15, elbowR 22, kneeR 32, kneeL 39)
+  const b = rig.blendChannels;
+  if (hasInit && alpha < 0.999) {
+    for (let i = 0; i < 3; i++) {
+      b[i] += (ch[i] - b[i]) * alpha;
+    }
+    for (const hi of [15, 22, 32, 39]) {
+      let diff = ch[hi] - b[hi];
+      if (diff > Math.PI) diff -= Math.PI * 2;
+      else if (diff < -Math.PI) diff += Math.PI * 2;
+      b[hi] += diff * alpha;
+    }
+  } else {
+    b.set(ch);
+  }
+
+  // Scale ROM reference hip height (1.00m) proportionally to this fighter's exact ROM leg length
+  const heightScale = rig.basePelvisY / 1.15;
+  const rxPos = applyRootXZ ? b[0] : 0;
+  const ryPos = applyRootY ? Math.max(0.08, b[1] * heightScale) : rig.basePelvisY * 0.84;
+  // Note: ROM +Z moves fighter forward; inside motionRoot (Ry=PI), -Z is forward!
+  const rzPos = applyRootXZ ? -b[2] : 0;
+
+  rig.rootPose.position.set(rxPos, ryPos, rzPos);
+
+  const bq = rig.blendQuats;
+  const j = rig.joints;
+
+  // R_root = Ry(ch4) · Rx(ch3) · Rz(ch5) (order = 'YXZ')
+  applyBlendedQuat(rig.rootPose, bq[0], ch[3], ch[4], ch[5], 'YXZ', alpha, hasInit);
+
+  // Every 3-DOF body joint uses the proved Model 1 formula: R_j(c0, c1, c2) = Rx(c0) · Rz(-c2) · Ry(c1) (order = 'XZY')
+  applyBlendedQuat(j.torso, bq[1], ch[6], ch[7], -ch[8], 'XZY', alpha, hasInit);
+  applyBlendedQuat(j.head, bq[2], ch[9], ch[10], -ch[11], 'XZY', alpha, hasInit);
+
+  // PROVED FROM ROM ACROSS ALL POSES (Idle/Jab/Guard/Dural Win/Wolf Win):
+  //   ArmA (ch12..18) = RIGHT ARM (+Z shoulderR, UpperArm +6, Forearm +14, Hand +12 / #598)
+  //   ArmB (ch19..25) = LEFT ARM  (-Z shoulderL, UpperArm +7, Forearm +15, Hand +13 / #614)
+  applyBlendedQuat(j.shoulderR, bq[3], ch[12], ch[13], -ch[14], 'XZY', alpha, hasInit);
+  j.elbowR.rotation.set(0, 0, -b[15]);
+  applyBlendedQuat(j.wristR, bq[4], ch[16], ch[17], -ch[18], 'XZY', alpha, hasInit);
+
+  applyBlendedQuat(j.shoulderL, bq[5], ch[19], ch[20], -ch[21], 'XZY', alpha, hasInit);
+  j.elbowL.rotation.set(0, 0, -b[22]);
+  applyBlendedQuat(j.wristL, bq[6], ch[23], ch[24], -ch[25], 'XZY', alpha, hasInit);
+
+  // Pelvis & Legs (ch26..42) — true Quaternion SLERP completely eliminates B1 #7 pelvis flip!
+  applyBlendedQuat(j.pelvis, bq[7], ch[26], ch[27], -ch[28], 'XZY', alpha, hasInit);
+
+  // Right Leg (LegA, ch29..35)
+  applyBlendedQuat(j.hipR, bq[8], ch[29], ch[30], -ch[31], 'XZY', alpha, hasInit);
+  j.kneeR.rotation.set(0, 0, -b[32]);
+
+  // Left Leg (LegB, ch36..42)
+  applyBlendedQuat(j.hipL, bq[10], ch[36], ch[37], -ch[38], 'XZY', alpha, hasInit);
+  j.kneeL.rotation.set(0, 0, -b[39]);
+
+  // PROVED FROM ROM (20.59/24 vs 10.42/24 across Idle, Walk, Down B1#117, Back-Spin B1#5, Kick B1#1, Dural Win B2#60):
+  // Sega Model 1 stores Ankle rotations (ch33..35, ch40..42) as ABSOLUTE motionRoot-space 'XZY' orientations!
+  // Convert to shin-local via ankle.quaternion = inv(q_knee_in_motionRoot) * q_foot_motionRoot.
+  blendQuatSlot(bq[9], ch[33], ch[34], -ch[35], 'XZY', alpha, hasInit);
+  _kneeWorldQ.copy(rig.rootPose.quaternion).multiply(j.pelvis.quaternion).multiply(j.hipR.quaternion).multiply(j.kneeR.quaternion);
+  _kneeInvQ.copy(_kneeWorldQ).invert();
+  j.ankleR.quaternion.copy(_kneeInvQ).multiply(bq[9]);
+
+  blendQuatSlot(bq[11], ch[40], ch[41], -ch[42], 'XZY', alpha, hasInit);
+  _kneeWorldQ.copy(rig.rootPose.quaternion).multiply(j.pelvis.quaternion).multiply(j.hipL.quaternion).multiply(j.kneeL.quaternion);
+  _kneeInvQ.copy(_kneeWorldQ).invert();
+  j.ankleL.quaternion.copy(_kneeInvQ).multiply(bq[11]);
+
+  rig.hasBlendInit = true;
+
+  // Exact floor-contact alignment for grounded motions (keeps soles squarely on Y=0 across all fighter heights)
+  const shouldGround = (options?.groundFeet ?? true) && applyRootY && b[1] > 0.52 && b[1] < 1.35;
+  if (shouldGround) {
+    rig.root.updateMatrixWorld(true);
+    j.ankleL.getWorldPosition(_tmpAnkleLPos);
+    j.ankleR.getWorldPosition(_tmpAnkleRPos);
+    const lowestSoleRel =
+      Math.min(_tmpAnkleLPos.y, _tmpAnkleRPos.y) - rig.footSoleDepth - rig.root.position.y;
+    if (Math.abs(lowestSoleRel) < 0.35) {
+      rig.rootPose.position.y -= lowestSoleRel;
+    }
+  }
+}
+
+/**
+ * Apply an authentic AM2 ROM motion clip at a given time (30 Hz native AM2 frame rate,
+ * smoothly interpolated to 60/120 Hz)!
+ */
+export function applyRomMotionClip(
+  rig: FighterRig,
+  motion: DecodedRomMotion,
+  timeSec: number,
+  tgpSinLut: Float32Array | null,
+  loop = true,
+  applyRootXZ = false,
+  blendAlpha = 1.0
+): void {
+  const frameFloat = timeSec * 30.0;
+  sampleRomMotionFrame(motion, frameFloat, loop, _sampleBuf);
+  applyRomChannelsToRig(rig, _sampleBuf, timeSec, tgpSinLut, {
+    applyRootXZ,
+    applyRootY: true,
+    blendAlpha,
+    groundFeet: true,
+  });
+}
+
+/**
+ * Evaluate Fighter Arena showcase poses using the REAL decoded ROM motions
+ * + animated Bank 1 hand/finger morphs + hair physics!
+ */
+export function applyFighterPose(
+  rig: FighterRig,
+  pose: FighterPoseMode,
+  timeSec: number,
+  tgpSinLut: Float32Array | null,
+  motionCatalog?: RomMotionCatalog | null,
+  customMotion?: DecodedRomMotion | null,
+  dtSec = 1 / 60
+): void {
+  const [stanceL] = rig.def.stanceHandOpen ?? [0.6, 0.6];
+
+  if (pose === 'tpose') {
+    const j = rig.joints;
+    rig.rootPose.position.set(0, rig.basePelvisY * 0.92, 0);
+    rig.rootPose.rotation.set(0, 0, 0);
+    // Stand upright in native Model 1 coordinates (+X up for torso, +X down for pelvis/legs)
+    j.torso.rotation.set(Math.PI * 0.5, Math.PI * 0.5, 0, 'XZY');
+    j.head.rotation.set(-Math.PI * 0.5, Math.PI * 0.5, 0, 'XZY');
+    j.pelvis.rotation.set(-Math.PI * 0.5, Math.PI * 0.5, 0, 'XZY');
+    j.shoulderL.rotation.set(0, -Math.PI * 0.5, 0, 'XZY');
+    j.elbowL.rotation.set(0, 0, 0);
+    j.wristL.rotation.set(0, 0, 0);
+    j.shoulderR.rotation.set(0, Math.PI * 0.5, 0, 'XZY');
+    j.elbowR.rotation.set(0, 0, 0);
+    j.wristR.rotation.set(0, 0, 0);
+    j.hipL.rotation.set(0, 0, 0);
+    j.kneeL.rotation.set(0, 0, 0);
+    // Align world-space Foot (+0/+1 at Rz(PI)) flat on floor in T-pose (undo pelvis rotation)
+    _kneeInvQ.copy(j.pelvis.quaternion).invert();
+    j.ankleL.quaternion.copy(_kneeInvQ);
+    j.hipR.rotation.set(0, 0, 0);
+    j.kneeR.rotation.set(0, 0, 0);
+    j.ankleR.quaternion.copy(_kneeInvQ);
+    // Demo animated finger open/close cycle even in T-Pose for inspection
+    const wave = 0.5 + 0.5 * Math.sin(timeSec * 2.6);
+    setRigHandOpenness(rig, wave, wave, 0.35);
+    stepFighterHairPhysics(rig, dtSec);
+    return;
+  }
+
+  if (customMotion) {
+    applyRomMotionClip(rig, customMotion, timeSec, tgpSinLut, true, false, 1.0);
+    const open = 0.5 + 0.5 * Math.sin(timeSec * 3.0);
+    setRigHandOpenness(rig, open, open, 0.28);
+    stepFighterHairPhysics(rig, dtSec);
+    return;
+  }
+
+  if (motionCatalog && motionCatalog.bank1.size > 0) {
+    const V60_IDLE_BY_ID: Record<string, [1 | 2, number]> = {
+      akira: [2, 138],
+      'akira-2p': [2, 138],
+      pai: [2, 128],
+      lau: [1, 217],
+      wolf: [1, 211],
+      jeffry: [1, 227],
+      kage: [1, 232],
+      sarah: [1, 212],
+      jacky: [1, 212],
+      dural: [1, 18],
+    };
+    let clip: DecodedRomMotion | undefined;
+    if (pose === 'stance') {
+      const ref = V60_IDLE_BY_ID[rig.def.id];
+      if (ref) {
+        clip = ref[0] === 2 ? motionCatalog.bank2.get(ref[1]) : motionCatalog.bank1.get(ref[1]);
+      }
+    }
+    if (!clip) {
+      const id =
+        pose === 'punch'
+          ? VF1_BANK1_MOTIONS.p1
+          : pose === 'kick'
+            ? VF1_BANK1_MOTIONS.k
+            : pose === 'guard'
+              ? VF1_BANK1_MOTIONS.guardHigh
+              : VF1_BANK1_MOTIONS.idle;
+      clip = motionCatalog.bank1.get(id) ?? motionCatalog.bank1.get(VF1_BANK1_MOTIONS.idle);
+    }
+    if (clip) {
+      applyRomMotionClip(rig, clip, timeSec, tgpSinLut, true, false, 1.0);
+      const breath = 0.5 + 0.5 * Math.sin(timeSec * 3.2);
+      if (pose === 'punch') {
+        const phase = ((timeSec * 30) % clip.frameCount) / clip.frameCount;
+        const val = phase > 0.12 && phase < 0.72 ? 0.0 : stanceL;
+        setRigHandOpenness(rig, val, val, 0.45);
+      } else if (pose === 'kick') {
+        setRigHandOpenness(rig, 0.95, 0.95, 0.35);
+      } else if (pose === 'guard') {
+        setRigHandOpenness(rig, 0.15, 0.15, 0.3);
+      } else {
+        // Synchronized martial-arts finger breathing across both hands
+        const open = Math.max(0.05, Math.min(1, stanceL + (breath - 0.5) * 0.35));
+        setRigHandOpenness(rig, open, open, 0.24);
+      }
+      stepFighterHairPhysics(rig, dtSec);
+      return;
+    }
+  }
+}

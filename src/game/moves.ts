@@ -1,0 +1,666 @@
+export type HitLevel = 'high' | 'mid' | 'low' | 'throw' | 'down';
+export type AttackLimb = 'wristL' | 'wristR' | 'ankleL' | 'ankleR' | 'torso';
+
+export type MoveId =
+  | 'p1'
+  | 'p2'
+  | 'p3'
+  | 'pppk'
+  | 'pk'
+  | 'ppk'
+  | 'fp'
+  | 'bp'
+  | 'cp'
+  | 'dashP'
+  | 'k'
+  | 'kk'
+  | 'fk'
+  | 'bk'
+  | 'ck'
+  | 'sigPK'
+  | 'sigKG'
+  | 'jp'
+  | 'jk'
+  | 'throw'
+  | 'pounce'
+  | 'lowDown';
+
+export interface MoveSpec {
+  id: MoveId;
+  label: string;
+  /** Frames at 60 Hz before hitbox turns active */
+  startup: number;
+  /** Active hitbox window in 60 Hz frames */
+  active: number;
+  /** Recovery frames after active window */
+  recovery: number;
+  damage: number;
+  hitLevel: HitLevel;
+  /** Horizontal pushback on hit (m/s impulse) */
+  knockback: number;
+  /** Horizontal pushback on guard (m/s impulse) */
+  blockPush: number;
+  /** Vertical launch velocity (m/s) for VF1 floaty juggles (0 = grounded) */
+  launchY: number;
+  hitstun: number;
+  blockstun: number;
+  /** Impact freeze frames (60 Hz) */
+  hitstop: number;
+  activeLimb: AttackLimb;
+  /** Extra forward reach offset from joint pivot (meters) */
+  reachOffset: number;
+  /** 3D hit sphere radius around limb tip (meters) */
+  hitRadius: number;
+  /** Forward lunge velocity during startup/active (m/s) */
+  lungeSpeed: number;
+  isSweep?: boolean;
+  isThrow?: boolean;
+  isAir?: boolean;
+  /** Can hit knocked-down opponents on the ring floor (VF1 Down Attack / Pounce!) */
+  hitsDowned?: boolean;
+  /** True for leaping pounce attack (↑+P vs downed foe) */
+  isPounce?: boolean;
+  /** Earliest frame (0-based) to chain into follow-up combo move */
+  chainWindowStart?: number;
+  nextChainP?: MoveId;
+  nextChainK?: MoveId;
+  sfxHeavy?: boolean;
+}
+
+export const VF1_MOVES: Record<MoveId, MoveSpec> = {
+  p1: {
+    id: 'p1',
+    label: 'Jab (P)',
+    startup: 7,
+    active: 4,
+    recovery: 11,
+    damage: 10,
+    hitLevel: 'high',
+    knockback: 1.9,
+    blockPush: 1.3,
+    launchY: 0,
+    hitstun: 16,
+    blockstun: 10,
+    hitstop: 4,
+    activeLimb: 'wristL',
+    reachOffset: 0.26,
+    hitRadius: 0.4,
+    lungeSpeed: 1.8,
+    chainWindowStart: 4,
+    nextChainP: 'p2',
+    nextChainK: 'pk',
+  },
+  p2: {
+    id: 'p2',
+    label: 'Straight (P-P)',
+    startup: 7,
+    active: 4,
+    recovery: 13,
+    damage: 12,
+    hitLevel: 'high',
+    knockback: 2.4,
+    blockPush: 1.5,
+    launchY: 0,
+    hitstun: 18,
+    blockstun: 11,
+    hitstop: 4,
+    activeLimb: 'wristR',
+    reachOffset: 0.28,
+    hitRadius: 0.42,
+    lungeSpeed: 2.2,
+    chainWindowStart: 4,
+    nextChainP: 'p3',
+    nextChainK: 'ppk',
+  },
+  p3: {
+    id: 'p3',
+    label: 'Palm Finisher (P-P-P)',
+    startup: 9,
+    active: 5,
+    recovery: 18,
+    damage: 17,
+    hitLevel: 'mid',
+    knockback: 4.4,
+    blockPush: 2.4,
+    launchY: 2.2,
+    hitstun: 22,
+    blockstun: 13,
+    hitstop: 6,
+    activeLimb: 'wristL',
+    reachOffset: 0.3,
+    hitRadius: 0.46,
+    lungeSpeed: 2.8,
+    chainWindowStart: 5,
+    nextChainK: 'pppk',
+    sfxHeavy: true,
+  },
+  pppk: {
+    id: 'pppk',
+    label: '4-Hit Combo Kick (P-P-P-K)',
+    startup: 10,
+    active: 6,
+    recovery: 20,
+    damage: 24,
+    hitLevel: 'mid',
+    knockback: 6.8,
+    blockPush: 3.2,
+    launchY: 4.8,
+    hitstun: 28,
+    blockstun: 15,
+    hitstop: 8,
+    activeLimb: 'ankleR',
+    reachOffset: 0.34,
+    hitRadius: 0.5,
+    lungeSpeed: 3.0,
+    sfxHeavy: true,
+  },
+  pk: {
+    id: 'pk',
+    label: 'Snap Kick (P-K)',
+    startup: 9,
+    active: 5,
+    recovery: 16,
+    damage: 17,
+    hitLevel: 'high',
+    knockback: 4.6,
+    blockPush: 2.3,
+    launchY: 0,
+    hitstun: 21,
+    blockstun: 13,
+    hitstop: 5,
+    activeLimb: 'ankleR',
+    reachOffset: 0.3,
+    hitRadius: 0.46,
+    lungeSpeed: 2.4,
+    chainWindowStart: 6,
+    nextChainK: 'kk',
+    sfxHeavy: true,
+  },
+  ppk: {
+    id: 'ppk',
+    label: 'Roundhouse (P-P-K)',
+    startup: 10,
+    active: 5,
+    recovery: 19,
+    damage: 22,
+    hitLevel: 'high',
+    knockback: 6.4,
+    blockPush: 3.0,
+    launchY: 4.2,
+    hitstun: 26,
+    blockstun: 14,
+    hitstop: 7,
+    activeLimb: 'ankleR',
+    reachOffset: 0.32,
+    hitRadius: 0.48,
+    lungeSpeed: 2.8,
+    sfxHeavy: true,
+  },
+  fp: {
+    id: 'fp',
+    label: 'Mid Elbow (→+P)',
+    startup: 10,
+    active: 5,
+    recovery: 16,
+    damage: 20,
+    hitLevel: 'mid',
+    knockback: 4.8,
+    blockPush: 2.6,
+    launchY: 3.2,
+    hitstun: 22,
+    blockstun: 13,
+    hitstop: 7,
+    activeLimb: 'wristR',
+    reachOffset: 0.3,
+    hitRadius: 0.46,
+    lungeSpeed: 3.6,
+    sfxHeavy: true,
+  },
+  bp: {
+    id: 'bp',
+    label: 'Signature Strike (←+P)',
+    startup: 11,
+    active: 5,
+    recovery: 18,
+    damage: 25,
+    hitLevel: 'mid',
+    knockback: 6.6,
+    blockPush: 3.2,
+    launchY: 3.8,
+    hitstun: 26,
+    blockstun: 15,
+    hitstop: 8,
+    activeLimb: 'torso',
+    reachOffset: 0.34,
+    hitRadius: 0.5,
+    lungeSpeed: 4.2,
+    sfxHeavy: true,
+  },
+  dashP: {
+    id: 'dashP',
+    label: 'Lunge Special (→→+P)',
+    startup: 10,
+    active: 6,
+    recovery: 18,
+    damage: 26,
+    hitLevel: 'mid',
+    knockback: 6.2,
+    blockPush: 3.0,
+    launchY: 4.5,
+    hitstun: 26,
+    blockstun: 14,
+    hitstop: 8,
+    activeLimb: 'wristR',
+    reachOffset: 0.34,
+    hitRadius: 0.5,
+    lungeSpeed: 5.0,
+    sfxHeavy: true,
+  },
+  cp: {
+    id: 'cp',
+    label: 'Low Punch (↓+P)',
+    startup: 8,
+    active: 4,
+    recovery: 11,
+    damage: 9,
+    hitLevel: 'low',
+    knockback: 1.8,
+    blockPush: 1.2,
+    launchY: 0,
+    hitstun: 14,
+    blockstun: 9,
+    hitstop: 4,
+    activeLimb: 'wristL',
+    reachOffset: 0.25,
+    hitRadius: 0.42,
+    lungeSpeed: 1.2,
+  },
+  k: {
+    id: 'k',
+    label: 'High Side Kick (K)',
+    startup: 10,
+    active: 5,
+    recovery: 17,
+    damage: 19,
+    hitLevel: 'high',
+    knockback: 5.2,
+    blockPush: 2.5,
+    launchY: 0,
+    hitstun: 21,
+    blockstun: 13,
+    hitstop: 6,
+    activeLimb: 'ankleR',
+    reachOffset: 0.34,
+    hitRadius: 0.48,
+    lungeSpeed: 2.2,
+    chainWindowStart: 5,
+    nextChainK: 'kk',
+    sfxHeavy: true,
+  },
+  kk: {
+    id: 'kk',
+    label: 'Double Kick (K-K)',
+    startup: 10,
+    active: 5,
+    recovery: 19,
+    damage: 23,
+    hitLevel: 'mid',
+    knockback: 6.2,
+    blockPush: 2.8,
+    launchY: 4.4,
+    hitstun: 25,
+    blockstun: 14,
+    hitstop: 7,
+    activeLimb: 'ankleL',
+    reachOffset: 0.34,
+    hitRadius: 0.5,
+    lungeSpeed: 2.8,
+    sfxHeavy: true,
+  },
+  fk: {
+    id: 'fk',
+    label: 'Launching Knee (→+K)',
+    startup: 11,
+    active: 5,
+    recovery: 19,
+    damage: 21,
+    hitLevel: 'mid',
+    knockback: 2.6,
+    blockPush: 2.2,
+    launchY: 7.4,
+    hitstun: 30,
+    blockstun: 14,
+    hitstop: 7,
+    activeLimb: 'ankleR',
+    reachOffset: 0.28,
+    hitRadius: 0.48,
+    lungeSpeed: 3.2,
+    sfxHeavy: true,
+  },
+  bk: {
+    id: 'bk',
+    label: 'Signature Kick (←+K)',
+    startup: 11,
+    active: 6,
+    recovery: 20,
+    damage: 24,
+    hitLevel: 'mid',
+    knockback: 6.8,
+    blockPush: 3.0,
+    launchY: 5.2,
+    hitstun: 28,
+    blockstun: 15,
+    hitstop: 8,
+    activeLimb: 'ankleR',
+    reachOffset: 0.36,
+    hitRadius: 0.5,
+    lungeSpeed: 3.0,
+    sfxHeavy: true,
+  },
+  ck: {
+    id: 'ck',
+    label: 'Low Sweep (↓+K)',
+    startup: 11,
+    active: 5,
+    recovery: 21,
+    damage: 18,
+    hitLevel: 'low',
+    knockback: 3.2,
+    blockPush: 2.0,
+    launchY: 2.8,
+    hitstun: 28,
+    blockstun: 15,
+    hitstop: 6,
+    activeLimb: 'ankleR',
+    reachOffset: 0.36,
+    hitRadius: 0.5,
+    lungeSpeed: 2.2,
+    isSweep: true,
+    sfxHeavy: true,
+  },
+  sigPK: {
+    id: 'sigPK',
+    label: 'Special Strike (P+K)',
+    startup: 11,
+    active: 6,
+    recovery: 20,
+    damage: 28,
+    hitLevel: 'mid',
+    knockback: 7.4,
+    blockPush: 3.4,
+    launchY: 5.6,
+    hitstun: 30,
+    blockstun: 15,
+    hitstop: 9,
+    activeLimb: 'wristR',
+    reachOffset: 0.34,
+    hitRadius: 0.52,
+    lungeSpeed: 4.0,
+    sfxHeavy: true,
+  },
+  sigKG: {
+    id: 'sigKG',
+    label: 'Special Kick (K+G)',
+    startup: 12,
+    active: 6,
+    recovery: 21,
+    damage: 27,
+    hitLevel: 'high',
+    knockback: 7.8,
+    blockPush: 3.2,
+    launchY: 6.2,
+    hitstun: 30,
+    blockstun: 15,
+    hitstop: 9,
+    activeLimb: 'ankleR',
+    reachOffset: 0.38,
+    hitRadius: 0.54,
+    lungeSpeed: 3.4,
+    sfxHeavy: true,
+  },
+  jp: {
+    id: 'jp',
+    label: 'Jump Punch',
+    startup: 6,
+    active: 12,
+    recovery: 10,
+    damage: 15,
+    hitLevel: 'mid',
+    knockback: 3.2,
+    blockPush: 2.0,
+    launchY: 0,
+    hitstun: 18,
+    blockstun: 12,
+    hitstop: 5,
+    activeLimb: 'wristR',
+    reachOffset: 0.26,
+    hitRadius: 0.46,
+    lungeSpeed: 0,
+    isAir: true,
+  },
+  jk: {
+    id: 'jk',
+    label: 'Flying Kick',
+    startup: 7,
+    active: 14,
+    recovery: 12,
+    damage: 22,
+    hitLevel: 'mid',
+    knockback: 5.5,
+    blockPush: 2.8,
+    launchY: 3.0,
+    hitstun: 24,
+    blockstun: 14,
+    hitstop: 7,
+    activeLimb: 'ankleR',
+    reachOffset: 0.34,
+    hitRadius: 0.5,
+    lungeSpeed: 0,
+    isAir: true,
+    sfxHeavy: true,
+  },
+  throw: {
+    id: 'throw',
+    label: 'Shoulder Throw (P+G)',
+    startup: 5,
+    active: 6,
+    recovery: 20,
+    damage: 34,
+    hitLevel: 'throw',
+    knockback: 8.2,
+    blockPush: 0,
+    launchY: 5.4,
+    hitstun: 36,
+    blockstun: 0,
+    hitstop: 8,
+    activeLimb: 'wristL',
+    reachOffset: 0.3,
+    hitRadius: 0.6,
+    lungeSpeed: 3.2,
+    isThrow: true,
+    sfxHeavy: true,
+  },
+  pounce: {
+    id: 'pounce',
+    label: 'Pouncing Down Attack (↑+P)',
+    startup: 12,
+    active: 14,
+    recovery: 14,
+    damage: 24,
+    hitLevel: 'down',
+    knockback: 1.5,
+    blockPush: 0,
+    launchY: 0,
+    hitstun: 18,
+    blockstun: 0,
+    hitstop: 8,
+    activeLimb: 'wristR',
+    reachOffset: 0.22,
+    hitRadius: 0.65,
+    lungeSpeed: 0,
+    hitsDowned: true,
+    isPounce: true,
+    sfxHeavy: true,
+  },
+  lowDown: {
+    id: 'lowDown',
+    label: 'Ground Down Strike (↓+P)',
+    startup: 8,
+    active: 6,
+    recovery: 14,
+    damage: 15,
+    hitLevel: 'down',
+    knockback: 1.0,
+    blockPush: 0,
+    launchY: 0,
+    hitstun: 14,
+    blockstun: 0,
+    hitstop: 6,
+    activeLimb: 'wristL',
+    reachOffset: 0.28,
+    hitRadius: 0.62,
+    lungeSpeed: 2.0,
+    hitsDowned: true,
+    sfxHeavy: true,
+  },
+};
+
+export interface FighterMoveFlavor {
+  bp: string;
+  bk: string;
+  dashP: string;
+  sigPK: string;
+  sigKG: string;
+  pppk: string;
+  throwLabel: string;
+  pounce: string;
+}
+
+const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
+  akira: {
+    bp: '鉄山靠 Tetsuzanko (←+P)',
+    bk: '連環腿 Renkantai (←+K)',
+    dashP: '躍歩頂肘 Yakuho Chochu (→→+P)',
+    sigPK: '崩撃雲身双虎掌 Soukosho (P+K)',
+    sigKG: '提膝弾腿 Teishitsu Dantai (K+G)',
+    pppk: '八極連撃 (P-P-P-K)',
+    throwLabel: '崩撃投げ (P+G)',
+    pounce: '震脚追い討ち (↑+P)',
+  },
+  pai: {
+    bp: '燕青裏掌 Ensei Palm (←+P)',
+    bk: '旋風脚 Senpukyaku (←+K)',
+    dashP: '翻身掌 Hanshinsho (→→+P)',
+    sigPK: '燕青連掌 Ensei Rensho (P+K)',
+    sigKG: 'バック宙蹴り Somersault (K+G)',
+    pppk: '燕青拳四連撃 (P-P-P-K)',
+    throwLabel: '背負い投げ (P+G)',
+    pounce: '燕青追い討ち (↑+P)',
+  },
+  lau: {
+    bp: '斜上掌 Shajousho (←+P)',
+    bk: '虎燕旋風脚 Spin Kick (←+K)',
+    dashP: '虎燕突き Koen Thrust (→→+P)',
+    sigPK: '虎燕双掌 Koen Twin Palm (P+K)',
+    sigKG: '虎燕脚 Koen Crescent (K+G)',
+    pppk: '虎燕四連撃 (P-P-P-K)',
+    throwLabel: '虎燕投げ (P+G)',
+    pounce: '虎燕追い討ち (↑+P)',
+  },
+  wolf: {
+    bp: 'ショートラリアット Lariat (←+P)',
+    bk: 'ドロップキック Dropkick (←+K)',
+    dashP: 'ボディプレス Body Press (→→+P)',
+    sigPK: 'トマホークチョップ Chop (P+K)',
+    sigKG: 'フライングニールキック (K+G)',
+    pppk: 'パワーコンビネーション (P-P-P-K)',
+    throwLabel: 'ジャイアントスイング (P+G)',
+    pounce: 'エルボードロップ追い討ち (↑+P)',
+  },
+  jeffry: {
+    bp: 'ハンマーパンチ Hammer (←+P)',
+    bk: 'ヒールキック Heel Kick (←+K)',
+    dashP: 'スプラッシュマウンテン (→→+P)',
+    sigPK: 'ダブルハンマー Double (P+K)',
+    sigKG: 'ケンカキック Power Kick (K+G)',
+    pppk: 'パンクラチオン連撃 (P-P-P-K)',
+    throwLabel: 'パワーボム Powerbomb (P+G)',
+    pounce: 'ボディスタンプ追い討ち (↑+P)',
+  },
+  kage: {
+    bp: '裏拳 Uraken (←+P)',
+    bk: '弧月蹴り Kogetsu Kick (←+K)',
+    dashP: '十文字 Jumonji (→→+P)',
+    sigPK: '疾風肘打 Shippu Strike (P+K)',
+    sigKG: '踵落とし Heel Drop (K+G)',
+    pppk: '葉隠四連撃 (P-P-P-K)',
+    throwLabel: '巴投げ Tomoe Nage (P+G)',
+    pounce: '忍法追い討ち (↑+P)',
+  },
+  sarah: {
+    bp: 'バックナックル Backfist (←+P)',
+    bk: 'フラミンゴソバット Sobat (←+K)',
+    dashP: 'ライジングエルボー Elbow (→→+P)',
+    sigPK: 'ターンナックル Turn Fist (P+K)',
+    sigKG: 'サマーソルトキック Somersault (K+G)',
+    pppk: 'マーシャル四連撃 (P-P-P-K)',
+    throwLabel: 'ネックブリーカー (P+G)',
+    pounce: 'ジャンピングスタンプ (↑+P)',
+  },
+  jacky: {
+    bp: 'スピンバックナックル (←+P)',
+    bk: 'スピンヒールキック Spin (←+K)',
+    dashP: 'フラッシュピストン (→→+P)',
+    sigPK: 'エルボースピン Elbow (P+K)',
+    sigKG: 'サマーソルトキック Somersault (K+G)',
+    pppk: '截拳道四連撃 (P-P-P-K)',
+    throwLabel: 'フェイスクラッシャー (P+G)',
+    pounce: 'ジャンピングスタンプ (↑+P)',
+  },
+  dural: {
+    bp: 'クローム鉄山靠 Chrome Bash (←+P)',
+    bk: 'クロームサマーソルト (←+K)',
+    dashP: 'クロームエルボー (→→+P)',
+    sigPK: 'クローム双虎掌 (P+K)',
+    sigKG: 'クローム旋風脚 (K+G)',
+    pppk: 'デュラル四連撃 (P-P-P-K)',
+    throwLabel: 'クロームスロー (P+G)',
+    pounce: 'クローム追い討ち (↑+P)',
+  },
+};
+
+export function getFighterMoveLabel(fighterId: string, moveId: MoveId): string {
+  const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
+  const fl = FIGHTER_MOVE_FLAVOR[key];
+  if (fl) {
+    if (moveId === 'bp') return fl.bp;
+    if (moveId === 'bk') return fl.bk;
+    if (moveId === 'dashP') return fl.dashP;
+    if (moveId === 'sigPK') return fl.sigPK;
+    if (moveId === 'sigKG') return fl.sigKG;
+    if (moveId === 'pppk') return fl.pppk;
+    if (moveId === 'throw') return fl.throwLabel;
+    if (moveId === 'pounce') return fl.pounce;
+  }
+  return VF1_MOVES[moveId].label;
+}
+
+export function getFighterCommandList(fighterId: string): Array<[string, string]> {
+  const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
+  const fl = FIGHTER_MOVE_FLAVOR[key] ?? FIGHTER_MOVE_FLAVOR.akira;
+  return [
+    ['Move / Jump', 'A D W S (or ← → ↑ ↓) · Double-tap Dash'],
+    ['Combos', `P-P-P · P-P-K · P-P-P-K · P-K · K-K`],
+    ['← + P', fl.bp],
+    ['← + K', fl.bk],
+    ['→→ + P', fl.dashP],
+    ['P + K (or I)', fl.sigPK],
+    ['K + G (or O)', fl.sigKG],
+    ['↑+P / ↓+P', `ダウン攻撃: ${fl.pounce} (相手ダウン中)`],
+    ['P + G (or U)', fl.throwLabel],
+  ];
+}
+
+export function getMoveTotalFrames(spec: MoveSpec): number {
+  return spec.startup + spec.active + spec.recovery;
+}

@@ -1,0 +1,852 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import {
+  createModel1ShaderMaterial,
+  createPlanarShadowMaterial,
+  type Model1ShadingMode,
+} from '../model1/model1Shader';
+import {
+  decodeModel1Object,
+  type DecodedMeshData,
+  type PolyCatalog,
+} from '../model1/polyParser';
+import {
+  applyFighterPose,
+  buildFighterRig,
+  knockOffHeadProp,
+  resetHeadProp,
+  stepHeadPropPhysics,
+  type FighterBlockDef,
+  type FighterPoseMode,
+  type FighterRig,
+} from '../model1/fighterAssembler';
+import type { Model1PalettePreset } from '../model1/palettes';
+import { tgpCos, tgpSin, type Model1RomSet } from '../model1/romLoader';
+import type { DecodedRomMotion, RomMotionCatalog } from '../model1/motionDecoder';
+import { applyCombatRigPose } from '../game/combatPose';
+import type { FighterState, MatchPhase } from '../game/combatEngine';
+
+export interface PlayCameraFrame {
+  p1: FighterState;
+  p2: FighterState;
+  phase: MatchPhase;
+  cameraShake: number;
+}
+
+export interface PerformanceTelemetry {
+  fps: number;
+  frameMs: number;
+  drawCalls: number;
+  triangles: number;
+  dpr: number;
+  targetFpsCap: number;
+}
+
+export type AxisOrientation = 'model1-ydown' | 'raw-yup' | 'bone-xup' | 'bone-zup';
+
+export interface ViewerOptions {
+  shadingMode: Model1ShadingMode;
+  wireframe: boolean;
+  showNormals: boolean;
+  showShadow: boolean;
+  showGrid: boolean;
+  doubleSided: boolean;
+  autoRotate: boolean;
+  orientation: AxisOrientation;
+  /** 0 = uncapped (60/120Hz), 30 = authentic 1993 VF1 Arcade 30 FPS */
+  fpsCap: 0 | 30;
+  dprCap: number;
+}
+
+export interface ArenaBuildStats {
+  p1Triangles: number;
+  p2Triangles: number;
+  stageTriangles: number;
+  totalTriangles: number;
+  partCount: number;
+}
+
+export class Model1Viewer {
+  private container: HTMLElement;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private controls: OrbitControls;
+
+  private modelGroup: THREE.Group;
+  private orientGroup: THREE.Group;
+  private arenaGroup: THREE.Group;
+
+  private mainMaterial: THREE.ShaderMaterial;
+  private p2Material: THREE.ShaderMaterial;
+  private stageMaterial: THREE.ShaderMaterial;
+  private shadowMaterial: THREE.ShaderMaterial;
+  private wireframeMaterial: THREE.MeshBasicMaterial;
+  private normalLineMaterial: THREE.LineBasicMaterial;
+  private gridHelper: THREE.GridHelper;
+
+  // Single-object state
+  private activeMesh: THREE.Mesh | null = null;
+  private activeWire: THREE.Mesh | null = null;
+  private activeShadow: THREE.Mesh | null = null;
+  private activeNormals: THREE.LineSegments | null = null;
+  private currentDecoded: DecodedMeshData | null = null;
+
+  // Fighter Arena & Playable 1v1 state
+  private sceneMode: 'single' | 'arena' | 'play' = 'single';
+  private p1Rig: FighterRig | null = null;
+  private p2Rig: FighterRig | null = null;
+  private stageGeometries: THREE.BufferGeometry[] = [];
+  private stageWireMeshes: THREE.Mesh[] = [];
+  private p1Pose: FighterPoseMode = 'stance';
+  private p2Pose: FighterPoseMode = 'stance';
+  private animTimeSec = 0;
+  private motionCatalog: RomMotionCatalog | null = null;
+  private customArenaMotion: DecodedRomMotion | null = null;
+
+  // Fixed 60 Hz combat simulation accumulator & dynamic VF1 broadcast camera
+  private simAccumSec = 0;
+  private combatStepCallback: (() => PlayCameraFrame | null) | null = null;
+  private latestPlayFrame: PlayCameraFrame | null = null;
+  private camCurrentPos = new THREE.Vector3(0.25, 1.55, 4.55);
+  private camCurrentLook = new THREE.Vector3(0, 0.92, 0);
+  private camDesiredPos = new THREE.Vector3(0.25, 1.55, 4.55);
+  private camDesiredLook = new THREE.Vector3(0, 0.92, 0);
+  private camAxisSide = 1;
+
+  private tgpSinLut: Float32Array | null = null;
+  private rotAngle = 0;
+
+  private options: ViewerOptions = {
+    shadingMode: 'model1-rgb555',
+    wireframe: false,
+    showNormals: false,
+    showShadow: true,
+    showGrid: true,
+    doubleSided: true,
+    autoRotate: false,
+    orientation: 'model1-ydown',
+    fpsCap: 0,
+    dprCap: 2,
+  };
+
+  private rafId = 0;
+  private lastTick = performance.now();
+  private lastRender = performance.now();
+  private frameCounter = 0;
+  private fpsAccum = 0;
+  private telemetryCallback: ((stats: PerformanceTelemetry) => void) | null = null;
+  private morphTickCallback: ((dtSec: number) => void) | null = null;
+
+  constructor(container: HTMLElement) {
+    this.container = container;
+
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.options.dprCap));
+    this.renderer.setSize(container.clientWidth, container.clientHeight);
+    container.appendChild(this.renderer.domElement);
+
+    this.scene = new THREE.Scene();
+
+    this.camera = new THREE.PerspectiveCamera(
+      42,
+      Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
+      0.12,
+      120
+    );
+    this.camera.position.set(2.4, 1.8, 3.6);
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.minDistance = 0.05;
+    this.controls.maxDistance = 60;
+
+    this.modelGroup = new THREE.Group();
+    this.orientGroup = new THREE.Group();
+    this.arenaGroup = new THREE.Group();
+    this.modelGroup.add(this.orientGroup);
+    this.modelGroup.add(this.arenaGroup);
+    this.scene.add(this.modelGroup);
+
+    this.mainMaterial = createModel1ShaderMaterial();
+    this.p2Material = createModel1ShaderMaterial();
+    this.stageMaterial = createModel1ShaderMaterial();
+    this.syncMaterialSide();
+
+    this.shadowMaterial = createPlanarShadowMaterial();
+
+    this.wireframeMaterial = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.42,
+      depthTest: true,
+    });
+
+    this.normalLineMaterial = new THREE.LineBasicMaterial({
+      color: 0xf59e0b,
+      transparent: true,
+      opacity: 0.85,
+    });
+
+    this.gridHelper = new THREE.GridHelper(12, 24, 0x38bdf8, 0x1e293b);
+    this.gridHelper.position.y = -0.002;
+    this.scene.add(this.gridHelper);
+
+    window.addEventListener('resize', this.handleResize);
+    this.startLoop();
+  }
+
+  private syncMaterialSide(): void {
+    const side = this.options.doubleSided ? THREE.DoubleSide : THREE.FrontSide;
+    for (const mat of [this.mainMaterial, this.p2Material, this.stageMaterial]) {
+      mat.side = side;
+      mat.needsUpdate = true;
+    }
+  }
+
+  public setTgpSinLut(lut: Float32Array | null): void {
+    this.tgpSinLut = lut;
+  }
+
+  public setMotionCatalog(catalog: RomMotionCatalog | null): void {
+    this.motionCatalog = catalog;
+  }
+
+  public setCustomArenaMotion(motion: DecodedRomMotion | null): void {
+    this.customArenaMotion = motion;
+    this.animTimeSec = 0;
+  }
+
+  public onTelemetry(cb: (stats: PerformanceTelemetry) => void): void {
+    this.telemetryCallback = cb;
+  }
+
+  public onMorphTick(cb: (dtSec: number) => void): void {
+    this.morphTickCallback = cb;
+  }
+
+  public onCombatStep(cb: (() => PlayCameraFrame | null) | null): void {
+    this.combatStepCallback = cb;
+  }
+
+  public getRigs(): { p1: FighterRig | null; p2: FighterRig | null } {
+    return { p1: this.p1Rig, p2: this.p2Rig };
+  }
+
+  public setPlayMode(active: boolean): void {
+    if (active) {
+      this.sceneMode = 'play';
+      this.controls.enabled = false;
+      this.rotAngle = 0;
+      this.modelGroup.rotation.y = 0;
+      this.simAccumSec = 0;
+      this.camCurrentPos.set(0.25, 1.65, 4.6);
+      this.camCurrentLook.set(0, 0.95, 0);
+      this.camera.position.copy(this.camCurrentPos);
+      this.camera.lookAt(this.camCurrentLook);
+    } else {
+      this.controls.enabled = true;
+      if (this.sceneMode === 'play') {
+        this.sceneMode = 'arena';
+        this.controls.target.copy(this.camCurrentLook);
+        this.controls.update();
+      }
+    }
+  }
+
+  public triggerResize(): void {
+    this.handleResize();
+  }
+
+  public getOptions(): ViewerOptions {
+    return { ...this.options };
+  }
+
+  public applyPalette(palette: Model1PalettePreset, target: 'p1' | 'p2' | 'stage' = 'p1'): void {
+    const mat =
+      target === 'p1' ? this.mainMaterial : target === 'p2' ? this.p2Material : this.stageMaterial;
+    mat.uniforms.uAmbient.value = palette.ambient;
+    mat.uniforms.uDiffuse.value = palette.diffuse;
+    mat.uniforms.uSpecularBoost.value = palette.specularBoost;
+  }
+
+  public setPoses(p1: FighterPoseMode, p2: FighterPoseMode): void {
+    this.p1Pose = p1;
+    this.p2Pose = p2;
+  }
+
+  public updateOptions(partial: Partial<ViewerOptions>): void {
+    Object.assign(this.options, partial);
+
+    const modeInt =
+      this.options.shadingMode === 'model1-rgb555'
+        ? 0
+        : this.options.shadingMode === 'flat-24bit'
+          ? 1
+          : 2;
+
+    for (const mat of [this.mainMaterial, this.p2Material, this.stageMaterial]) {
+      mat.uniforms.uMode.value = modeInt;
+    }
+    this.syncMaterialSide();
+
+    // Update single object visibility
+    if (this.activeWire) this.activeWire.visible = this.options.wireframe;
+    if (this.activeNormals) this.activeNormals.visible = this.options.showNormals;
+    if (this.activeShadow) this.activeShadow.visible = this.options.showShadow;
+
+    // Update arena rig visibility
+    for (const rig of [this.p1Rig, this.p2Rig]) {
+      if (!rig) continue;
+      for (const m of rig.wireMeshes) m.visible = this.options.wireframe;
+      for (const m of rig.shadowMeshes) m.visible = this.options.showShadow;
+      for (const m of rig.normalLines) m.visible = this.options.showNormals;
+    }
+    for (const m of this.stageWireMeshes) {
+      m.visible = this.options.wireframe;
+    }
+
+    this.gridHelper.visible = this.options.showGrid;
+    if (this.sceneMode === 'single') {
+      this.applyOrientationTransform();
+    }
+
+    const targetDpr =
+      this.options.dprCap <= 0
+        ? window.devicePixelRatio || 1
+        : Math.min(window.devicePixelRatio || 1, this.options.dprCap);
+    this.renderer.setPixelRatio(targetDpr);
+    this.handleResize();
+  }
+
+  public setLightAngle(azimuthDeg: number, elevationDeg: number): void {
+    const az = (azimuthDeg * Math.PI) / 180;
+    const el = (elevationDeg * Math.PI) / 180;
+    const cosEl = tgpCos(this.tgpSinLut, el);
+    const lx = cosEl * tgpSin(this.tgpSinLut, az);
+    const ly = tgpSin(this.tgpSinLut, el);
+    const lz = cosEl * tgpCos(this.tgpSinLut, az);
+    for (const mat of [this.mainMaterial, this.p2Material, this.stageMaterial, this.shadowMaterial]) {
+      mat.uniforms.uLightDir.value.set(lx, ly, lz).normalize();
+    }
+  }
+
+  /**
+   * Display Milestone 2 Full-Body Assembled ROM Fighter(s) on an actual ROM Stage Ring!
+   */
+  public displayFighterArena(
+    romSet: Model1RomSet,
+    catalog: PolyCatalog,
+    p1Def: FighterBlockDef,
+    p1Palette: Model1PalettePreset,
+    p2Def: FighterBlockDef | null,
+    p2Palette: Model1PalettePreset,
+    stageRingIds: [number, number] | null,
+    stagePalette: Model1PalettePreset,
+    resetCamera = true
+  ): ArenaBuildStats {
+    this.clearSingleMesh();
+    this.clearArena();
+    this.sceneMode = 'arena';
+    this.controls.enabled = true;
+
+    this.applyPalette(p1Palette, 'p1');
+    this.applyPalette(p2Palette, 'p2');
+    this.applyPalette(stagePalette, 'stage');
+
+    let stageTriangles = 0;
+    let ringTopY = 0;
+
+    if (stageRingIds) {
+      const bank0 = romSet.polyBanks[0];
+      const bankObjs = catalog.byBank[0];
+      const stageHolder = new THREE.Group();
+
+      // Stage Ring Floor (#0) sits at Y = 0; align top deck squarely at Y = 0
+      const floorMeta = bankObjs[stageRingIds[0]];
+      if (floorMeta) {
+        ringTopY = floorMeta.maxY;
+      }
+
+      const romColorSrc = {
+        polyColorIndices: romSet.polyColorIndices,
+        romPaletteRgb555: romSet.romPaletteRgb555,
+        useTrueRomColors: true,
+      };
+      for (let si = 0; si < stageRingIds.length; si++) {
+        const objId = stageRingIds[si];
+        const meta = bankObjs[objId];
+        if (!meta) continue;
+        const decoded = decodeModel1Object(bank0, meta, stagePalette, romColorSrc);
+        this.stageGeometries.push(decoded.geometry, decoded.normalLines);
+        stageTriangles += decoded.emittedTriangles;
+
+        const mesh = new THREE.Mesh(decoded.geometry, this.stageMaterial);
+        // Prevent GPU Z-fighting between coplanar inner tile deck (#0/#2/#4/#11, with 0.025mm painter's lift)
+        // and outer stone platform (#1/#3/#5/#12 top face at Y=0)!
+        if (si === 0) {
+          mesh.position.y = 0.004;
+          mesh.renderOrder = 1;
+        } else {
+          mesh.position.y = -0.01;
+        }
+        stageHolder.add(mesh);
+
+        const wire = new THREE.Mesh(decoded.geometry, this.wireframeMaterial);
+        wire.visible = this.options.wireframe;
+        wire.position.y = mesh.position.y;
+        stageHolder.add(wire);
+        this.stageWireMeshes.push(wire);
+      }
+
+      // Shift stage so its top deck sits cleanly at Y = 0
+      stageHolder.position.y = -ringTopY;
+      this.arenaGroup.add(stageHolder);
+    }
+
+    this.shadowMaterial.uniforms.uPlaneY.value = 0.018;
+    this.gridHelper.position.y = stageRingIds ? -0.52 : -0.004;
+
+    // Build 1P Fighter Rig
+    this.p1Rig = buildFighterRig(
+      romSet,
+      catalog,
+      p1Def,
+      p1Palette,
+      this.mainMaterial,
+      this.shadowMaterial,
+      this.wireframeMaterial,
+      this.normalLineMaterial,
+      this.options.wireframe,
+      this.options.showShadow,
+      this.options.showNormals
+    );
+
+    if (p2Def) {
+      // 1v1 Face-Off positioning (facing each other along X axis, classic VF1 camera view!)
+      this.p1Rig.root.position.set(-0.95, 0, 0);
+      this.p1Rig.root.rotation.y = Math.PI * 0.5;
+      this.arenaGroup.add(this.p1Rig.root);
+
+      this.p2Rig = buildFighterRig(
+        romSet,
+        catalog,
+        p2Def,
+        p2Palette,
+        this.p2Material,
+        this.shadowMaterial,
+        this.wireframeMaterial,
+        this.normalLineMaterial,
+        this.options.wireframe,
+        this.options.showShadow,
+        this.options.showNormals
+      );
+      this.p2Rig.root.position.set(0.95, 0, 0);
+      this.p2Rig.root.rotation.y = -Math.PI * 0.5;
+      this.arenaGroup.add(this.p2Rig.root);
+    } else {
+      // Solo Fighter centered
+      this.p1Rig.root.position.set(0, 0, 0);
+      this.p1Rig.root.rotation.y = 0;
+      this.arenaGroup.add(this.p1Rig.root);
+    }
+
+    // Apply initial authentic ROM pose immediately
+    applyFighterPose(
+      this.p1Rig,
+      this.p1Pose,
+      this.animTimeSec,
+      this.tgpSinLut,
+      this.motionCatalog,
+      this.customArenaMotion
+    );
+    if (this.p2Rig) {
+      applyFighterPose(
+        this.p2Rig,
+        this.p2Pose,
+        this.animTimeSec + 0.9,
+        this.tgpSinLut,
+        this.motionCatalog,
+        null
+      );
+    }
+
+    if (resetCamera) {
+      this.rotAngle = 0;
+      this.modelGroup.rotation.y = 0;
+      if (p2Def) {
+        // Classic VF1 side-angle broadcast camera (full-body framing with margin)
+        this.controls.target.set(0, 0.92, 0);
+        this.camera.position.set(0.25, 1.55, 4.55);
+      } else {
+        this.controls.target.set(0, 0.95, 0);
+        this.camera.position.set(1.35, 1.45, 2.55);
+      }
+      this.controls.update();
+    }
+
+    const p1Tris = this.p1Rig.totalTriangles;
+    const p2Tris = this.p2Rig ? this.p2Rig.totalTriangles : 0;
+    return {
+      p1Triangles: p1Tris,
+      p2Triangles: p2Tris,
+      stageTriangles,
+      totalTriangles: p1Tris + p2Tris + stageTriangles,
+      partCount: this.p1Rig.partCount + (this.p2Rig ? this.p2Rig.partCount : 0),
+    };
+  }
+
+  public displayDecodedMesh(decoded: DecodedMeshData, resetCamera = true): void {
+    this.clearArena();
+    this.clearSingleMesh();
+    this.sceneMode = 'single';
+    this.controls.enabled = true;
+    this.currentDecoded = decoded;
+
+    const normScale = decoded.radius > 0 ? 1.0 / decoded.radius : 1.0;
+
+    this.activeMesh = new THREE.Mesh(decoded.geometry, this.mainMaterial);
+    this.activeWire = new THREE.Mesh(decoded.geometry, this.wireframeMaterial);
+    this.activeWire.visible = this.options.wireframe;
+
+    this.activeNormals = new THREE.LineSegments(decoded.normalLines, this.normalLineMaterial);
+    this.activeNormals.visible = this.options.showNormals;
+
+    this.activeShadow = new THREE.Mesh(decoded.geometry, this.shadowMaterial);
+    this.activeShadow.visible = this.options.showShadow;
+
+    for (const obj of [this.activeMesh, this.activeWire, this.activeNormals, this.activeShadow]) {
+      obj.position.set(
+        -decoded.center.x * normScale,
+        -decoded.center.y * normScale,
+        -decoded.center.z * normScale
+      );
+      obj.scale.setScalar(normScale);
+      this.orientGroup.add(obj);
+    }
+
+    this.applyOrientationTransform();
+    this.shadowMaterial.uniforms.uPlaneY.value = 0.0;
+    this.gridHelper.position.y = -0.001;
+
+    if (resetCamera) {
+      this.rotAngle = 0;
+      this.modelGroup.rotation.y = 0;
+      this.resetCameraView();
+    }
+  }
+
+  private applyOrientationTransform(): void {
+    this.orientGroup.rotation.set(0, 0, 0);
+    if (this.options.orientation === 'raw-yup') {
+      this.orientGroup.rotation.x = Math.PI;
+    } else if (this.options.orientation === 'bone-xup') {
+      this.orientGroup.rotation.z = Math.PI / 2;
+    } else if (this.options.orientation === 'bone-zup') {
+      this.orientGroup.rotation.x = -Math.PI / 2;
+    }
+    this.orientGroup.position.set(0, 0, 0);
+    if (this.activeMesh) {
+      this.orientGroup.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(this.activeMesh);
+      if (Number.isFinite(box.min.y)) {
+        this.orientGroup.position.y = -box.min.y;
+      }
+    }
+  }
+
+  public resetCameraView(): void {
+    this.rotAngle = 0;
+    this.modelGroup.rotation.y = 0;
+    if (this.sceneMode === 'arena') {
+      this.controls.target.set(0, 0.92, 0);
+      if (this.p2Rig) {
+        this.camera.position.set(0.25, 1.55, 4.55);
+      } else {
+        this.camera.position.set(1.35, 1.45, 2.55);
+      }
+      this.controls.update();
+      return;
+    }
+    if (!this.activeMesh) return;
+    this.orientGroup.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(this.activeMesh);
+    const height = Math.max(0.2, box.max.y - box.min.y);
+    const focusY = height * 0.5;
+    this.controls.target.set(0, focusY, 0);
+    this.camera.position.set(2.1, focusY + 1.05, 2.5);
+    this.controls.update();
+  }
+
+  private clearArena(): void {
+    if (this.p1Rig) {
+      this.arenaGroup.remove(this.p1Rig.root);
+      this.p1Rig.dispose();
+      this.p1Rig = null;
+    }
+    if (this.p2Rig) {
+      this.arenaGroup.remove(this.p2Rig.root);
+      this.p2Rig.dispose();
+      this.p2Rig = null;
+    }
+    while (this.arenaGroup.children.length > 0) {
+      this.arenaGroup.remove(this.arenaGroup.children[0]);
+    }
+    for (const g of this.stageGeometries) g.dispose();
+    this.stageGeometries = [];
+    this.stageWireMeshes = [];
+  }
+
+  private clearSingleMesh(): void {
+    if (this.activeMesh) {
+      this.orientGroup.remove(this.activeMesh);
+      this.activeMesh = null;
+    }
+    if (this.activeWire) {
+      this.orientGroup.remove(this.activeWire);
+      this.activeWire = null;
+    }
+    if (this.activeShadow) {
+      this.orientGroup.remove(this.activeShadow);
+      this.activeShadow = null;
+    }
+    if (this.activeNormals) {
+      this.orientGroup.remove(this.activeNormals);
+      this.activeNormals = null;
+    }
+    if (this.currentDecoded) {
+      this.currentDecoded.geometry.dispose();
+      this.currentDecoded.normalLines.dispose();
+      this.currentDecoded = null;
+    }
+  }
+
+  private handleResize = (): void => {
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
+
+  private startLoop(): void {
+    const tick = (now: number) => {
+      this.rafId = requestAnimationFrame(tick);
+
+      const dtMs = now - this.lastTick;
+      this.lastTick = now;
+
+      if (this.options.fpsCap === 30) {
+        if (now - this.lastRender < 32.5) return;
+      }
+      const renderDtMs = now - this.lastRender;
+      this.lastRender = now;
+
+      const dtSec = Math.min(renderDtMs / 1000, 0.1);
+      this.animTimeSec += dtSec;
+
+      if (this.sceneMode === 'play') {
+        // Fixed 60 Hz deterministic VF1 simulation loop (independent of 30/60/120Hz render rate)
+        const STEP = 1 / 60;
+        this.simAccumSec = Math.min(this.simAccumSec + dtSec, STEP * 3);
+        while (this.simAccumSec >= STEP) {
+          this.simAccumSec -= STEP;
+          if (this.combatStepCallback) {
+            const frame = this.combatStepCallback();
+            if (frame) this.latestPlayFrame = frame;
+          }
+        }
+
+        if (this.latestPlayFrame) {
+          const { p1, p2, phase, cameraShake } = this.latestPlayFrame;
+          if (this.p1Rig) {
+            this.p1Rig.root.position.set(p1.x, p1.y, p1.z);
+            this.p1Rig.root.rotation.y = p1.facingYaw;
+            applyCombatRigPose(
+              this.p1Rig,
+              p1,
+              this.animTimeSec,
+              this.tgpSinLut,
+              this.motionCatalog,
+              dtSec
+            );
+            this.syncHeadProp(this.p1Rig, p1, dtSec);
+          }
+          if (this.p2Rig) {
+            this.p2Rig.root.position.set(p2.x, p2.y, p2.z);
+            this.p2Rig.root.rotation.y = p2.facingYaw;
+            applyCombatRigPose(
+              this.p2Rig,
+              p2,
+              this.animTimeSec + 0.7,
+              this.tgpSinLut,
+              this.motionCatalog,
+              dtSec
+            );
+            this.syncHeadProp(this.p2Rig, p2, dtSec);
+          }
+          this.updatePlayCamera(p1, p2, phase, cameraShake, dtSec);
+        }
+      } else {
+        if (this.options.autoRotate) {
+          this.rotAngle += dtSec * 0.45;
+          this.modelGroup.rotation.y = this.rotAngle;
+        }
+
+        if (this.sceneMode === 'arena') {
+          if (this.p1Rig) {
+            applyFighterPose(
+              this.p1Rig,
+              this.p1Pose,
+              this.animTimeSec,
+              this.tgpSinLut,
+              this.motionCatalog,
+              this.customArenaMotion,
+              dtSec
+            );
+          }
+          if (this.p2Rig) {
+            applyFighterPose(
+              this.p2Rig,
+              this.p2Pose,
+              this.animTimeSec + 0.9,
+              this.tgpSinLut,
+              this.motionCatalog,
+              null,
+              dtSec
+            );
+          }
+        } else if (this.morphTickCallback) {
+          this.morphTickCallback(dtSec);
+        }
+
+        this.controls.update();
+      }
+
+      const tRenderStart = performance.now();
+      this.renderer.render(this.scene, this.camera);
+      const cpuRenderMs = performance.now() - tRenderStart;
+
+      this.frameCounter++;
+      this.fpsAccum += dtMs;
+      if (this.fpsAccum >= 350) {
+        const fps = (this.frameCounter * 1000) / this.fpsAccum;
+        this.frameCounter = 0;
+        this.fpsAccum = 0;
+        if (this.telemetryCallback) {
+          this.telemetryCallback({
+            fps,
+            frameMs: cpuRenderMs,
+            drawCalls: this.renderer.info.render.calls,
+            triangles: this.renderer.info.render.triangles,
+            dpr: this.renderer.getPixelRatio(),
+            targetFpsCap: this.options.fpsCap,
+          });
+        }
+      }
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  /**
+   * Authentic 1993 Sega Model 1 Virtua Fighter 1 Dynamic Broadcast Camera:
+   * Tracks both fighters in 3D, zooms smoothly with separation & jump height,
+   * pivots perpendicular to the 3D combat line, and orbits dramatically on K.O. / Ring Out!
+   */
+  private updatePlayCamera(
+    p1: FighterState,
+    p2: FighterState,
+    phase: MatchPhase,
+    cameraShake: number,
+    dtSec: number
+  ): void {
+    const midX = (p1.x + p2.x) * 0.5;
+    const midZ = (p1.z + p2.z) * 0.5;
+    const maxY = Math.max(Math.max(0, p1.y), Math.max(0, p2.y));
+    const clampedMinY = Math.max(-2.2, Math.min(p1.y, p2.y));
+    const midY = 0.95 + maxY * 0.42 + (clampedMinY < 0 ? clampedMinY * 0.35 : 0);
+
+    const dx = p2.x - p1.x;
+    const dz = p2.z - p1.z;
+    const dist = Math.hypot(dx, dz);
+
+    // Axis perpendicular to combat line (+Z broadcast side by default)
+    let perpX = 0;
+    let perpZ = 1;
+    if (dist > 0.12) {
+      perpX = -dz / dist;
+      perpZ = dx / dist;
+      // Keep camera smoothly on the front hemisphere (+Z) without abrupt flips
+      if (perpZ < 0) {
+        perpX = -perpX;
+        perpZ = -perpZ;
+      }
+    }
+
+    // Compensate for narrower viewport aspect ratios (sidebar open / portrait mobile) so both fighters stay framed
+    const aspectBoost = Math.max(1.0, 1.48 / Math.max(0.65, this.camera.aspect));
+    const camDist = Math.min(9.2, Math.max(4.1, (3.45 + dist * 0.85 + maxY * 0.6) * aspectBoost));
+    const camHeight = 1.55 + maxY * 0.36 + (dist > 3.5 ? 0.25 : 0);
+
+    if (phase === 'match_end') {
+      // Dramatic victory orbit around winner!
+      const winner = p1.wins >= p2.wins ? p1 : p2;
+      const orbAngle = this.animTimeSec * 0.55;
+      this.camDesiredLook.set(winner.x, 1.05, winner.z);
+      this.camDesiredPos.set(
+        winner.x + Math.sin(orbAngle) * 2.85,
+        1.55,
+        winner.z + Math.cos(orbAngle) * 2.85
+      );
+    } else {
+      // Slight subtle Model 1 broadcast lead angle
+      const sideBias = 0.14 * this.camAxisSide;
+      this.camDesiredLook.set(midX, midY, midZ);
+      this.camDesiredPos.set(
+        midX + perpX * camDist + (dx / Math.max(0.5, dist)) * sideBias,
+        camHeight,
+        midZ + perpZ * camDist
+      );
+    }
+
+    const lerpRate = 1 - Math.exp(-7.5 * dtSec);
+    this.camCurrentPos.lerp(this.camDesiredPos, lerpRate);
+    this.camCurrentLook.lerp(this.camDesiredLook, lerpRate);
+
+    const shakeX = cameraShake > 0 ? (Math.random() - 0.5) * cameraShake * 2.2 : 0;
+    const shakeY = cameraShake > 0 ? (Math.random() - 0.5) * cameraShake * 1.8 : 0;
+
+    this.camera.position.set(
+      this.camCurrentPos.x + shakeX,
+      this.camCurrentPos.y + shakeY,
+      this.camCurrentPos.z
+    );
+    this.camera.lookAt(this.camCurrentLook);
+  }
+
+  private syncHeadProp(rig: FighterRig, f: FighterState, dtSec: number): void {
+    if (!rig.headProp) return;
+    if (f.hatKnockImpulse) {
+      const [ix, iy, iz] = f.hatKnockImpulse;
+      f.hatKnockImpulse = null;
+      knockOffHeadProp(rig, this.arenaGroup, ix, iy, iz);
+    } else if (!f.hatKnockedOff && rig.headProp.detached) {
+      resetHeadProp(rig);
+    }
+    stepHeadPropPhysics(rig, dtSec);
+  }
+
+  public dispose(): void {
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.handleResize);
+    this.clearArena();
+    this.clearSingleMesh();
+    this.renderer.dispose();
+  }
+}

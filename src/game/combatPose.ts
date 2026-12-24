@@ -1,0 +1,651 @@
+import * as THREE from 'three';
+import {
+  applyRomChannelsToRig,
+  setRigHandOpenness,
+  stepFighterHairPhysics,
+  type FighterRig,
+} from '../model1/fighterAssembler';
+import {
+  sampleRomMotionFrame,
+  VF1_BANK1_MOTIONS,
+  VF1_MOTION_CHANNELS,
+  type DecodedRomMotion,
+  type RomMotionCatalog,
+} from '../model1/motionDecoder';
+import { getMoveTotalFrames, VF1_MOVES, type AttackLimb, type MoveId } from './moves';
+
+export type FighterActionState =
+  | 'idle'
+  | 'walk_fwd'
+  | 'walk_back'
+  | 'dash_fwd'
+  | 'backstep'
+  | 'crouch'
+  | 'guard_high'
+  | 'guard_low'
+  | 'jump'
+  | 'attack'
+  | 'hitstun'
+  | 'juggle'
+  | 'knockdown'
+  | 'getup'
+  | 'ringout'
+  | 'ko'
+  | 'victory';
+
+export interface PoseInputState {
+  fighterId?: string;
+  state: FighterActionState;
+  stateFrame: number;
+  moveId: MoveId | null;
+  moveFrame: number;
+  hitstunLow: boolean;
+  victoryVariant?: 0 | 1;
+  vx: number;
+  vy: number;
+  vz: number;
+  y: number;
+}
+
+const _romSample = new Float32Array(VF1_MOTION_CHANNELS);
+
+interface MotionRef {
+  bank: 1 | 2;
+  id: number;
+}
+
+export interface FighterV60MotionTable {
+  idle: MotionRef;
+  walkFwd: MotionRef;
+  walkBack: MotionRef;
+  p1: MotionRef;
+  p2: MotionRef;
+  p3: MotionRef;
+  k: MotionRef;
+  fk: MotionRef;
+  fp: MotionRef;
+  ppk: MotionRef;
+  cp: MotionRef;
+  ck: MotionRef;
+  bp: MotionRef;
+  bk: MotionRef;
+  dashP: MotionRef;
+  sigPK: MotionRef;
+  sigKG: MotionRef;
+  pppk: MotionRef;
+  kk: MotionRef;
+  throwAtk: MotionRef;
+  victoryA: MotionRef;
+  victoryB: MotionRef;
+}
+
+/**
+ * 100% ROM-VERIFIED NEC V60 Per-Fighter Motion Translation Table!
+ * Extracted directly from epr-16080.4 + epr-16081.5 @ 0x7000 + slot * 0x2ec (187 entries/fighter;
+ * v60_id 1..242 -> Bank 1 #(id-1), v60_id >= 243 -> Bank 2 #(id-242)):
+ *   Slot 0 = Dural, Slot 1 = Lau, Slot 2 = Kage, Slot 4 = Wolf,
+ *   Slot 5 = Jacky, Slot 6 = Sarah, Slot 7 = Pai, Slot 8 = Jeffry, Slot 9 = Akira.
+ */
+export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
+  // Slot 9 (Desc[11] @ 0x13f73) — AKIRA YUKI (八極拳)
+  akira: {
+    idle: { bank: 2, id: 138 },      // k=0   (33f) Akira Bajiquan stance
+    walkFwd: { bank: 2, id: 543 },   // k=72  (13f)
+    walkBack: { bank: 2, id: 544 },  // k=155 (13f)
+    p1: { bank: 2, id: 166 },        // k=4   (12f) Akira Jab
+    p2: { bank: 2, id: 167 },        // k=3   (15f) Akira Straight
+    p3: { bank: 2, id: 168 },        // k=5   (15f) Akira Palm Finisher
+    k: { bank: 1, id: 1 },           // k=11  (25f) High Kick
+    fk: { bank: 1, id: 3 },          // k=13  (25f) Launching Knee / Mid Kick
+    fp: { bank: 2, id: 35 },         // k=23  (20f) Chochu Mid Elbow
+    ppk: { bank: 1, id: 5 },         // k=24  (25f) Spin Kick
+    cp: { bank: 1, id: 6 },          // k=26  (14f) Low Punch
+    ck: { bank: 1, id: 7 },          // k=28  (25f) Low Sweep
+    bp: { bank: 2, id: 621 },        // k=89  (20f) Akira Tetsuzanko / Shoulder Bash
+    bk: { bank: 1, id: 123 },        // k=44  (40f) Renkantai Spinning Kick
+    dashP: { bank: 2, id: 1 },       // k=88  (20f) Yakuho Chochu Lunging Palm
+    sigPK: { bank: 2, id: 599 },     // k=147 (35f) Soukosho Heavy Double Palm
+    sigKG: { bank: 1, id: 86 },      // k=94  (28f) Teishitsu Dantai
+    pppk: { bank: 1, id: 57 },       // k=110 (35f) 4-Hit Finisher Kick
+    kk: { bank: 1, id: 3 },          // k=109 (25f) Double Kick
+    throwAtk: { bank: 2, id: 196 },  // k=130 (33f) Akira Throw!
+    victoryA: { bank: 1, id: 90 },   // k=118 (89f) Akira Victory A ("十年早いんだよ！")
+    victoryB: { bank: 2, id: 56 },   // k=119 (97f) Akira Victory B
+  },
+  // Slot 7 (Desc[7] @ 0x1398b) — PAI CHAN (燕青拳)
+  pai: {
+    idle: { bank: 2, id: 128 },      // k=0   (34f) Pai Ensei-ken stance
+    walkFwd: { bank: 2, id: 482 },   // k=72  (11f)
+    walkBack: { bank: 2, id: 483 },  // k=155 (10f)
+    p1: { bank: 2, id: 329 },        // k=4   (14f) Pai Jab
+    p2: { bank: 2, id: 330 },        // k=3   (14f) Pai P-P
+    p3: { bank: 2, id: 331 },        // k=5   (14f) Pai P-P-P
+    k: { bank: 2, id: 375 },         // k=11  (22f) Pai High Kick
+    fk: { bank: 2, id: 378 },        // k=13  (24f) Pai Mid Kick
+    fp: { bank: 1, id: 4 },          // k=23  (20f) Pai Palm Strike
+    ppk: { bank: 1, id: 5 },         // k=24  (25f) Pai Spin Kick
+    cp: { bank: 2, id: 355 },        // k=26  (13f) Pai Low Punch
+    ck: { bank: 2, id: 374 },        // k=28  (24f) Pai Low Sweep
+    bp: { bank: 2, id: 528 },        // k=148 (29f) Pai Ensei Back Palm
+    bk: { bank: 2, id: 449 },        // k=44  (37f) Pai Senpukyaku Spinning Kick
+    dashP: { bank: 2, id: 125 },     // k=147 (41f) Pai Hanshinsho Acrobatic Strike
+    sigPK: { bank: 1, id: 8 },       // k=134 (33f) Pai Ensei Rensho
+    sigKG: { bank: 1, id: 193 },     // k=94  (30f) Pai High Somersault / Crescent
+    pppk: { bank: 2, id: 376 },      // k=95  (27f) Pai 4-Hit Kick Finisher
+    kk: { bank: 2, id: 378 },        // k=109 (24f) Pai Double Kick
+    throwAtk: { bank: 2, id: 246 },  // k=130 (41f) Pai Seoi-Nage Throw!
+    victoryA: { bank: 2, id: 60 },   // k=118 (73f) Pai Victory A (EXACT V60!)
+    victoryB: { bank: 2, id: 109 },  // k=119 (65f) Pai Victory B (EXACT V60!)
+  },
+  // Slot 1 (Desc[0] @ 0x12f49) — LAU CHAN (虎燕拳)
+  lau: {
+    idle: { bank: 1, id: 217 },      // k=0   (38f) Lau Koen-ken stance
+    walkFwd: { bank: 1, id: 220 },   // k=72  (14f)
+    walkBack: { bank: 1, id: 221 },  // k=155 (14f)
+    p1: { bank: 2, id: 61 },         // k=4   (14f) Lau Jab
+    p2: { bank: 2, id: 62 },         // k=3   (15f) Lau P-P
+    p3: { bank: 2, id: 63 },         // k=5   (15f) Lau Shajousho P-P-P!
+    k: { bank: 1, id: 1 },           // k=11  (25f) Lau High Kick
+    fk: { bank: 1, id: 3 },          // k=13  (25f) Lau Mid Kick
+    fp: { bank: 1, id: 4 },          // k=23  (20f) Lau Palm Strike
+    ppk: { bank: 1, id: 5 },         // k=24  (25f) Lau Spin Kick
+    cp: { bank: 1, id: 6 },          // k=26  (14f) Lau Low Punch
+    ck: { bank: 1, id: 7 },          // k=28  (25f) Lau Low Sweep
+    bp: { bank: 2, id: 229 },        // k=100 (25f) Lau Shajousho Upper Palm
+    bk: { bank: 2, id: 449 },        // k=44  (37f) Lau Koen Spinning Kick
+    dashP: { bank: 2, id: 587 },     // k=48  (25f) Lau Koen Thrust
+    sigPK: { bank: 2, id: 528 },     // k=148 (29f) Lau Twin Palm
+    sigKG: { bank: 1, id: 193 },     // k=94  (30f) Lau Koen Crescent Kick
+    pppk: { bank: 1, id: 8 },        // k=134 (33f) Lau 4-Hit Finisher
+    kk: { bank: 1, id: 9 },          // k=135 (35f) Lau Double Kick
+    throwAtk: { bank: 2, id: 139 },  // k=130 (33f) Lau Throw!
+    victoryA: { bank: 2, id: 59 },   // k=118 (81f) Lau Victory A ("修行が足りん！")
+    victoryB: { bank: 2, id: 58 },   // k=119 (89f) Lau Victory B
+  },
+  // Slot 4 (Desc[4] @ 0x13529) — WOLF HAWKFIELD (プロレス)
+  wolf: {
+    idle: { bank: 1, id: 211 },      // k=0   (22f) Wolf Pro-Wrestling stance
+    walkFwd: { bank: 1, id: 235 },   // k=72  (16f)
+    walkBack: { bank: 1, id: 236 },  // k=155 (16f)
+    p1: { bank: 2, id: 340 },        // k=4   (13f) Wolf Punch
+    p2: { bank: 2, id: 341 },        // k=3   (17f) Wolf P-P
+    p3: { bank: 2, id: 342 },        // k=5   (17f) Wolf Heavy Uppercut
+    k: { bank: 2, id: 385 },         // k=11  (25f) Wolf Boot Kick
+    fk: { bank: 2, id: 388 },        // k=13  (26f) Wolf Knee Smash
+    fp: { bank: 2, id: 35 },         // k=23  (20f) Wolf Elbow
+    ppk: { bank: 2, id: 386 },       // k=94  (28f) Wolf Power Kick
+    cp: { bank: 2, id: 357 },        // k=26  (15f) Wolf Low Punch
+    ck: { bank: 2, id: 384 },        // k=28  (26f) Wolf Low Kick
+    bp: { bank: 2, id: 164 },        // k=100 (25f) Wolf Short Lariat
+    bk: { bank: 1, id: 123 },        // k=44  (40f) Wolf Dropkick
+    dashP: { bank: 2, id: 31 },      // k=107 (44f) Wolf Charging Body Press!
+    sigPK: { bank: 2, id: 144 },     // k=147 (25f) Wolf Tomahawk Chop
+    sigKG: { bank: 2, id: 386 },     // k=94  (28f) Wolf Flying Heel Kick
+    pppk: { bank: 1, id: 57 },       // k=110 (35f) Wolf Power Combo
+    kk: { bank: 2, id: 388 },        // k=109 (26f) Wolf Double Boot
+    throwAtk: { bank: 2, id: 227 },  // k=130 (37f) Wolf Giant Swing / Suplex!
+    victoryA: { bank: 2, id: 54 },   // k=118 (105f) Wolf Victory A ("AWOOOO!")
+    victoryB: { bank: 2, id: 53 },   // k=119 (65f)  Wolf Victory B
+  },
+  // Slot 8 (Desc[8] @ 0x13b09) — JEFFRY McWILD (パンクラチオン)
+  jeffry: {
+    idle: { bank: 1, id: 227 },      // k=0   (21f) Jeffry Pankration stance
+    walkFwd: { bank: 1, id: 230 },   // k=72  (16f)
+    walkBack: { bank: 1, id: 231 },  // k=155 (16f)
+    p1: { bank: 2, id: 347 },        // k=4   (13f) Jeffry Heavy Jab
+    p2: { bank: 2, id: 348 },        // k=3   (17f) Jeffry P-P
+    p3: { bank: 2, id: 349 },        // k=5   (17f) Jeffry Hammer Upper
+    k: { bank: 2, id: 380 },         // k=11  (25f) Jeffry Kenka Kick
+    fk: { bank: 2, id: 383 },        // k=13  (26f) Jeffry Heavy Knee
+    fp: { bank: 2, id: 35 },         // k=23  (20f) Jeffry Elbow Butt
+    ppk: { bank: 2, id: 381 },       // k=94  (28f) Jeffry Power Kick
+    cp: { bank: 2, id: 358 },        // k=26  (15f) Jeffry Low Punch
+    ck: { bank: 2, id: 379 },        // k=28  (26f) Jeffry Low Kick
+    bp: { bank: 2, id: 160 },        // k=100 (25f) Jeffry Hammer Punch
+    bk: { bank: 1, id: 123 },        // k=44  (40f) Jeffry Heel Kick
+    dashP: { bank: 2, id: 433 },     // k=107 (22f) Jeffry Headbutt / Charge
+    sigPK: { bank: 2, id: 144 },     // k=147 (25f) Jeffry Double Hammer
+    sigKG: { bank: 2, id: 381 },     // k=94  (28f) Jeffry Kenka Power Kick
+    pppk: { bank: 1, id: 57 },       // k=110 (35f) Jeffry Pankration Finisher
+    kk: { bank: 2, id: 383 },        // k=109 (26f) Jeffry Double Kick
+    throwAtk: { bank: 2, id: 504 },  // k=130 (53f) Jeffry Splash Mountain / Powerbomb!
+    victoryA: { bank: 2, id: 105 },  // k=118 (73f) Jeffry Victory A ("GAAHAHAHA!")
+    victoryB: { bank: 2, id: 55 },   // k=119 (81f) Jeffry Victory B
+  },
+  // Slot 2 (Desc[2] @ 0x13235) — KAGE-MARU (葉隠流柔術)
+  kage: {
+    idle: { bank: 1, id: 232 },      // k=0   (32f) Kage Hagakure Ninja stance
+    walkFwd: { bank: 2, id: 490 },   // k=72  (11f)
+    walkBack: { bank: 2, id: 491 },  // k=155 (10f)
+    p1: { bank: 2, id: 318 },        // k=4   (11f) Kage Jab
+    p2: { bank: 2, id: 319 },        // k=3   (14f) Kage P-P
+    p3: { bank: 2, id: 320 },        // k=5   (14f) Kage P-P-P
+    k: { bank: 2, id: 365 },         // k=11  (22f) Kage High Kick
+    fk: { bank: 2, id: 368 },        // k=13  (24f) Kage Mid Kick
+    fp: { bank: 2, id: 36 },         // k=23  (18f) Kage Ninja Elbow
+    ppk: { bank: 1, id: 5 },         // k=24  (25f) Kage Spin Kick
+    cp: { bank: 2, id: 356 },        // k=26  (13f) Kage Low Punch
+    ck: { bank: 2, id: 364 },        // k=28  (24f) Kage Low Sweep
+    bp: { bank: 2, id: 617 },        // k=148 (37f) Kage Uraken / Jumonji
+    bk: { bank: 2, id: 268 },        // k=44  (40f) Kage Kogetsu Crescent Kick
+    dashP: { bank: 2, id: 121 },     // k=147 (57f) Kage Jumonji Dash Strike
+    sigPK: { bank: 2, id: 276 },     // k=109 (38f) Kage Shippu Special
+    sigKG: { bank: 2, id: 258 },     // k=94  (39f) Kage Kakato-Otoshi Heel Drop!
+    pppk: { bank: 2, id: 366 },      // k=104 (27f) Kage 4-Hit Finisher
+    kk: { bank: 2, id: 276 },        // k=109 (38f) Kage Double Kick
+    throwAtk: { bank: 2, id: 508 },  // k=130 (43f) Kage Tomoe-Nage / Koshinage!
+    victoryA: { bank: 2, id: 112 },  // k=118 (65f) Kage Victory A (Low Ninja Kneel "南無ー！")
+    victoryB: { bank: 2, id: 110 },  // k=119 (97f) Kage Victory B
+  },
+  // Slot 6 (Desc[6] @ 0x13815) — SARAH BRYANT (マーシャルアーツ)
+  sarah: {
+    idle: { bank: 1, id: 212 },      // k=0   (40f) Sarah Martial Arts stance
+    walkFwd: { bank: 2, id: 486 },   // k=72  (12f)
+    walkBack: { bank: 2, id: 487 },  // k=155 (12f)
+    p1: { bank: 2, id: 307 },        // k=4   (11f) Sarah Jab
+    p2: { bank: 2, id: 308 },        // k=3   (14f) Sarah P-P
+    p3: { bank: 2, id: 309 },        // k=5   (14f) Sarah P-P-P
+    k: { bank: 2, id: 370 },         // k=11  (22f) Sarah High Kick
+    fk: { bank: 2, id: 373 },        // k=13  (24f) Sarah Knee
+    fp: { bank: 2, id: 35 },         // k=23  (20f) Sarah Rising Elbow
+    ppk: { bank: 2, id: 39 },        // k=24  (28f) Sarah Spin Kick
+    cp: { bank: 2, id: 354 },        // k=26  (13f) Sarah Low Punch
+    ck: { bank: 2, id: 369 },        // k=28  (24f) Sarah Low Sweep
+    bp: { bank: 2, id: 612 },        // k=148 (29f) Sarah Backfist
+    bk: { bank: 2, id: 278 },        // k=44  (37f) Sarah Flamingo Sobat
+    dashP: { bank: 2, id: 254 },     // k=147 (30f) Sarah Lunging Strike
+    sigPK: { bank: 2, id: 463 },     // k=109 (33f) Sarah Turn Knuckle / Kick
+    sigKG: { bank: 2, id: 266 },     // k=94  (39f) Sarah Somersault Kick!
+    pppk: { bank: 2, id: 371 },      // k=104 (27f) Sarah 4-Hit Finisher
+    kk: { bank: 2, id: 463 },        // k=109 (33f) Sarah Double Kick
+    throwAtk: { bank: 2, id: 228 },  // k=130 (42f) Sarah Neckbreaker Throw!
+    victoryA: { bank: 2, id: 108 },  // k=118 (73f) Sarah Victory A ("YEAH!")
+    victoryB: { bank: 2, id: 107 },  // k=119 (65f) Sarah Victory B
+  },
+  // Slot 5 (Desc[1] @ 0x130bf) — JACKY BRYANT (截拳道)
+  jacky: {
+    idle: { bank: 1, id: 212 },      // k=0   (40f) Jacky Jeet Kune Do stance
+    walkFwd: { bank: 1, id: 215 },   // k=72  (14f)
+    walkBack: { bank: 1, id: 216 },  // k=155 (14f)
+    p1: { bank: 2, id: 147 },        // k=4   (12f) Jacky Jab
+    p2: { bank: 2, id: 148 },        // k=3   (15f) Jacky P-P
+    p3: { bank: 2, id: 149 },        // k=5   (15f) Jacky P-P-P
+    k: { bank: 2, id: 416 },         // k=11  (22f) Jacky High Kick
+    fk: { bank: 1, id: 3 },          // k=13  (25f) Jacky Knee
+    fp: { bank: 2, id: 35 },         // k=23  (20f) Jacky Elbow
+    ppk: { bank: 2, id: 39 },        // k=24  (28f) Jacky Spin Kick
+    cp: { bank: 1, id: 6 },          // k=26  (14f) Jacky Low Punch
+    ck: { bank: 1, id: 7 },          // k=28  (25f) Jacky Low Sweep
+    bp: { bank: 2, id: 226 },        // k=7   (22f) Jacky Spin Backfist
+    bk: { bank: 2, id: 278 },        // k=44  (37f) Jacky Spin Heel Kick
+    dashP: { bank: 2, id: 614 },     // k=148 (33f) Jacky Flash Piston
+    sigPK: { bank: 2, id: 599 },     // k=147 (35f) Jacky Elbow Spin
+    sigKG: { bank: 2, id: 529 },     // k=140 (27f) Jacky Somersault Kick
+    pppk: { bank: 2, id: 628 },      // k=109 (25f) Jacky 4-Hit Finisher
+    kk: { bank: 2, id: 628 },        // k=109 (25f) Jacky Double Kick
+    throwAtk: { bank: 2, id: 228 },  // k=130 (42f) Jacky Face Crusher Throw!
+    victoryA: { bank: 2, id: 57 },   // k=118 (65f) Jacky Victory A ("I WIN!")
+    victoryB: { bank: 2, id: 111 },  // k=119 (73f) Jacky Victory B
+  },
+  // Slot 0 (Desc[5] @ 0x1369f) — DURAL (ボス・全格闘技ハイブリッド)
+  dural: {
+    idle: { bank: 1, id: 18 },       // k=0   (29f) Dural Idle stance
+    walkFwd: { bank: 1, id: 30 },    // k=72  (16f)
+    walkBack: { bank: 1, id: 31 },   // k=155 (16f)
+    p1: { bank: 1, id: 0 },          // k=4   (12f) Dural Jab
+    p2: { bank: 1, id: 132 },        // k=3   (16f) Dural P-P
+    p3: { bank: 1, id: 131 },        // k=5   (16f) Dural P-P-P
+    k: { bank: 1, id: 1 },           // k=11  (25f) Dural High Kick
+    fk: { bank: 1, id: 3 },          // k=13  (25f) Dural Launching Knee
+    fp: { bank: 1, id: 4 },          // k=23  (20f) Dural Mid Palm
+    ppk: { bank: 1, id: 5 },         // k=24  (25f) Dural Spin Kick
+    cp: { bank: 1, id: 6 },          // k=26  (14f) Dural Low Punch
+    ck: { bank: 1, id: 7 },          // k=28  (25f) Dural Low Sweep
+    bp: { bank: 1, id: 51 },         // k=48  (18f) Dural Chrome Bash
+    bk: { bank: 1, id: 123 },        // k=44  (40f) Dural Chrome Spin Kick
+    dashP: { bank: 1, id: 4 },       // k=23  (20f) Dural Chrome Lunge
+    sigPK: { bank: 1, id: 131 },     // k=107 (16f) Dural Chrome Palm
+    sigKG: { bank: 1, id: 86 },      // k=94  (28f) Dural Chrome High Kick
+    pppk: { bank: 1, id: 57 },       // k=110 (35f) Dural 4-Hit Finisher
+    kk: { bank: 1, id: 3 },          // k=109 (25f) Dural Double Kick
+    throwAtk: { bank: 2, id: 197 },  // k=130 (65f) Dural Boss Throw!
+    victoryA: { bank: 1, id: 90 },   // k=118 (89f) Dural Victory A (EXACT V60!)
+    victoryB: { bank: 1, id: 90 },   // k=119 (89f) Dural Victory B (EXACT V60!)
+  },
+};
+
+function getMotion(catalog: RomMotionCatalog, ref: MotionRef): DecodedRomMotion | undefined {
+  return ref.bank === 2
+    ? (catalog.bank2.get(ref.id) ?? catalog.bank1.get(VF1_BANK1_MOTIONS.p3))
+    : catalog.bank1.get(ref.id);
+}
+
+export function getFighterMotionTable(fighterId?: string): FighterV60MotionTable {
+  const key = !fighterId ? 'akira' : fighterId.startsWith('akira') ? 'akira' : fighterId;
+  return V60_FIGHTER_MOTIONS[key] ?? V60_FIGHTER_MOTIONS.akira;
+}
+
+function selectRomClip(
+  f: PoseInputState,
+  catalog: RomMotionCatalog
+): { clip: DecodedRomMotion | undefined; frameFloat: number; loop: boolean; useRomY: boolean } {
+  const b1 = catalog.bank1;
+  const tbl = getFighterMotionTable(f.fighterId);
+
+  switch (f.state) {
+    case 'idle':
+      return {
+        clip: getMotion(catalog, tbl.idle) ?? b1.get(VF1_BANK1_MOTIONS.idle),
+        frameFloat: f.stateFrame * 0.5,
+        loop: true,
+        useRomY: true,
+      };
+
+    case 'walk_fwd':
+      return {
+        clip: getMotion(catalog, tbl.walkFwd) ?? b1.get(VF1_BANK1_MOTIONS.walkFwd),
+        frameFloat: f.stateFrame * 0.5,
+        loop: true,
+        useRomY: true,
+      };
+
+    case 'walk_back':
+      return {
+        clip: getMotion(catalog, tbl.walkBack) ?? b1.get(VF1_BANK1_MOTIONS.walkBack),
+        frameFloat: f.stateFrame * 0.5,
+        loop: true,
+        useRomY: true,
+      };
+
+    case 'dash_fwd': {
+      const clip = b1.get(VF1_BANK1_MOTIONS.dashFwd);
+      const t = Math.min(1, f.stateFrame / 14);
+      return {
+        clip,
+        frameFloat: clip ? t * (clip.frameCount - 1) : 0,
+        loop: false,
+        useRomY: true,
+      };
+    }
+
+    case 'backstep': {
+      const clip = b1.get(VF1_BANK1_MOTIONS.backstep);
+      const t = Math.min(1, f.stateFrame / 15);
+      return {
+        clip,
+        frameFloat: clip ? t * (clip.frameCount - 1) : 0,
+        loop: false,
+        useRomY: true,
+      };
+    }
+
+    case 'crouch':
+      return {
+        clip: b1.get(VF1_BANK1_MOTIONS.crouch),
+        frameFloat: f.stateFrame * 0.5,
+        loop: true,
+        useRomY: true,
+      };
+
+    case 'guard_high':
+      return {
+        clip: b1.get(VF1_BANK1_MOTIONS.guardHigh),
+        frameFloat: 0,
+        loop: false,
+        useRomY: true,
+      };
+
+    case 'guard_low':
+      return {
+        clip: b1.get(VF1_BANK1_MOTIONS.guardLow),
+        frameFloat: 0,
+        loop: false,
+        useRomY: true,
+      };
+
+    case 'jump': {
+      const clip = b1.get(VF1_BANK1_MOTIONS.jump);
+      const progress = Math.max(0.12, Math.min(0.88, 0.5 - f.vy / 17.5));
+      return {
+        clip,
+        frameFloat: clip ? progress * (clip.frameCount - 1) : 0,
+        loop: false,
+        useRomY: false,
+      };
+    }
+
+    case 'attack': {
+      const moveId = f.moveId ?? 'p1';
+      const spec = VF1_MOVES[moveId];
+      const totalSimFrames = Math.max(1, getMoveTotalFrames(spec));
+      let clip: DecodedRomMotion | undefined;
+
+      if (moveId === 'p1') clip = getMotion(catalog, tbl.p1);
+      else if (moveId === 'p2') clip = getMotion(catalog, tbl.p2);
+      else if (moveId === 'p3') clip = getMotion(catalog, tbl.p3);
+      else if (moveId === 'k') clip = getMotion(catalog, tbl.k);
+      else if (moveId === 'pk') clip = getMotion(catalog, tbl.k);
+      else if (moveId === 'fk') clip = getMotion(catalog, tbl.fk);
+      else if (moveId === 'fp') clip = getMotion(catalog, tbl.fp);
+      else if (moveId === 'ppk') clip = getMotion(catalog, tbl.ppk);
+      else if (moveId === 'cp') clip = getMotion(catalog, tbl.cp);
+      else if (moveId === 'ck') clip = getMotion(catalog, tbl.ck);
+      else if (moveId === 'bp') clip = getMotion(catalog, tbl.bp);
+      else if (moveId === 'bk') clip = getMotion(catalog, tbl.bk);
+      else if (moveId === 'dashP') clip = getMotion(catalog, tbl.dashP);
+      else if (moveId === 'sigPK') clip = getMotion(catalog, tbl.sigPK);
+      else if (moveId === 'sigKG') clip = getMotion(catalog, tbl.sigKG);
+      else if (moveId === 'pppk') clip = getMotion(catalog, tbl.pppk);
+      else if (moveId === 'kk') clip = getMotion(catalog, tbl.kk);
+      else if (moveId === 'throw') clip = getMotion(catalog, tbl.throwAtk);
+      else if (moveId === 'pounce') clip = b1.get(15) ?? b1.get(VF1_BANK1_MOTIONS.jp);
+      else if (moveId === 'lowDown') clip = getMotion(catalog, tbl.cp);
+      else if (moveId === 'jp') clip = b1.get(VF1_BANK1_MOTIONS.jp);
+      else if (moveId === 'jk') clip = b1.get(VF1_BANK1_MOTIONS.jk);
+
+      clip = clip ?? getMotion(catalog, tbl.p1) ?? b1.get(VF1_BANK1_MOTIONS.p1);
+      const frac = Math.min(1, f.moveFrame / totalSimFrames);
+      return {
+        clip,
+        frameFloat: clip ? frac * (clip.frameCount - 1) : 0,
+        loop: false,
+        useRomY: !spec.isAir && !spec.isPounce,
+      };
+    }
+
+    case 'hitstun': {
+      const clip = b1.get(f.hitstunLow ? VF1_BANK1_MOTIONS.hitLow : VF1_BANK1_MOTIONS.hitHigh);
+      return {
+        clip,
+        frameFloat: f.stateFrame * 0.5,
+        loop: false,
+        useRomY: true,
+      };
+    }
+
+    case 'juggle': {
+      const clip = b1.get(VF1_BANK1_MOTIONS.juggle);
+      const t = Math.min(0.72, 0.14 + f.stateFrame * 0.022);
+      return {
+        clip,
+        frameFloat: clip ? t * (clip.frameCount - 1) : 0,
+        loop: false,
+        useRomY: false,
+      };
+    }
+
+    case 'knockdown':
+    case 'ko': {
+      const clip = b1.get(VF1_BANK1_MOTIONS.knockdown);
+      return {
+        clip,
+        frameFloat: f.stateFrame * 0.5,
+        loop: false,
+        useRomY: true,
+      };
+    }
+
+    case 'getup': {
+      const clip = b1.get(VF1_BANK1_MOTIONS.getup);
+      const t = Math.min(1, f.stateFrame / 22);
+      return {
+        clip,
+        frameFloat: clip ? t * (clip.frameCount - 1) : 0,
+        loop: false,
+        useRomY: true,
+      };
+    }
+
+    case 'ringout': {
+      const clip = b1.get(VF1_BANK1_MOTIONS.ringout);
+      return {
+        clip,
+        frameFloat: f.stateFrame * 0.5,
+        loop: false,
+        useRomY: false,
+      };
+    }
+
+    case 'victory': {
+      // Exact V60 per-fighter Victory Pose A (k=118) & B (k=119)!
+      const vRef = f.victoryVariant === 1 ? tbl.victoryB : tbl.victoryA;
+      const clip = getMotion(catalog, vRef) ?? b1.get(90);
+      return {
+        clip,
+        frameFloat: f.stateFrame * 0.5,
+        loop: false,
+        useRomY: true,
+      };
+    }
+  }
+}
+
+function computeCombatHandOpenness(
+  rig: FighterRig,
+  f: PoseInputState,
+  timeSec: number
+): [number, number, number] {
+  const [stanceBase] = rig.def.stanceHandOpen ?? [0.6, 0.6];
+  const breath = 0.5 + 0.5 * Math.sin(timeSec * 3.2);
+
+  switch (f.state) {
+    case 'idle':
+    case 'walk_fwd':
+    case 'walk_back': {
+      const v = Math.max(0.05, Math.min(1, stanceBase + (breath - 0.5) * 0.3));
+      return [v, v, 0.24];
+    }
+
+    case 'dash_fwd':
+    case 'backstep':
+      return [0.75, 0.75, 0.32];
+
+    case 'crouch':
+      return [0.35, 0.35, 0.25];
+
+    case 'guard_high':
+    case 'guard_low':
+      return [0.15, 0.15, 0.4];
+
+    case 'jump':
+      return [0.9, 0.9, 0.3];
+
+    case 'attack': {
+      const moveId = f.moveId ?? 'p1';
+      const spec = VF1_MOVES[moveId];
+      const total = Math.max(1, getMoveTotalFrames(spec));
+      const frac = Math.min(1, f.moveFrame / total);
+      const inStrike = frac >= 0.12 && frac <= 0.72;
+
+      if (moveId === 'p3' || moveId === 'fp' || moveId === 'bp' || moveId === 'sigPK') {
+        return inStrike ? [1.0, 1.0, 0.55] : [0.15, 0.15, 0.35];
+      }
+      if (
+        moveId === 'p1' ||
+        moveId === 'p2' ||
+        moveId === 'cp' ||
+        moveId === 'jp' ||
+        moveId === 'dashP' ||
+        moveId === 'pounce' ||
+        moveId === 'lowDown'
+      ) {
+        return inStrike ? [0.0, 0.0, 0.55] : [stanceBase, stanceBase, 0.3];
+      }
+      if (moveId === 'throw') {
+        if (frac < 0.35) return [1.0, 1.0, 0.6];
+        if (frac < 0.78) return [0.0, 0.0, 0.6];
+        return [0.85, 0.85, 0.35];
+      }
+      return [0.95, 0.95, 0.4];
+    }
+
+    case 'hitstun':
+    case 'juggle':
+    case 'knockdown':
+    case 'ringout':
+    case 'ko':
+      return [1.0, 1.0, 0.5];
+
+    case 'getup':
+      return [0.85, 0.85, 0.3];
+
+    case 'victory':
+      return [0.05, 0.05, 0.25];
+  }
+}
+
+/**
+ * Drive all 15 ROM hierarchical joints + animated Bank 1 hand/finger morphs +
+ * 3D spring-pendulum hair/ponytail/belt physics directly from Bank 1 & Bank 2 ROM motions!
+ */
+export function applyCombatRigPose(
+  rig: FighterRig,
+  f: PoseInputState,
+  timeSec: number,
+  tgpSinLut: Float32Array | null,
+  motionCatalog?: RomMotionCatalog | null,
+  dtSec = 1 / 60
+): void {
+  if (!motionCatalog || motionCatalog.bank1.size === 0) return;
+
+  const sel = selectRomClip(f, motionCatalog);
+  const clip = sel.clip ?? motionCatalog.bank1.get(VF1_BANK1_MOTIONS.idle);
+  if (!clip) return;
+
+  sampleRomMotionFrame(clip, sel.frameFloat, sel.loop, _romSample);
+
+  const blendAlpha = f.state === 'attack' || f.state === 'hitstun' ? 0.58 : 0.34;
+
+  applyRomChannelsToRig(rig, _romSample, timeSec, tgpSinLut, {
+    applyRootXZ: false,
+    applyRootY: sel.useRomY,
+    blendAlpha,
+    groundFeet:
+      sel.useRomY &&
+      f.state !== 'knockdown' &&
+      f.state !== 'ko' &&
+      (f.state !== 'victory' || _romSample[1] < 1.15),
+  });
+
+  const [openL, openR, handRate] = computeCombatHandOpenness(rig, f, timeSec);
+  setRigHandOpenness(rig, openL, openR, handRate);
+  stepFighterHairPhysics(rig, dtSec);
+}
+
+const _tmpForward = new THREE.Vector3();
+
+export function getRigLimbWorldPos(
+  rig: FighterRig,
+  limb: AttackLimb,
+  reachOffset: number,
+  facingYaw: number,
+  out: THREE.Vector3
+): THREE.Vector3 {
+  const node = rig.joints[limb];
+  node.getWorldPosition(out);
+  if (reachOffset !== 0) {
+    _tmpForward.set(Math.sin(facingYaw), 0, Math.cos(facingYaw));
+    out.addScaledVector(_tmpForward, reachOffset);
+  }
+  return out;
+}

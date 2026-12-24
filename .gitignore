@@ -1,0 +1,23 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+.vite/
+
+# NEVER commit copyrighted arcade ROM images or binary dumps
+ROMimage/
+*.zip
+*.7z
+*.rar
+*.bin
+*.rom
+*.epr
+*.mpr
+*.opr
+*.wav
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.*

@@ -1,0 +1,1887 @@
+import './style.css';
+import { loadModel1RomZip, tgpSin, type Model1RomSet } from './model1/romLoader';
+import {
+  decodeModel1Object,
+  indexPolygonBanks,
+  type PolyCatalog,
+  type PolyObjectMeta,
+  type MorphSequence,
+} from './model1/polyParser';
+import {
+  parseMultiPcmCatalog,
+  decodeMultiPcmSample,
+  MultiPcmAudioEngine,
+  type MultiPcmCatalog,
+  type MultiPcmSampleMeta,
+} from './model1/multipcm';
+import { SegaModel1BgmPlayer } from './model1/segaModel1Bgm';
+import {
+  VF1_FIGHTER_BLOCKS,
+  type FighterPoseMode,
+} from './model1/fighterAssembler';
+import {
+  CURATED_ROM_MOTIONS,
+  decodeAllRomMotions,
+  type RomMotionCatalog,
+} from './model1/motionDecoder';
+import { MODEL1_PALETTES, type Model1PalettePreset } from './model1/palettes';
+import type { Model1ShadingMode } from './model1/model1Shader';
+import { Model1Viewer, type AxisOrientation } from './viewer/Model1Viewer';
+import {
+  Vf1CombatEngine,
+  type CombatSfxEvent,
+  type CpuDifficulty,
+  type MatchHudSnapshot,
+} from './game/combatEngine';
+import { getFighterCommandList } from './game/moves';
+import { Vf1InputController } from './game/inputController';
+
+interface QuickPreset {
+  title: string;
+  meta: string;
+  bank: number;
+  objectIndex: number;
+  paletteId?: string;
+  orientation?: AxisOrientation;
+  playMorph?: boolean;
+}
+
+const QUICK_PRESETS: QuickPreset[] = [
+  { title: 'Stage Ring Floor', meta: 'Bank 0 #0 (True ROM Color)', bank: 0, objectIndex: 0, paletteId: 'vf1-arcade', orientation: 'model1-ydown' },
+  { title: 'Stage Ring Platform', meta: 'Bank 0 #1 (8m×8m)', bank: 0, objectIndex: 1, paletteId: 'vf1-arcade', orientation: 'model1-ydown' },
+  { title: 'Akira Head (499p)', meta: 'Bank 0 #454 (白鉢巻・本番)', bank: 0, objectIndex: 454, paletteId: 'vf1-arcade', orientation: 'bone-zup' },
+  { title: 'Akira Gi Torso (431p)', meta: 'Bank 0 #460 (白道着・黒帯)', bank: 0, objectIndex: 460, paletteId: 'vf1-arcade', orientation: 'bone-xup' },
+  { title: 'Kage-Maru Head (433p)', meta: 'Bank 0 #95 (甲額当て)', bank: 0, objectIndex: 95, paletteId: 'vf1-arcade', orientation: 'bone-zup' },
+  { title: 'Fist/Hand Morph 64f', meta: 'Bank 1 #0 (143p×64)', bank: 1, objectIndex: 0, paletteId: 'vf1-arcade', orientation: 'model1-ydown', playMorph: true },
+  { title: 'AM2 Palm Logo', meta: 'Bank 3 #789 (3098p)', bank: 3, objectIndex: 789, paletteId: 'vf1-arcade', orientation: 'raw-yup' },
+  { title: '3D Emblem / Logo B', meta: 'Bank 3 #790 (2801p)', bank: 3, objectIndex: 790, paletteId: 'vf1-arcade', orientation: 'raw-yup' },
+];
+
+const STAGE_RINGS: Array<{ id: string; label: string; pair: [number, number] | null }> = [
+  { id: 'ring-0', label: 'Stage Ring #1 (Bank 0 #0+#1)', pair: [0, 1] },
+  { id: 'ring-2', label: 'Stage Ring #2 (Bank 0 #2+#3)', pair: [2, 3] },
+  { id: 'ring-4', label: 'Stage Ring #3 (Bank 0 #4+#5)', pair: [4, 5] },
+  { id: 'ring-11', label: 'Stage Ring #4 (Bank 0 #11+#12)', pair: [11, 12] },
+  { id: 'none', label: 'No Ring (Grid Only)', pair: null },
+];
+
+class Vf1ViewerApp {
+  private romSet: Model1RomSet | null = null;
+  private catalog: PolyCatalog | null = null;
+  private pcmCatalog: MultiPcmCatalog | null = null;
+  private motionCatalog: RomMotionCatalog | null = null;
+  private audio = new MultiPcmAudioEngine();
+  private bgm = new SegaModel1BgmPlayer();
+  private viewer!: Model1Viewer;
+  private combat = new Vf1CombatEngine('AKIRA', 'DURAL');
+  private input = new Vf1InputController();
+
+  // Playable 1v1 state (Milestone 3)
+  private isPlayMode = true;
+  private cpuDifficulty: CpuDifficulty = 'normal';
+  private playSfxEnabled = true;
+  private playBgmEnabled = true;
+  private selectedBgmSlot = 10;
+  private showTouchPad = false;
+  private lastHudKey = '';
+
+  // Arena / Fighter state
+  private arenaVersus = true;
+  private p1FighterId = 'akira';
+  private p2FighterId = 'dural';
+  private stageRingId = 'ring-0';
+  private p1Pose: FighterPoseMode = 'stance';
+  private p2Pose: FighterPoseMode = 'stance';
+
+  // Single-object state
+  private selectedBank = 0;
+  private selectedObjIdx = 1;
+  private selectedPalette: Model1PalettePreset = MODEL1_PALETTES[0];
+  private minPolysFilter = 0;
+
+  // Morph animation state
+  private morphPlaying = false;
+  private activeMorphSeq: MorphSequence | null = null;
+  private morphFrameFloat = 0;
+  private morphFps = 12;
+
+  // MultiPCM audio state
+  private selectedPcmChip = 1; // Chip 1 = Voices / Combat SFX
+  private selectedSampleIdx = 0;
+  private pcmSampleRate = 32000;
+  private pcmPitch = 0;
+  private pcmLoop = false;
+
+  constructor() {
+    this.renderShell();
+    this.bgm.setVolume(0.48);
+    this.viewer = new Model1Viewer(this.el('viewport'));
+    this.bindEvents();
+    this.tryAutoLoadDevRom();
+  }
+
+  private el<T extends HTMLElement = HTMLElement>(id: string): T {
+    const node = document.getElementById(id);
+    if (!node) throw new Error(`Missing element #${id}`);
+    return node as T;
+  }
+
+  private renderShell(): void {
+    const app = document.getElementById('app')!;
+    app.innerHTML = `
+      <div id="app-layout" class="layout">
+        <button id="btn-mobile-menu" class="btn mobile-toggle">☰ Controls</button>
+
+        <aside id="sidebar" class="sidebar">
+          <div class="brand">
+            <div>
+              <h1>VF1 / SEGA MODEL 1</h1>
+              <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
+            </div>
+            <span class="badge" id="rom-badge">NO ROM</span>
+          </div>
+
+          <div class="tabs">
+            <button class="tab-btn tab-play active" data-tab="play">▶ Play</button>
+            <button class="tab-btn" data-tab="fighter">Fighter</button>
+            <button class="tab-btn" data-tab="sound">Sound</button>
+            <button class="tab-btn" data-tab="browse">Objects</button>
+            <button class="tab-btn" data-tab="render">GPU</button>
+            <button class="tab-btn" data-tab="rom">ROM</button>
+          </div>
+
+          <!-- TAB 0: PLAYABLE 1v1 ARCADE MODE (MILESTONE 3) -->
+          <div id="tab-play" class="tab-panel active">
+            <div class="section">
+              <div class="section-title">
+                <span>1v1 Arcade Match (60Hz Sim)</span>
+                <button id="btn-open-rom-play" class="btn secondary btn-sm">Load ZIP</button>
+              </div>
+
+              <div class="row">
+                <button id="btn-play-restart" class="btn amber" style="flex:1">▶ Restart Match</button>
+                <button id="btn-play-fullscreen" class="btn" style="flex:1">⛶ Fullscreen</button>
+              </div>
+
+              <label class="field">
+                1P Fighter (Player)
+                <select id="play-p1-select"></select>
+              </label>
+
+              <label class="field">
+                2P Fighter (Opponent)
+                <select id="play-p2-select"></select>
+              </label>
+
+              <label class="field">
+                Opponent AI / Mode
+                <select id="play-diff-select">
+                  <option value="easy">CPU — Easy (Beginner)</option>
+                  <option value="normal" selected>CPU — Normal (Arcade)</option>
+                  <option value="hard">CPU — Hard (Aggressive)</option>
+                  <option value="human">2P Local Keyboard (Versus)</option>
+                </select>
+              </label>
+
+              <label class="field">
+                Stage Ring (8m×8m Ring Out)
+                <select id="play-ring-select"></select>
+              </label>
+
+              <div class="toggle-grid">
+                <label class="toggle"><input id="chk-play-sfx" type="checkbox" checked /> MultiPCM SFX</label>
+                <label class="toggle"><input id="chk-play-bgm" type="checkbox" checked /> ROM BGM</label>
+                <label class="toggle"><input id="chk-touch-pad" type="checkbox" /> Touch Pad</label>
+                <label class="toggle"><input id="chk-play-30fps" type="checkbox" /> 30 FPS VF1</label>
+              </div>
+
+              <label class="field">
+                ROM Stage BGM (68k epr-16120+21 → MultiPCM)
+                <select id="play-bgm-select"></select>
+              </label>
+
+              <div class="row" style="align-items:center;margin-top:4px;">
+                <label class="field" style="flex:1;margin:0;">
+                  SFX Vol: <span id="play-vol-val">85%</span>
+                  <input id="play-vol-slider" type="range" min="0" max="100" value="85" />
+                </label>
+                <label class="field" style="flex:1;margin:0;">
+                  BGM Vol: <span id="play-bgm-vol-val">48%</span>
+                  <input id="play-bgm-vol-slider" type="range" min="0" max="100" value="48" />
+                </label>
+                <button id="btn-test-sfx" class="btn secondary btn-sm" style="margin-top:12px;">🔊 Test</button>
+              </div>
+            </div>
+
+            <div class="section">
+              <div class="section-title"><span id="cmd-list-title">VF1 Command List (P / K / G)</span></div>
+              <div id="play-cmd-list" class="cmd-list"></div>
+            </div>
+
+            <div class="section">
+              <div class="section-title"><span>Active ROM Simulation</span></div>
+              <div id="play-kv" class="kv-grid"></div>
+            </div>
+          </div>
+
+          <!-- TAB 1: FIGHTER HIERARCHY & ARENA -->
+          <div id="tab-fighter" class="tab-panel">
+            <div class="section">
+              <div class="section-title">
+                <span>15-Part ROM Fighter Assembly</span>
+                <button id="btn-open-rom-2" class="btn secondary btn-sm">Load ZIP</button>
+              </div>
+
+              <div class="row">
+                <button id="btn-mode-versus" class="btn active-pose" style="flex:1">1v1 Ring Arena</button>
+                <button id="btn-mode-solo" class="btn secondary" style="flex:1">Solo Fighter</button>
+              </div>
+
+              <label class="field">
+                1P Fighter (16-Object ROM Block)
+                <select id="p1-fighter-select"></select>
+              </label>
+
+              <label class="field" id="p2-fighter-wrap">
+                2P Opponent
+                <select id="p2-fighter-select"></select>
+              </label>
+
+              <label class="field">
+                ROM Stage Ring (Bank 0)
+                <select id="stage-ring-select"></select>
+              </label>
+            </div>
+
+            <div class="section">
+              <div class="section-title"><span>Authentic AM2 ROM Motions (43-ch)</span></div>
+              <div class="pose-grid">
+                <button class="btn btn-sm active-pose" data-pose="stance">Stance</button>
+                <button class="btn btn-sm secondary" data-pose="punch">Punch (P)</button>
+                <button class="btn btn-sm secondary" data-pose="kick">Kick (K)</button>
+                <button class="btn btn-sm secondary" data-pose="guard">Guard (G)</button>
+                <button class="btn btn-sm secondary" data-pose="tpose">T-Pose</button>
+                <button id="btn-reset-arena-cam" class="btn btn-sm secondary">Cam Reset</button>
+              </div>
+              <label class="field">
+                Curated AM2 ROM Clips (mpr-16088+89)
+                <select id="rom-motion-preset"></select>
+              </label>
+              <div class="row">
+                <select id="rom-motion-bank" style="width:92px;">
+                  <option value="1">Bank 1</option>
+                  <option value="2">Bank 2</option>
+                </select>
+                <input id="rom-motion-id" type="number" min="0" max="640" value="18" />
+                <button id="btn-motion-prev" class="btn secondary btn-sm">◀</button>
+                <button id="btn-motion-next" class="btn secondary btn-sm">▶</button>
+              </div>
+              <div style="font-size:10px;color:var(--muted);line-height:1.45;">
+                mpr-16088+89 (237種) / epr-16082+83 (593種) の実 ROM 43ch ビットマスク・キーフレームを直接復号し、R = Rx·Rz(-c2)·Ry 階層で駆動しています。
+              </div>
+            </div>
+
+            <div class="section">
+              <div class="section-title"><span>Assembled Scene Telemetry</span></div>
+              <div id="arena-kv" class="kv-grid"></div>
+            </div>
+          </div>
+
+          <!-- TAB 2: MULTIPCM AUDIO -->
+          <div id="tab-sound" class="tab-panel">
+            <div class="section">
+              <div class="section-title">
+                <span>Yamaha YMW-258-F (MultiPCM ×2)</span>
+                <span id="pcm-count-label" style="font-family:var(--font-mono)">0 samples</span>
+              </div>
+
+              <label class="field">
+                Sound ROM Chip (8 MB Total)
+                <select id="pcm-chip-select">
+                  <option value="1">MultiPCM #2 — Voices / Combat SFX (mpr-16124+125)</option>
+                  <option value="0">MultiPCM #1 — SFX / BGM Instruments (mpr-16122+123)</option>
+                </select>
+              </label>
+
+              <canvas id="wave-canvas" class="wave-canvas" width="300" height="76"></canvas>
+
+              <div class="row">
+                <button id="btn-pcm-play" class="btn" style="flex:1">▶ Play Sample</button>
+                <button id="btn-pcm-stop" class="btn secondary">■ Stop</button>
+                <label class="toggle"><input id="chk-pcm-loop" type="checkbox" /> Loop</label>
+              </div>
+
+              <div class="row">
+                <label class="field" style="flex:1">
+                  Sample Rate
+                  <select id="pcm-rate">
+                    <option value="22050">22.05 kHz</option>
+                    <option value="32000" selected>32.0 kHz (Arcade)</option>
+                    <option value="44100">44.1 kHz (Native)</option>
+                  </select>
+                </label>
+                <label class="field" style="flex:1">
+                  Pitch: <span id="pcm-pitch-val">0 st</span>
+                  <input id="pcm-pitch" type="range" min="-12" max="12" value="0" />
+                </label>
+              </div>
+
+              <div id="pcm-kv" class="kv-grid"></div>
+            </div>
+
+            <div class="section">
+              <div class="section-title"><span>Sample Bank (Click to Play)</span></div>
+              <div id="pcm-list" class="obj-list" style="max-height:240px;"></div>
+            </div>
+          </div>
+
+          <!-- TAB 3: RAW POLYGON OBJECTS -->
+          <div id="tab-browse" class="tab-panel">
+            <div class="section">
+              <div class="section-title">
+                <span>Quick Jump Presets</span>
+                <button id="btn-open-rom" class="btn secondary btn-sm">Load ZIP</button>
+              </div>
+              <div class="preset-grid" id="preset-grid"></div>
+            </div>
+
+            <div class="section" id="morph-box" style="display:none;">
+              <div class="section-title">
+                <span>AM2 Pre-Baked Joint Morph</span>
+                <span id="morph-frame-label" style="color:var(--accent);font-family:var(--font-mono)"></span>
+              </div>
+              <div class="row">
+                <button id="btn-morph-play" class="btn amber btn-sm">▶ Play Morph</button>
+                <input id="morph-slider" type="range" min="0" max="10" value="0" />
+              </div>
+            </div>
+
+            <div class="section">
+              <div class="section-title">
+                <span>Polygon ROM Browser (16 MB)</span>
+                <span id="bank-count" style="font-family:var(--font-mono)">0 objs</span>
+              </div>
+
+              <label class="field">
+                Polygon Bank (mpr-16096..16103)
+                <select id="bank-select"></select>
+              </label>
+
+              <div class="row">
+                <button id="btn-prev-obj" class="btn secondary btn-sm">◀ Prev</button>
+                <input id="obj-index-input" type="number" min="0" value="0" />
+                <button id="btn-next-obj" class="btn secondary btn-sm">Next ▶</button>
+              </div>
+
+              <label class="field">
+                Min Polygons Filter: <span id="filter-val">0</span>
+                <input id="min-polys-slider" type="range" min="0" max="500" step="10" value="0" />
+              </label>
+
+              <div id="obj-list" class="obj-list"></div>
+            </div>
+
+            <div class="section">
+              <div class="section-title"><span>Selected Object Telemetry</span></div>
+              <div id="obj-kv" class="kv-grid"></div>
+            </div>
+          </div>
+
+          <!-- TAB 4: MODEL 1 GPU -->
+          <div id="tab-render" class="tab-panel">
+            <div class="section">
+              <div class="section-title"><span>Model 1 Shading Pipeline</span></div>
+              <label class="field">
+                Shading Algorithm
+                <select id="shading-mode">
+                  <option value="model1-rgb555">Model 1 Hardware (5-bit LUT + RGB555)</option>
+                  <option value="flat-24bit">Modern Smooth Flat (24-bit)</option>
+                  <option value="normals">ROM Face Normals (Debug RGB)</option>
+                </select>
+              </label>
+
+              <label class="field">
+                Single-Object Palette (link[20:17])
+                <select id="palette-select"></select>
+              </label>
+
+              <label class="field">
+                Frame Pacing (Arcade 30 FPS vs Modern 60 FPS)
+                <select id="fps-cap">
+                  <option value="0">Native Display Refresh (60 / 120 FPS)</option>
+                  <option value="30">1993 Arcade VF1 Authentic (30 FPS)</option>
+                </select>
+              </label>
+
+              <label class="field">
+                Single-Object Axis Orientation
+                <select id="axis-orient">
+                  <option value="model1-ydown">Model 1 World (Y-Down → Y-Up)</option>
+                  <option value="raw-yup">Raw ROM Y-Up (AM2 Logos / 2D)</option>
+                  <option value="bone-xup">Bone Local +X Up</option>
+                  <option value="bone-zup">Bone Local +Z Up (Heads)</option>
+                </select>
+              </label>
+
+              <label class="field">
+                Resolution DPR Cap (Mobile Perf Test)
+                <select id="dpr-cap">
+                  <option value="2">Balanced (Max 2.0x — Recommended)</option>
+                  <option value="1.5">Mobile Eco (Max 1.5x)</option>
+                  <option value="1">Low-End Mobile (1.0x)</option>
+                  <option value="0">Native Uncapped</option>
+                </select>
+              </label>
+            </div>
+
+            <div class="section">
+              <div class="section-title"><span>Geometry &amp; TGP Lighting</span></div>
+              <div class="toggle-grid">
+                <label class="toggle"><input id="chk-rotate" type="checkbox" /> Auto Rotate</label>
+                <label class="toggle"><input id="chk-shadow" type="checkbox" checked /> Planar Shadow</label>
+                <label class="toggle"><input id="chk-wire" type="checkbox" /> Wireframe</label>
+                <label class="toggle"><input id="chk-normals" type="checkbox" /> Face Normals</label>
+                <label class="toggle"><input id="chk-double" type="checkbox" checked /> Double-Sided</label>
+                <label class="toggle"><input id="chk-grid" type="checkbox" checked /> Floor Grid</label>
+              </div>
+
+              <label class="field">
+                Light Azimuth (TGP opr14742/43 LUT): <span id="light-az-val">35°</span>
+                <input id="light-az" type="range" min="0" max="360" value="35" />
+              </label>
+              <label class="field">
+                Light Elevation: <span id="light-el-val">52°</span>
+                <input id="light-el" type="range" min="10" max="88" value="52" />
+              </label>
+
+              <button id="btn-reset-cam" class="btn secondary">Reset Camera</button>
+            </div>
+          </div>
+
+          <!-- TAB 5: ROM / TGP -->
+          <div id="tab-rom" class="tab-panel">
+            <div class="section">
+              <div class="section-title"><span>Verified Sega Model 1 ROM Set</span></div>
+              <div id="rom-summary-kv" class="kv-grid"></div>
+            </div>
+
+            <div class="section">
+              <div class="section-title"><span>TGP Math LUT Check (opr14742+43)</span></div>
+              <div id="tgp-lut-kv" class="kv-grid"></div>
+            </div>
+
+            <div class="section">
+              <div class="section-title">
+                <span>All 34 ROM Chips</span>
+                <span id="chip-total-size" style="font-family:var(--font-mono)"></span>
+              </div>
+              <div id="chip-list" class="chip-list"></div>
+            </div>
+          </div>
+        </aside>
+
+        <main id="viewport-wrap" class="viewport-wrap">
+          <div id="viewport" style="width:100%;height:100%;"></div>
+
+          <button id="btn-exit-fs" class="btn btn-sm btn-exit-fs">☰ Setup / Exit</button>
+          <button id="btn-audio-pill" class="audio-pill locked" title="クリックまたはキー入力で MultiPCM 音声を有効化">🔇 Click / Key for MultiPCM Audio</button>
+
+          <!-- 1993 VIRTUA FIGHTER 1 ARCADE HUD -->
+          <div id="arcade-hud" class="arcade-hud">
+            <div class="vf-topbar">
+              <div class="vf-side p1">
+                <div class="vf-name-row">
+                  <span id="hud-p1-name" class="vf-name">AKIRA</span>
+                  <div class="vf-pips">
+                    <span id="hud-p1-pip-0" class="vf-pip"></span>
+                    <span id="hud-p1-pip-1" class="vf-pip"></span>
+                  </div>
+                </div>
+                <div class="vf-hp-frame">
+                  <div id="hud-p1-trail" class="vf-hp-trail" style="width:100%"></div>
+                  <div id="hud-p1-fill" class="vf-hp-fill" style="width:100%"></div>
+                </div>
+                <div class="vf-sub-row">
+                  <span id="hud-p1-move" class="vf-move-tag"></span>
+                  <span id="hud-p1-callout" class="vf-callout"></span>
+                </div>
+              </div>
+
+              <div class="vf-timer-box">
+                <span id="hud-round-label" class="vf-round-label">ROUND 1</span>
+                <span id="hud-timer" class="vf-timer">30</span>
+              </div>
+
+              <div class="vf-side p2">
+                <div class="vf-name-row">
+                  <span id="hud-p2-name" class="vf-name">DURAL</span>
+                  <div class="vf-pips">
+                    <span id="hud-p2-pip-0" class="vf-pip"></span>
+                    <span id="hud-p2-pip-1" class="vf-pip"></span>
+                  </div>
+                </div>
+                <div class="vf-hp-frame">
+                  <div id="hud-p2-trail" class="vf-hp-trail" style="width:100%"></div>
+                  <div id="hud-p2-fill" class="vf-hp-fill" style="width:100%"></div>
+                </div>
+                <div class="vf-sub-row">
+                  <span id="hud-p2-move" class="vf-move-tag"></span>
+                  <span id="hud-p2-callout" class="vf-callout"></span>
+                </div>
+              </div>
+            </div>
+
+            <div id="hud-banner" class="vf-banner">
+              <div id="hud-banner-title" class="vf-banner-title">ROUND 1</div>
+              <div id="hud-banner-sub" class="vf-banner-sub">READY...</div>
+              <button id="btn-hud-rematch" class="vf-rematch-btn">▶ REMATCH</button>
+            </div>
+          </div>
+
+          <!-- MOBILE / TOUCH VIRTUAL ARCADE PAD -->
+          <div id="virtual-pad" class="virtual-pad">
+            <div class="vpad-dpad">
+              <div></div>
+              <button class="vbtn" data-vbtn="up">▲</button>
+              <div></div>
+              <button class="vbtn" data-vbtn="left">◀</button>
+              <div></div>
+              <button class="vbtn" data-vbtn="right">▶</button>
+              <div></div>
+              <button class="vbtn" data-vbtn="down">▼</button>
+              <div></div>
+            </div>
+            <div class="vpad-actions">
+              <button class="vbtn btn-throw" data-vbtn="throw">P+G THROW</button>
+              <button class="vbtn round btn-g" data-vbtn="g">G</button>
+              <button class="vbtn round btn-p" data-vbtn="p">P</button>
+              <button class="vbtn round btn-k" data-vbtn="k">K</button>
+            </div>
+          </div>
+
+          <div class="hud-top-right">
+            <div class="hud-fps" id="hud-fps">-- FPS</div>
+            <div id="hud-framems">CPU render: -- ms</div>
+            <div id="hud-tris">Tris: -- | Calls: --</div>
+            <div id="hud-dpr">DPR: -- | Cap: --</div>
+          </div>
+
+          <div class="hud-bottom-bar" id="hud-bottom">
+            Move: A/D/W/S · P: J/Z · K: K/X · G: L/C · Throw: U/Space
+          </div>
+
+          <div id="drop-overlay" class="drop-overlay">
+            <div id="drop-card" class="drop-card">
+              <h2>Virtua Fighter 1 (Sega Model 1)</h2>
+              <p>
+                実アーケード ROM ZIP のポリゴン・RGB555カラー・V60モーション・MultiPCM音声/BGMをブラウザ内（クライアント完結・外部送信なし）でリアルタイム復号して 1v1 対戦できます。
+              </p>
+              <div id="load-status" class="status-line">ROM ZIP を選択またはドラッグ＆ドロップしてください。</div>
+              <div class="row" style="justify-content:center;margin-top:6px;">
+                <button id="btn-pick-file" class="btn">ZIPファイルを選択</button>
+                <button id="btn-retry-dev" class="btn secondary" style="display:none;">ローカルROMを再読込</button>
+              </div>
+              <input id="file-input" type="file" accept=".zip" style="display:none;" />
+            </div>
+          </div>
+        </main>
+      </div>
+    `;
+
+    // Populate fighter selectors (both Play tab and Fighter tab)
+    const p1Sel = this.el<HTMLSelectElement>('p1-fighter-select');
+    const p2Sel = this.el<HTMLSelectElement>('p2-fighter-select');
+    const playP1Sel = this.el<HTMLSelectElement>('play-p1-select');
+    const playP2Sel = this.el<HTMLSelectElement>('play-p2-select');
+    for (const f of VF1_FIGHTER_BLOCKS) {
+      for (const sel of [p1Sel, p2Sel, playP1Sel, playP2Sel]) {
+        const opt = document.createElement('option');
+        opt.value = f.id;
+        opt.textContent = f.name;
+        sel.appendChild(opt);
+      }
+    }
+    p1Sel.value = this.p1FighterId;
+    p2Sel.value = this.p2FighterId;
+    playP1Sel.value = this.p1FighterId;
+    playP2Sel.value = this.p2FighterId;
+
+    // Populate stage ring selectors
+    const ringSel = this.el<HTMLSelectElement>('stage-ring-select');
+    const playRingSel = this.el<HTMLSelectElement>('play-ring-select');
+    for (const r of STAGE_RINGS) {
+      for (const sel of [ringSel, playRingSel]) {
+        const opt = document.createElement('option');
+        opt.value = r.id;
+        opt.textContent = r.label;
+        sel.appendChild(opt);
+      }
+    }
+
+    // Auto-enable touch pad on touch devices / narrow screens
+    const isCoarse =
+      window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 820;
+    this.showTouchPad = isCoarse;
+    this.el<HTMLInputElement>('chk-touch-pad').checked = isCoarse;
+    this.el('virtual-pad').classList.toggle('visible', isCoarse);
+    this.input.bindVirtualPad(this.el('virtual-pad'));
+
+    // Populate palette dropdown
+    const palSel = this.el<HTMLSelectElement>('palette-select');
+    for (const p of MODEL1_PALETTES) {
+      const opt = document.createElement('option');
+      opt.value = p.id;
+      opt.textContent = p.name;
+      palSel.appendChild(opt);
+    }
+
+    // Populate quick presets
+    const presetGrid = this.el('preset-grid');
+    for (const preset of QUICK_PRESETS) {
+      const btn = document.createElement('button');
+      btn.className = 'preset-btn';
+      btn.innerHTML = `<span class="p-title">${preset.title}</span><span class="p-meta">${preset.meta}</span>`;
+      btn.addEventListener('click', () => this.applyPreset(preset));
+      presetGrid.appendChild(btn);
+    }
+
+    // Populate curated AM2 ROM Motion presets
+    const motPresetSel = this.el<HTMLSelectElement>('rom-motion-preset');
+    for (const cm of CURATED_ROM_MOTIONS) {
+      const opt = document.createElement('option');
+      opt.value = `${cm.bank}:${cm.id}`;
+      opt.textContent = cm.label;
+      motPresetSel.appendChild(opt);
+    }
+  }
+
+  private bindEvents(): void {
+    // Tabs
+    document.querySelectorAll<HTMLButtonElement>('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.tab!;
+        document.querySelectorAll('.tab-btn').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('.tab-panel').forEach((p) => p.classList.remove('active'));
+        btn.classList.add('active');
+        this.el(`tab-${target}`).classList.add('active');
+
+        if (target === 'play' && this.romSet) {
+          this.enterPlayMode(true);
+        } else {
+          this.exitPlayMode();
+          if (target === 'fighter' && this.romSet) {
+            this.rebuildArena(false);
+          } else if (target === 'browse' && this.romSet) {
+            this.selectObject(this.selectedBank, this.selectedObjIdx, true);
+          }
+        }
+      });
+    });
+
+    // Play Mode Controls (Milestone 3)
+    this.el('btn-open-rom-play').addEventListener('click', () =>
+      this.el<HTMLInputElement>('file-input').click()
+    );
+    this.el('btn-play-restart').addEventListener('click', () => {
+      void this.audio.unlock().then((ok) => {
+        if (ok) this.startPlayBgmIfReady();
+        this.updateAudioPillUi();
+      });
+      this.enterPlayMode(true);
+    });
+    this.el('btn-hud-rematch').addEventListener('click', () => {
+      void this.audio.unlock().then((ok) => {
+        if (ok) this.startPlayBgmIfReady();
+        this.updateAudioPillUi();
+      });
+      this.combat.resetMatch();
+    });
+    this.el('btn-play-fullscreen').addEventListener('click', () => {
+      void this.audio.unlock().then((ok) => {
+        if (ok) this.startPlayBgmIfReady();
+        this.updateAudioPillUi();
+      });
+      this.el('app-layout').classList.add('fullscreen-play');
+      this.el('sidebar').classList.remove('open');
+      this.viewer.triggerResize();
+    });
+    this.el('btn-exit-fs').addEventListener('click', () => {
+      this.el('app-layout').classList.remove('fullscreen-play');
+      this.viewer.triggerResize();
+    });
+
+    this.el<HTMLSelectElement>('play-p1-select').addEventListener('change', (e) => {
+      this.p1FighterId = (e.target as HTMLSelectElement).value;
+      this.el<HTMLSelectElement>('p1-fighter-select').value = this.p1FighterId;
+      this.enterPlayMode(true);
+    });
+    this.el<HTMLSelectElement>('play-p2-select').addEventListener('change', (e) => {
+      this.p2FighterId = (e.target as HTMLSelectElement).value;
+      this.el<HTMLSelectElement>('p2-fighter-select').value = this.p2FighterId;
+      this.enterPlayMode(true);
+    });
+    this.el<HTMLSelectElement>('play-diff-select').addEventListener('change', (e) => {
+      this.cpuDifficulty = (e.target as HTMLSelectElement).value as CpuDifficulty;
+      this.combat.setDifficulty(this.cpuDifficulty);
+      this.input.setLocal2P(this.cpuDifficulty === 'human');
+    });
+    this.el<HTMLSelectElement>('play-ring-select').addEventListener('change', (e) => {
+      this.stageRingId = (e.target as HTMLSelectElement).value;
+      this.el<HTMLSelectElement>('stage-ring-select').value = this.stageRingId;
+      this.enterPlayMode(true);
+    });
+    this.el<HTMLInputElement>('chk-play-sfx').addEventListener('change', (e) => {
+      this.playSfxEnabled = (e.target as HTMLInputElement).checked;
+      this.updateAudioPillUi();
+    });
+    this.el<HTMLInputElement>('chk-play-bgm').addEventListener('change', (e) => {
+      this.playBgmEnabled = (e.target as HTMLInputElement).checked;
+      void this.audio.unlock().then(() => {
+        this.bgm.setEnabled(this.playBgmEnabled && this.isPlayMode, this.audio.getContext());
+        if (this.playBgmEnabled && this.isPlayMode) {
+          this.bgm.playTrack(this.selectedBgmSlot, this.audio.getContext());
+        }
+        this.updateAudioPillUi();
+      });
+    });
+    this.el<HTMLSelectElement>('play-bgm-select').addEventListener('change', (e) => {
+      this.selectedBgmSlot = Number((e.target as HTMLSelectElement).value) || 10;
+      void this.audio.unlock().then(() => {
+        if (this.playBgmEnabled) {
+          this.bgm.playTrack(this.selectedBgmSlot, this.audio.getContext());
+        }
+        this.updateAudioPillUi();
+      });
+    });
+    this.el<HTMLInputElement>('play-vol-slider').addEventListener('input', (e) => {
+      const pct = Number((e.target as HTMLInputElement).value);
+      this.el('play-vol-val').textContent = `${pct}%`;
+      this.audio.setVolume(pct / 100);
+    });
+    this.el<HTMLInputElement>('play-bgm-vol-slider').addEventListener('input', (e) => {
+      const pct = Number((e.target as HTMLInputElement).value);
+      this.el('play-bgm-vol-val').textContent = `${pct}%`;
+      this.bgm.setVolume(pct / 100);
+    });
+    this.el('btn-test-sfx').addEventListener('click', () => {
+      void this.audio.unlock().then((ok) => {
+        if (ok) {
+          this.playCombatSfx({ kind: 'victory', fighterId: this.p1FighterId });
+          this.startPlayBgmIfReady();
+        }
+        this.updateAudioPillUi();
+      });
+    });
+    this.el('btn-audio-pill').addEventListener('click', () => {
+      void this.audio.unlock().then((ok) => {
+        if (ok) {
+          this.playSfxEnabled = true;
+          this.el<HTMLInputElement>('chk-play-sfx').checked = true;
+          this.playCombatSfx({ kind: 'roundGo' });
+          this.startPlayBgmIfReady();
+        }
+        this.updateAudioPillUi();
+      });
+    });
+    this.el<HTMLInputElement>('chk-touch-pad').addEventListener('change', (e) => {
+      this.showTouchPad = (e.target as HTMLInputElement).checked;
+      this.el('virtual-pad').classList.toggle('visible', this.showTouchPad);
+      this.updatePlayBottomHint();
+    });
+    this.el<HTMLInputElement>('chk-play-30fps').addEventListener('change', (e) => {
+      const cap = (e.target as HTMLInputElement).checked ? 30 : 0;
+      this.el<HTMLSelectElement>('fps-cap').value = String(cap);
+      this.viewer.updateOptions({ fpsCap: cap });
+    });
+
+    this.input.onRematchShortcut(() => {
+      if (this.isPlayMode && this.combat.phase === 'match_end') {
+        this.combat.resetMatch();
+      }
+    });
+
+    // Reliably unlock Web Audio on ANY user gesture and keep listeners until AudioContext is ACTUALLY running!
+    const unlockAudioHandler = () => {
+      if (this.audio.isRunning()) {
+        window.removeEventListener('pointerdown', unlockAudioHandler, true);
+        window.removeEventListener('keydown', unlockAudioHandler, true);
+        window.removeEventListener('touchstart', unlockAudioHandler, true);
+        window.removeEventListener('click', unlockAudioHandler, true);
+        return;
+      }
+      void this.audio.unlock().then((ok) => {
+        if (ok) {
+          this.startPlayBgmIfReady();
+          window.removeEventListener('pointerdown', unlockAudioHandler, true);
+          window.removeEventListener('keydown', unlockAudioHandler, true);
+          window.removeEventListener('touchstart', unlockAudioHandler, true);
+          window.removeEventListener('click', unlockAudioHandler, true);
+        }
+        this.updateAudioPillUi();
+      });
+    };
+    window.addEventListener('pointerdown', unlockAudioHandler, true);
+    window.addEventListener('keydown', unlockAudioHandler, true);
+    window.addEventListener('touchstart', unlockAudioHandler, true);
+    window.addEventListener('click', unlockAudioHandler, true);
+
+    this.audio.onStatusChange(() => {
+      this.startPlayBgmIfReady();
+      this.updateAudioPillUi();
+    });
+    // Expose lightweight debug telemetry for automated audio/FPS verification
+    (window as unknown as Record<string, unknown>).__vf1AudioDebug = () => ({
+      state: this.audio.getState(),
+      running: this.audio.isRunning(),
+      voicesPlayed: this.audio.getVoicesPlayed(),
+      volume: this.audio.getVolume(),
+      sfxEnabled: this.playSfxEnabled,
+      bgmPlaying: this.bgm.isPlaying(),
+      bgmSlot: this.bgm.getCurrentSlotId(),
+      bgmNotes: this.bgm.getNotesTriggered(),
+      bgmTracks: this.bgm.tracks.length,
+    });
+
+    // Fixed 60 Hz VF1 combat simulation tick driven by Model1Viewer
+    this.viewer.onCombatStep(() => {
+      if (!this.isPlayMode) return null;
+      const rigs = this.viewer.getRigs();
+      const p1FacingRight = this.combat.p2.x >= this.combat.p1.x;
+      const p1In = this.input.sampleP1(p1FacingRight);
+      const p2In =
+        this.cpuDifficulty === 'human' ? this.input.sampleP2(!p1FacingRight) : null;
+
+      this.combat.step(p1In, p2In, rigs.p1, rigs.p2);
+
+      // Authentic 1993 VF1 has NO 3D starburst hit sparks — drain queue without rendering sparks
+      this.combat.consumeSparks();
+      for (const sfx of this.combat.consumeSfx()) {
+        this.playCombatSfx(sfx);
+      }
+
+      this.renderArcadeHud(this.combat.getHudSnapshot());
+
+      return {
+        p1: this.combat.p1,
+        p2: this.combat.p2,
+        phase: this.combat.phase,
+        cameraShake: this.combat.cameraShake,
+      };
+    });
+
+    // Mobile drawer
+    this.el('btn-mobile-menu').addEventListener('click', () => {
+      this.el('sidebar').classList.toggle('open');
+    });
+
+    // File picker & Drag/Drop
+    const fileInput = this.el<HTMLInputElement>('file-input');
+    this.el('btn-pick-file').addEventListener('click', () => fileInput.click());
+    this.el('btn-open-rom').addEventListener('click', () => fileInput.click());
+    this.el('btn-open-rom-2').addEventListener('click', () => fileInput.click());
+    this.el('btn-retry-dev').addEventListener('click', () => this.tryAutoLoadDevRom());
+
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files?.[0];
+      if (file) await this.loadFromBlob(file, file.name);
+      fileInput.value = '';
+    });
+
+    const dropCard = this.el('drop-card');
+    window.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropCard.classList.add('dragover');
+    });
+    window.addEventListener('dragleave', () => {
+      dropCard.classList.remove('dragover');
+    });
+    window.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      dropCard.classList.remove('dragover');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) await this.loadFromBlob(file, file.name);
+    });
+
+    // Fighter Arena controls
+    this.el('btn-mode-versus').addEventListener('click', () => {
+      this.arenaVersus = true;
+      this.el('btn-mode-versus').className = 'btn active-pose';
+      this.el('btn-mode-solo').className = 'btn secondary';
+      this.el('p2-fighter-wrap').style.display = 'flex';
+      this.rebuildArena(true);
+    });
+    this.el('btn-mode-solo').addEventListener('click', () => {
+      this.arenaVersus = false;
+      this.el('btn-mode-solo').className = 'btn active-pose';
+      this.el('btn-mode-versus').className = 'btn secondary';
+      this.el('p2-fighter-wrap').style.display = 'none';
+      this.rebuildArena(true);
+    });
+
+    this.el<HTMLSelectElement>('p1-fighter-select').addEventListener('change', (e) => {
+      this.p1FighterId = (e.target as HTMLSelectElement).value;
+      this.el<HTMLSelectElement>('play-p1-select').value = this.p1FighterId;
+      this.rebuildArena(false);
+    });
+    this.el<HTMLSelectElement>('p2-fighter-select').addEventListener('change', (e) => {
+      this.p2FighterId = (e.target as HTMLSelectElement).value;
+      this.el<HTMLSelectElement>('play-p2-select').value = this.p2FighterId;
+      this.rebuildArena(false);
+    });
+    this.el<HTMLSelectElement>('stage-ring-select').addEventListener('change', (e) => {
+      this.stageRingId = (e.target as HTMLSelectElement).value;
+      this.el<HTMLSelectElement>('play-ring-select').value = this.stageRingId;
+      this.rebuildArena(false);
+    });
+
+    document.querySelectorAll<HTMLButtonElement>('[data-pose]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const pose = btn.dataset.pose as FighterPoseMode;
+        this.p1Pose = pose;
+        this.p2Pose = pose === 'punch' || pose === 'kick' ? 'guard' : pose;
+        this.viewer.setCustomArenaMotion(null);
+        this.viewer.setPoses(this.p1Pose, this.p2Pose);
+
+        document.querySelectorAll<HTMLButtonElement>('[data-pose]').forEach((b) => {
+          b.className = b === btn ? 'btn btn-sm active-pose' : 'btn btn-sm secondary';
+        });
+
+        // Trigger authentic MultiPCM combat SFX when striking!
+        if ((pose === 'punch' || pose === 'kick') && this.romSet && this.pcmCatalog) {
+          const bank = this.romSet.multiPcmBanks[1];
+          const samples = this.pcmCatalog.byChip[1];
+          if (bank && samples && samples.length > 6) {
+            const sample = pose === 'punch' ? samples[3] : samples[5];
+            void this.audio.unlock().then((ok) => {
+              if (ok) this.audio.triggerOneShot(bank.data, sample, 32000);
+            });
+          }
+        }
+      });
+    });
+
+    const applyCustomRomMotion = (bankNum: 1 | 2, motionId: number) => {
+      if (!this.motionCatalog) return;
+      const map = bankNum === 1 ? this.motionCatalog.bank1 : this.motionCatalog.bank2;
+      const clip = map.get(motionId);
+      if (clip) {
+        this.p1Pose = 'stance';
+        this.viewer.setCustomArenaMotion(clip);
+        this.el<HTMLSelectElement>('rom-motion-bank').value = String(bankNum);
+        this.el<HTMLInputElement>('rom-motion-id').value = String(motionId);
+      }
+    };
+
+    this.el<HTMLSelectElement>('rom-motion-preset').addEventListener('change', (e) => {
+      const [bStr, idStr] = (e.target as HTMLSelectElement).value.split(':');
+      applyCustomRomMotion(Number(bStr) === 2 ? 2 : 1, Number(idStr));
+    });
+    const stepRomMotion = (delta: number) => {
+      if (!this.motionCatalog) return;
+      const bankNum: 1 | 2 = Number(this.el<HTMLSelectElement>('rom-motion-bank').value) === 2 ? 2 : 1;
+      const map = bankNum === 1 ? this.motionCatalog.bank1 : this.motionCatalog.bank2;
+      const ids = Array.from(map.keys()).sort((a, b) => a - b);
+      if (ids.length === 0) return;
+      const cur = Number(this.el<HTMLInputElement>('rom-motion-id').value) || 0;
+      const pos = ids.indexOf(cur);
+      const nextIdx = pos >= 0 ? (pos + delta + ids.length) % ids.length : 0;
+      applyCustomRomMotion(bankNum, ids[nextIdx]);
+    };
+    this.el('btn-motion-prev').addEventListener('click', () => stepRomMotion(-1));
+    this.el('btn-motion-next').addEventListener('click', () => stepRomMotion(1));
+    this.el<HTMLInputElement>('rom-motion-id').addEventListener('change', (e) => {
+      const bankNum: 1 | 2 = Number(this.el<HTMLSelectElement>('rom-motion-bank').value) === 2 ? 2 : 1;
+      applyCustomRomMotion(bankNum, Number((e.target as HTMLInputElement).value) || 0);
+    });
+    this.el<HTMLSelectElement>('rom-motion-bank').addEventListener('change', () => {
+      const bankNum: 1 | 2 = Number(this.el<HTMLSelectElement>('rom-motion-bank').value) === 2 ? 2 : 1;
+      applyCustomRomMotion(bankNum, bankNum === 1 ? 18 : 1);
+    });
+
+    this.el('btn-reset-arena-cam').addEventListener('click', () => this.viewer.resetCameraView());
+
+    // MultiPCM Audio controls
+    this.el<HTMLSelectElement>('pcm-chip-select').addEventListener('change', (e) => {
+      this.selectedPcmChip = Number((e.target as HTMLSelectElement).value);
+      this.selectedSampleIdx = 0;
+      this.rebuildPcmList();
+      this.previewSelectedSample(false);
+    });
+
+    this.el('btn-pcm-play').addEventListener('click', () => this.previewSelectedSample(true));
+    this.el('btn-pcm-stop').addEventListener('click', () => this.audio.stop());
+    this.el<HTMLInputElement>('chk-pcm-loop').addEventListener('change', (e) => {
+      this.pcmLoop = (e.target as HTMLInputElement).checked;
+    });
+    this.el<HTMLSelectElement>('pcm-rate').addEventListener('change', (e) => {
+      this.pcmSampleRate = Number((e.target as HTMLSelectElement).value);
+      this.previewSelectedSample(true);
+    });
+    this.el<HTMLInputElement>('pcm-pitch').addEventListener('input', (e) => {
+      this.pcmPitch = Number((e.target as HTMLInputElement).value);
+      this.el('pcm-pitch-val').textContent = `${this.pcmPitch > 0 ? '+' : ''}${this.pcmPitch} st`;
+    });
+
+    // Bank & object navigation
+    this.el<HTMLSelectElement>('bank-select').addEventListener('change', (e) => {
+      this.stopMorph();
+      this.selectedBank = Number((e.target as HTMLSelectElement).value);
+      this.selectedObjIdx = 0;
+      this.rebuildObjectList();
+      this.selectObject(this.selectedBank, 0, true);
+    });
+
+    this.el('btn-prev-obj').addEventListener('click', () => this.stepObject(-1));
+    this.el('btn-next-obj').addEventListener('click', () => this.stepObject(1));
+
+    this.el<HTMLInputElement>('obj-index-input').addEventListener('change', (e) => {
+      this.stopMorph();
+      const idx = Math.max(0, Number((e.target as HTMLInputElement).value) || 0);
+      this.selectObject(this.selectedBank, idx, true);
+    });
+
+    this.el<HTMLInputElement>('min-polys-slider').addEventListener('input', (e) => {
+      this.minPolysFilter = Number((e.target as HTMLInputElement).value);
+      this.el('filter-val').textContent = String(this.minPolysFilter);
+      this.rebuildObjectList();
+    });
+
+    // Morph controls
+    this.el('btn-morph-play').addEventListener('click', () => {
+      this.morphPlaying = !this.morphPlaying;
+      this.updateMorphUi();
+    });
+
+    this.el<HTMLInputElement>('morph-slider').addEventListener('input', (e) => {
+      if (!this.activeMorphSeq) return;
+      this.morphPlaying = false;
+      const offset = Number((e.target as HTMLInputElement).value);
+      this.morphFrameFloat = offset;
+      this.selectObject(
+        this.activeMorphSeq.bankIndex,
+        this.activeMorphSeq.startObjectIndex + offset,
+        false
+      );
+      this.updateMorphUi();
+    });
+
+    // GPU controls
+    this.el<HTMLSelectElement>('shading-mode').addEventListener('change', (e) => {
+      this.viewer.updateOptions({
+        shadingMode: (e.target as HTMLSelectElement).value as Model1ShadingMode,
+      });
+    });
+
+    this.el<HTMLSelectElement>('palette-select').addEventListener('change', (e) => {
+      const id = (e.target as HTMLSelectElement).value;
+      const found = MODEL1_PALETTES.find((p) => p.id === id);
+      if (found) {
+        this.selectedPalette = found;
+        this.viewer.applyPalette(found, 'p1');
+        if (this.el('tab-browse').classList.contains('active')) {
+          this.selectObject(this.selectedBank, this.selectedObjIdx, false);
+        }
+      }
+    });
+
+    this.el<HTMLSelectElement>('fps-cap').addEventListener('change', (e) => {
+      const val = Number((e.target as HTMLSelectElement).value) === 30 ? 30 : 0;
+      this.el<HTMLInputElement>('chk-play-30fps').checked = val === 30;
+      this.viewer.updateOptions({ fpsCap: val });
+    });
+
+    this.el<HTMLSelectElement>('axis-orient').addEventListener('change', (e) => {
+      this.viewer.updateOptions({
+        orientation: (e.target as HTMLSelectElement).value as AxisOrientation,
+      });
+      this.viewer.resetCameraView();
+    });
+
+    this.el<HTMLSelectElement>('dpr-cap').addEventListener('change', (e) => {
+      this.viewer.updateOptions({ dprCap: Number((e.target as HTMLSelectElement).value) });
+    });
+
+    this.el<HTMLInputElement>('chk-rotate').addEventListener('change', (e) =>
+      this.viewer.updateOptions({ autoRotate: (e.target as HTMLInputElement).checked })
+    );
+    this.el<HTMLInputElement>('chk-shadow').addEventListener('change', (e) =>
+      this.viewer.updateOptions({ showShadow: (e.target as HTMLInputElement).checked })
+    );
+    this.el<HTMLInputElement>('chk-wire').addEventListener('change', (e) =>
+      this.viewer.updateOptions({ wireframe: (e.target as HTMLInputElement).checked })
+    );
+    this.el<HTMLInputElement>('chk-normals').addEventListener('change', (e) =>
+      this.viewer.updateOptions({ showNormals: (e.target as HTMLInputElement).checked })
+    );
+    this.el<HTMLInputElement>('chk-double').addEventListener('change', (e) =>
+      this.viewer.updateOptions({ doubleSided: (e.target as HTMLInputElement).checked })
+    );
+    this.el<HTMLInputElement>('chk-grid').addEventListener('change', (e) =>
+      this.viewer.updateOptions({ showGrid: (e.target as HTMLInputElement).checked })
+    );
+
+    const updateLight = () => {
+      const az = Number(this.el<HTMLInputElement>('light-az').value);
+      const el = Number(this.el<HTMLInputElement>('light-el').value);
+      this.el('light-az-val').textContent = `${az}°`;
+      this.el('light-el-val').textContent = `${el}°`;
+      this.viewer.setLightAngle(az, el);
+    };
+    this.el('light-az').addEventListener('input', updateLight);
+    this.el('light-el').addEventListener('input', updateLight);
+    this.el('btn-reset-cam').addEventListener('click', () => this.viewer.resetCameraView());
+
+    // Keyboard shortcuts
+    window.addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if (this.el('tab-browse').classList.contains('active')) {
+        if (e.key === 'ArrowRight') this.stepObject(1);
+        else if (e.key === 'ArrowLeft') this.stepObject(-1);
+        else if (e.key === ' ' && this.activeMorphSeq) {
+          e.preventDefault();
+          this.morphPlaying = !this.morphPlaying;
+          this.updateMorphUi();
+        }
+      }
+    });
+
+    // Live FPS telemetry
+    this.viewer.onTelemetry((stats) => {
+      const fpsEl = this.el('hud-fps');
+      fpsEl.textContent = `${stats.fps.toFixed(1)} FPS`;
+      fpsEl.classList.toggle('warn', stats.fps < 28);
+      this.el('hud-framems').textContent = `CPU render: ${stats.frameMs.toFixed(2)} ms`;
+      this.el('hud-tris').textContent = `Tris: ${stats.triangles.toLocaleString()} | Calls: ${stats.drawCalls}`;
+      this.el('hud-dpr').textContent = `DPR: ${stats.dpr.toFixed(2)}x | Cap: ${stats.targetFpsCap === 30 ? '30Hz VF1' : 'Native'}`;
+    });
+
+    // Morph animation tick
+    this.viewer.onMorphTick((dtSec) => {
+      if (!this.morphPlaying || !this.activeMorphSeq) return;
+      this.morphFrameFloat = (this.morphFrameFloat + dtSec * this.morphFps) % this.activeMorphSeq.length;
+      const frameIdx = Math.floor(this.morphFrameFloat);
+      const targetObjIdx = this.activeMorphSeq.startObjectIndex + frameIdx;
+      if (targetObjIdx !== this.selectedObjIdx) {
+        this.selectObject(this.activeMorphSeq.bankIndex, targetObjIdx, false);
+      }
+      this.el<HTMLInputElement>('morph-slider').value = String(frameIdx);
+      this.el('morph-frame-label').textContent = `${frameIdx + 1} / ${this.activeMorphSeq.length}`;
+    });
+  }
+
+  private async tryAutoLoadDevRom(): Promise<void> {
+    const status = this.el('load-status');
+    // Production SPA (e.g. GitHub Pages): user supplies their own VF1 ROM ZIP locally in-browser
+    if (!import.meta.env.DEV) {
+      status.textContent =
+        'お手持ちの VF1 アーケード ROM ZIP をここにドラッグ＆ドロップするか、「ZIPファイルを選択」を押してください（ブラウザ内のみで処理されます）。';
+      return;
+    }
+    try {
+      const listRes = await fetch('/__dev_rom/list');
+      if (!listRes.ok) throw new Error('Dev ROM middleware unavailable');
+      const { files } = (await listRes.json()) as { files: string[] };
+      if (!files || files.length === 0) {
+        status.textContent = 'ZIPファイルをドラッグ＆ドロップするか選択してください。';
+        return;
+      }
+      const target = files[0];
+      status.textContent = `ローカルROM読込中: ${target} ...`;
+      const romRes = await fetch(`/__dev_rom/${encodeURIComponent(target)}`);
+      if (!romRes.ok) throw new Error(`HTTP ${romRes.status}`);
+      const buf = await romRes.arrayBuffer();
+      this.ingestRomBuffer(buf, target);
+    } catch {
+      status.textContent = 'ZIPファイルをここにドラッグ＆ドロップするか、「ZIPファイルを選択」を押してください。';
+      this.el('btn-retry-dev').style.display = 'inline-block';
+    }
+  }
+
+  private async loadFromBlob(blob: Blob, name: string): Promise<void> {
+    const status = this.el('load-status');
+    this.el('drop-overlay').classList.remove('hidden');
+    status.textContent = `解凍・解析中: ${name} (${(blob.size / 1024 / 1024).toFixed(2)} MB)...`;
+    try {
+      const buf = await blob.arrayBuffer();
+      this.ingestRomBuffer(buf, name);
+    } catch (err) {
+      status.textContent = `読込エラー: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+
+  private ingestRomBuffer(buf: ArrayBuffer, name: string): void {
+    const romSet = loadModel1RomZip(buf, name);
+    const catalog = indexPolygonBanks(romSet.polyBanks);
+    const pcmCatalog = parseMultiPcmCatalog(romSet.multiPcmBanks);
+    const motionCatalog = decodeAllRomMotions(romSet);
+
+    this.romSet = romSet;
+    this.catalog = catalog;
+    this.pcmCatalog = pcmCatalog;
+    this.motionCatalog = motionCatalog;
+    this.bgm.loadFromRom(romSet, pcmCatalog);
+
+    // Populate authentic 68k ROM BGM selector
+    const bgmSel = this.el<HTMLSelectElement>('play-bgm-select');
+    bgmSel.innerHTML = '';
+    for (const t of this.bgm.tracks) {
+      const opt = document.createElement('option');
+      opt.value = String(t.slotId);
+      opt.textContent = t.label;
+      bgmSel.appendChild(opt);
+    }
+    if (this.bgm.tracks.length > 0) {
+      this.selectedBgmSlot = this.bgm.tracks[0].slotId;
+      bgmSel.value = String(this.selectedBgmSlot);
+    }
+
+    this.viewer.setTgpSinLut(romSet.tgpSinLut);
+    this.viewer.setMotionCatalog(motionCatalog);
+    this.viewer.setLightAngle(35, 52);
+
+    this.el('drop-overlay').classList.add('hidden');
+    this.el('rom-badge').textContent = `${catalog.objects.length.toLocaleString()} MESH · ${motionCatalog.totalDecoded} MOT`;
+
+    // Populate bank selector
+    const bankSel = this.el<HTMLSelectElement>('bank-select');
+    bankSel.innerHTML = '';
+    for (const bank of romSet.polyBanks) {
+      const opt = document.createElement('option');
+      opt.value = String(bank.bankIndex);
+      opt.textContent = `${bank.label} (${catalog.byBank[bank.bankIndex].length})`;
+      bankSel.appendChild(opt);
+    }
+
+    this.populateRomInspector();
+    this.rebuildObjectList();
+    this.rebuildPcmList();
+    this.previewSelectedSample(false);
+
+    // Launch directly into Milestone 3 Playable 1v1 Arcade Mode on real ROM Stage Ring!
+    this.enterPlayMode(true);
+  }
+
+  private shortFighterName(defName: string): string {
+    return defName
+      .replace(/^\[[^\]]+\]\s*/, '')
+      .replace(/\s*\([^)]*\)/g, '')
+      .trim()
+      .toUpperCase();
+  }
+
+  private enterPlayMode(resetMatch: boolean): void {
+    if (!this.romSet || !this.catalog) return;
+    this.isPlayMode = true;
+    this.arenaVersus = true;
+    this.el('viewport-wrap').classList.add('playing');
+    this.input.setEnabled(true);
+    this.input.setLocal2P(this.cpuDifficulty === 'human');
+
+    const p1Def =
+      VF1_FIGHTER_BLOCKS.find((f) => f.id === this.p1FighterId) ?? VF1_FIGHTER_BLOCKS[0];
+    const p2Def =
+      VF1_FIGHTER_BLOCKS.find((f) => f.id === this.p2FighterId) ?? VF1_FIGHTER_BLOCKS[8];
+    const p1Pal = this.getPalette(p1Def.defaultPaletteId);
+    const p2Pal =
+      p2Def.id === p1Def.id
+        ? this.getPalette('akira-2p')
+        : this.getPalette(p2Def.defaultPaletteId);
+    const ringSpec = STAGE_RINGS.find((r) => r.id === this.stageRingId) ?? STAGE_RINGS[0];
+
+    const stats = this.viewer.displayFighterArena(
+      this.romSet,
+      this.catalog,
+      p1Def,
+      p1Pal,
+      p2Def,
+      p2Pal,
+      ringSpec.pair,
+      this.getPalette('vf1-arcade'),
+      false
+    );
+
+    this.combat.setRingBounds(ringSpec.pair !== null);
+    this.combat.setDifficulty(this.cpuDifficulty);
+    if (resetMatch) {
+      this.combat.resetMatch(
+        this.shortFighterName(p1Def.name),
+        this.shortFighterName(p2Def.name),
+        p1Def.id,
+        p2Def.id
+      );
+    }
+
+    // Update dynamic character-specific command list in Play tab
+    this.el('cmd-list-title').textContent = `${this.shortFighterName(p1Def.name)} — Command List`;
+    const cmdRows = getFighterCommandList(p1Def.id);
+    this.el('play-cmd-list').innerHTML = cmdRows
+      .map(([k, v]) => `<span class="ck">${k}</span><span class="cv">${v}</span>`)
+      .join('');
+
+    this.viewer.setPlayMode(true);
+    this.lastHudKey = '';
+    this.renderArcadeHud(this.combat.getHudSnapshot());
+    this.startPlayBgmIfReady();
+    this.updateAudioPillUi();
+
+    this.el('play-kv').innerHTML = `
+      <span class="k">Matchup</span><span class="v">${this.shortFighterName(p1Def.name)} vs ${this.shortFighterName(p2Def.name)}</span>
+      <span class="k">ROM Motions</span><span class="v">${this.motionCatalog?.totalDecoded ?? 0} AM2 Clips (43-ch ROM)</span>
+      <span class="k">ROM Audio</span><span class="v">${this.bgm.tracks.length} 68k BGM + ${this.pcmCatalog?.totalSamples ?? 0} MultiPCM</span>
+      <span class="k">ROM Tris</span><span class="v">${stats.totalTriangles.toLocaleString()} tris (${stats.partCount} parts)</span>
+      <span class="k">Ring Out</span><span class="v">${ringSpec.pair ? 'Active (8m×8m Edge)' : 'Off (No Ring)'}</span>
+    `;
+    this.updatePlayBottomHint();
+  }
+
+  private startPlayBgmIfReady(): void {
+    if (!this.isPlayMode || !this.playBgmEnabled) return;
+    const ctx = this.audio.getContext();
+    if (!ctx || ctx.state !== 'running') return;
+    if (!this.bgm.isPlaying() || this.bgm.getCurrentSlotId() !== this.selectedBgmSlot) {
+      this.bgm.playTrack(this.selectedBgmSlot, ctx);
+    }
+  }
+
+  private exitPlayMode(): void {
+    this.isPlayMode = false;
+    this.bgm.stop();
+    this.input.setEnabled(false);
+    this.el('viewport-wrap').classList.remove('playing');
+    this.el('app-layout').classList.remove('fullscreen-play');
+    this.el('hud-bottom').style.display = 'flex';
+    this.viewer.setPlayMode(false);
+    this.viewer.triggerResize();
+    this.updateAudioPillUi();
+  }
+
+  private updatePlayBottomHint(): void {
+    const bar = this.el('hud-bottom');
+    if (this.showTouchPad) {
+      bar.style.display = 'none';
+      return;
+    }
+    bar.style.display = 'flex';
+    bar.textContent =
+      this.cpuDifficulty === 'human'
+        ? '1P: WASD + J(P)/K(K)/L(G) · 投げ: J+L / U · 2P: Arrows + N/M/, · 投げ: N+, / .'
+        : 'Move: A/D/W/S · P: J · K: K · G: L · 投げ: P+G (J+L / U) · P+K: I · K+G: O · ダウン攻撃: ↑+P / ↓+P';
+  }
+
+  private renderArcadeHud(snap: MatchHudSnapshot): void {
+    const p1Pct = Math.max(0, Math.min(100, (snap.p1.hp / snap.p1.maxHp) * 100));
+    const p1Trail = Math.max(0, Math.min(100, (snap.p1.trailHp / snap.p1.maxHp) * 100));
+    const p2Pct = Math.max(0, Math.min(100, (snap.p2.hp / snap.p2.maxHp) * 100));
+    const p2Trail = Math.max(0, Math.min(100, (snap.p2.trailHp / snap.p2.maxHp) * 100));
+
+    const key = [
+      p1Pct.toFixed(1),
+      p1Trail.toFixed(1),
+      p2Pct.toFixed(1),
+      p2Trail.toFixed(1),
+      snap.p1.wins,
+      snap.p2.wins,
+      snap.timerSec,
+      snap.roundNumber,
+      snap.bannerTitle,
+      snap.bannerSub,
+      snap.calloutP1,
+      snap.calloutP2,
+      snap.p1.lastMove,
+      snap.p2.lastMove,
+      snap.phase,
+    ].join('|');
+    if (key === this.lastHudKey) return;
+    this.lastHudKey = key;
+
+    this.el('hud-p1-name').textContent = snap.p1.name;
+    this.el('hud-p2-name').textContent = snap.p2.name;
+
+    const p1Fill = this.el('hud-p1-fill');
+    p1Fill.style.width = `${p1Pct}%`;
+    p1Fill.classList.toggle('danger', p1Pct < 25);
+    this.el('hud-p1-trail').style.width = `${p1Trail}%`;
+
+    const p2Fill = this.el('hud-p2-fill');
+    p2Fill.style.width = `${p2Pct}%`;
+    p2Fill.classList.toggle('danger', p2Pct < 25);
+    this.el('hud-p2-trail').style.width = `${p2Trail}%`;
+
+    this.el('hud-p1-pip-0').classList.toggle('won', snap.p1.wins >= 1);
+    this.el('hud-p1-pip-1').classList.toggle('won', snap.p1.wins >= 2);
+    this.el('hud-p2-pip-0').classList.toggle('won', snap.p2.wins >= 1);
+    this.el('hud-p2-pip-1').classList.toggle('won', snap.p2.wins >= 2);
+
+    this.el('hud-round-label').textContent = `ROUND ${snap.roundNumber}`;
+    const timerEl = this.el('hud-timer');
+    timerEl.textContent = String(snap.timerSec).padStart(2, '0');
+    timerEl.classList.toggle('low', snap.timerSec <= 9);
+
+    this.el('hud-p1-move').textContent = snap.p1.lastMove;
+    this.el('hud-p2-move').textContent = snap.p2.lastMove;
+    this.el('hud-p1-callout').textContent = snap.calloutP1;
+    this.el('hud-p2-callout').textContent = snap.calloutP2;
+
+    const banner = this.el('hud-banner');
+    const showBanner = snap.bannerTitle.length > 0;
+    banner.classList.toggle('visible', showBanner);
+    if (showBanner) {
+      this.el('hud-banner-title').textContent = snap.bannerTitle;
+      this.el('hud-banner-sub').textContent = snap.bannerSub;
+    }
+    this.el('btn-hud-rematch').classList.toggle('visible', snap.phase === 'match_end');
+  }
+
+  private updateAudioPillUi(): void {
+    const pill = document.getElementById('btn-audio-pill');
+    if (!pill) return;
+    if (!this.playSfxEnabled && !this.playBgmEnabled) {
+      pill.textContent = '🔇 MultiPCM Muted';
+      pill.className = 'audio-pill locked';
+    } else if (this.audio.isRunning()) {
+      const slot = this.bgm.getCurrentSlotId();
+      pill.textContent = this.bgm.isPlaying()
+        ? `🔊 MultiPCM + BGM #${String(slot).padStart(2, '0')} ON`
+        : '🔊 MultiPCM ON';
+      pill.className = 'audio-pill active';
+    } else {
+      pill.textContent = '🔇 Click / Key for MultiPCM + BGM';
+      pill.className = 'audio-pill locked';
+    }
+  }
+
+  /**
+   * Trigger 100% authentic MultiPCM Chip 1 (mpr-16124.4 + mpr-16125.5, 4 MB banked) ROM combat SFX & voices!
+   * Ear-verified exact sample indices from mpr-16125.5 Bank 2 & Bank 3:
+   *   Announcer: #205 "ROUND", #185..189 "1..5", #183 "READY", #206 "GO!", #165 "K.O.!",
+   *              #178 "RING OUT!", #168 "TIME OVER!", #181 "EXCELLENT!", #176 "YOU WIN!"
+   *   Victory Voices: Akira #217 ("十年早いんだよ！"), Pai #236 ("ヤッホー！"), Lau #253 ("修行が足りん！"),
+   *                   Wolf #209 ("AWOOOO！"), Jeffry #240 ("GAAHAHAHA！"), Kage #254 ("南無ー！"),
+   *                   Sarah #220 ("YEAH！"), Jacky #245 ("I WIN！"), Dural #162
+   */
+  private playCombatSfx(ev: CombatSfxEvent): void {
+    if (!this.playSfxEnabled || !this.romSet || !this.pcmCatalog) return;
+
+    const triggerChip1 = (sampleIdx: number, rate = 32000, gain = 0.85, pitch = 0) => {
+      const bank = this.romSet!.multiPcmBanks[1];
+      const list = this.pcmCatalog!.byChip[1];
+      if (!bank || !list || list.length === 0) return;
+      const meta = list.find((s) => s.sampleIndex === sampleIdx) ?? list[sampleIdx % list.length];
+      if (meta) {
+        this.audio.triggerOneShot(bank.data, meta, rate, gain, pitch);
+      }
+    };
+
+    const VICTORY_VOICE_BY_FIGHTER: Record<string, number> = {
+      akira: 217,      // 「十年早いんだよ！」
+      'akira-2p': 217,
+      pai: 236,        // 「ヤッホー！」
+      lau: 253,        // 「修行が足りん！」
+      wolf: 209,       // 「AWOOOOO!!」
+      jeffry: 240,     // 「GAAHAHAHA!!」
+      kage: 254,       // 「南無ー！」
+      sarah: 220,      // 「YEAH!」
+      jacky: 245,      // 「I WIN!!」
+      dural: 162,      // Metallic boss laugh
+    };
+
+    // EXACT Yamaha YMW-258-F Register 3 (b1) playback rates proved from epr-16120.7 DrumBank 2/3 (@0x5910/@0x5ad4):
+    //   b1 = 0x00 (OCT=0,  FNS=0/16 -> 1.0000x): 24000 Hz (#165 K.O., #183 READY, #206 GO)
+    //   b1 = 0xF6 (OCT=-1, FNS=6/16 -> 0.6875x): 16500 Hz (#176 YOU WIN, #178 RING OUT, #168 TIME OVER, #205 ROUND)
+    //   b1 = 0xF5 (OCT=-1, FNS=5/16 -> 0.65625x): 15750 Hz (ALL Fighter Victory Voices: Akira #217, Pai #236, Lau #253...)
+    const RATE_REG3_00 = 24000;
+    const RATE_REG3_F6 = 16500;
+    const RATE_REG3_F5 = 15750;
+
+    switch (ev.kind) {
+      case 'whoosh':
+        // Authentic Chip 1 punch/kick air whoosh (#1)
+        triggerChip1(1, 32000, 0.52, 0);
+        break;
+      case 'hitLight':
+        // Authentic Chip 1 crisp light hit impact (#4)
+        triggerChip1(4, 32000, 0.9, 0);
+        break;
+      case 'hitHeavy':
+        // Authentic Chip 1 heavy hit impact (#6) + crack (#19)
+        triggerChip1(6, 32000, 0.95, 0);
+        triggerChip1(19, 32000, 0.72, 0);
+        break;
+      case 'guard':
+        // Authentic Chip 1 tight guard block thud (#32)
+        triggerChip1(32, 32000, 0.88, 0);
+        break;
+      case 'throw':
+        // Authentic Chip 1 throw kiai (#18) + heavy mat slam (#29)
+        triggerChip1(18, 32000, 0.9, 0);
+        triggerChip1(29, 32000, 0.95, 0);
+        break;
+      case 'ko':
+        // Authentic Chip 1 heavy KO impact (#30) + real mpr-16125.5 Announcer "K.O.!" (#165, Reg3=0x00)
+        triggerChip1(30, 32000, 1.0, 0);
+        triggerChip1(165, RATE_REG3_00, 0.96, 0);
+        if (ev.isExcellent) {
+          window.setTimeout(() => triggerChip1(181, RATE_REG3_F6, 0.95, 0), 750);
+        }
+        break;
+      case 'ringOut':
+        // Authentic Chip 1 Ring Out impact (#20) + real mpr-16125.5 Announcer "RING OUT!" (#178, Reg3=0xF6)
+        triggerChip1(20, 32000, 0.9, 0);
+        triggerChip1(178, RATE_REG3_F6, 0.98, 0);
+        break;
+      case 'timeOver':
+        // Authentic mpr-16125.5 Announcer "TIME OVER!" (#168, Reg3=0xF6)
+        triggerChip1(168, RATE_REG3_F6, 0.96, 0);
+        break;
+      case 'roundStart': {
+        // Authentic mpr-16125.5 Announcer "ROUND" (#205, 0xF6) -> "ONE/TWO/THREE" (#185+, 0xF6) -> "READY!" (#183, 0x00)
+        const rn = Math.max(1, Math.min(9, ev.roundNumber ?? 1));
+        triggerChip1(205, RATE_REG3_F6, 0.9, 0);
+        window.setTimeout(() => triggerChip1(184 + rn, RATE_REG3_F6, 0.9, 0), 420);
+        window.setTimeout(() => triggerChip1(183, RATE_REG3_00, 0.92, 0), 820);
+        break;
+      }
+      case 'roundGo':
+        // Authentic mpr-16125.5 Announcer "GO!" (#206, Reg3=0x00)
+        triggerChip1(206, RATE_REG3_00, 0.98, 0);
+        break;
+      case 'victory': {
+        // Authentic Per-Fighter ROM Victory Voice (mpr-16125.5 Bank 3, Reg3=0xF5 -> 15750 Hz!)
+        // followed by Announcer "YOU WIN!" (#176, Reg3=0xF6 -> 16500 Hz)!
+        const fid = ev.fighterId ?? 'akira';
+        const voiceIdx = VICTORY_VOICE_BY_FIGHTER[fid] ?? 217;
+        triggerChip1(voiceIdx, RATE_REG3_F5, 0.98, 0);
+        window.setTimeout(() => triggerChip1(176, RATE_REG3_F6, 0.92, 0), 1550);
+        break;
+      }
+    }
+  }
+
+  private getPalette(id: string): Model1PalettePreset {
+    return MODEL1_PALETTES.find((p) => p.id === id) ?? MODEL1_PALETTES[0];
+  }
+
+  private rebuildArena(resetCamera: boolean): void {
+    if (!this.romSet || !this.catalog) return;
+
+    const p1Def =
+      VF1_FIGHTER_BLOCKS.find((f) => f.id === this.p1FighterId) ?? VF1_FIGHTER_BLOCKS[0];
+    const p2Def = this.arenaVersus
+      ? (VF1_FIGHTER_BLOCKS.find((f) => f.id === this.p2FighterId) ?? VF1_FIGHTER_BLOCKS[1])
+      : null;
+
+    const p1Pal = this.getPalette(p1Def.defaultPaletteId);
+    // If mirror match, auto-assign 2P blue palette just like real Model 1 VF1!
+    const p2Pal =
+      p2Def && p2Def.id === p1Def.id
+        ? this.getPalette('akira-2p')
+        : this.getPalette(p2Def?.defaultPaletteId ?? 'dural-chrome');
+
+    const ringSpec = STAGE_RINGS.find((r) => r.id === this.stageRingId) ?? STAGE_RINGS[0];
+    const stagePal = this.getPalette('vf1-arcade');
+
+    const stats = this.viewer.displayFighterArena(
+      this.romSet,
+      this.catalog,
+      p1Def,
+      p1Pal,
+      p2Def,
+      p2Pal,
+      ringSpec.pair,
+      stagePal,
+      resetCamera
+    );
+
+    this.el('arena-kv').innerHTML = `
+      <span class="k">1P Fighter</span><span class="v">${p1Def.name} (${stats.p1Triangles.toLocaleString()} tris)</span>
+      <span class="k">2P Fighter</span><span class="v">${p2Def ? `${p2Def.name} (${stats.p2Triangles.toLocaleString()} tris)` : 'Solo Mode'}</span>
+      <span class="k">Stage Ring</span><span class="v">${ringSpec.pair ? `${stats.stageTriangles.toLocaleString()} tris (Bank 0)` : 'Disabled'}</span>
+      <span class="k">Total Scene</span><span class="v">${stats.totalTriangles.toLocaleString()} tris (${stats.partCount} ROM parts)</span>
+      <span class="k">Hierarchy</span><span class="v">Pelvis → Torso → Head/Arms &amp; Legs</span>
+    `;
+
+    this.el('hud-bottom').textContent = p2Def
+      ? `1v1 Arena: ${p1Def.name} vs ${p2Def.name} · ${stats.totalTriangles.toLocaleString()} tris (Real ROM Meshes + Stage Ring)`
+      : `Solo Fighter: ${p1Def.name} · ${stats.totalTriangles.toLocaleString()} tris (${stats.partCount} ROM parts)`;
+  }
+
+  private rebuildPcmList(): void {
+    if (!this.pcmCatalog) return;
+    const samples = this.pcmCatalog.byChip[this.selectedPcmChip] ?? [];
+    this.el('pcm-count-label').textContent = `${samples.length} samples`;
+
+    const list = this.el('pcm-list');
+    list.innerHTML = '';
+
+    for (let i = 0; i < samples.length; i++) {
+      const s = samples[i];
+      const durMs = ((s.sampleCount / this.pcmSampleRate) * 1000).toFixed(0);
+      const btn = document.createElement('button');
+      btn.className = 'obj-item';
+      if (i === this.selectedSampleIdx) btn.classList.add('selected');
+      btn.innerHTML = `
+        <span>#${s.sampleIndex} ${s.isLooped ? '⟳' : '♪'}</span>
+        <span class="dim">0x${s.startAddr.toString(16)} · ${durMs}ms (${s.is12Bit ? '12b' : '8b'})</span>
+      `;
+      btn.addEventListener('click', () => {
+        this.selectedSampleIdx = i;
+        list.querySelectorAll('.obj-item').forEach((el, idx) => {
+          el.classList.toggle('selected', idx === i);
+        });
+        this.previewSelectedSample(true);
+      });
+      list.appendChild(btn);
+    }
+  }
+
+  private previewSelectedSample(playSound: boolean): void {
+    if (!this.romSet || !this.pcmCatalog) return;
+    const bank = this.romSet.multiPcmBanks[this.selectedPcmChip];
+    const samples = this.pcmCatalog.byChip[this.selectedPcmChip];
+    if (!bank || !samples || samples.length === 0) return;
+
+    const meta: MultiPcmSampleMeta =
+      samples[Math.max(0, Math.min(this.selectedSampleIdx, samples.length - 1))];
+
+    const pcm = playSound
+      ? this.audio.playSample(bank.data, meta, this.pcmSampleRate, this.pcmLoop, this.pcmPitch)
+      : decodeMultiPcmSample(bank.data, meta);
+
+    this.drawWaveform(pcm, meta);
+
+    const durMs = ((meta.sampleCount / this.pcmSampleRate) * 1000).toFixed(1);
+    this.el('pcm-kv').innerHTML = `
+      <span class="k">Chip / Slot</span><span class="v">MultiPCM #${meta.chipIndex + 1} — Sample #${meta.sampleIndex}</span>
+      <span class="k">ROM Offset</span><span class="v">0x${meta.startAddr.toString(16).padStart(6, '0')} (${meta.is12Bit ? '12-bit' : '8-bit signed'})</span>
+      <span class="k">Length</span><span class="v">${meta.sampleCount.toLocaleString()} samples (${durMs} ms)</span>
+      <span class="k">Loop Point</span><span class="v">${meta.loopPoint.toLocaleString()} (${meta.isLooped ? 'Looped' : 'One-Shot'})</span>
+      <span class="k">ADSR Env</span><span class="v">0x${meta.envHex}</span>
+    `;
+  }
+
+  private drawWaveform(pcm: Float32Array, meta: MultiPcmSampleMeta): void {
+    const canvas = this.el<HTMLCanvasElement>('wave-canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.fillStyle = '#060a14';
+    ctx.fillRect(0, 0, w, h);
+
+    // Center line
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.beginPath();
+    ctx.moveTo(0, h / 2);
+    ctx.lineTo(w, h / 2);
+    ctx.stroke();
+
+    // Waveform min/max envelope per pixel column
+    const step = Math.max(1, Math.floor(pcm.length / w));
+    ctx.strokeStyle = '#38bdf8';
+    ctx.beginPath();
+    for (let x = 0; x < w; x++) {
+      const start = Math.floor((x / w) * pcm.length);
+      let minV = 1,
+        maxV = -1;
+      for (let k = 0; k < step && start + k < pcm.length; k++) {
+        const v = pcm[start + k];
+        if (v < minV) minV = v;
+        if (v > maxV) maxV = v;
+      }
+      const y1 = (0.5 - maxV * 0.45) * h;
+      const y2 = (0.5 - minV * 0.45) * h;
+      ctx.moveTo(x + 0.5, y1);
+      ctx.lineTo(x + 0.5, Math.max(y2, y1 + 1));
+    }
+    ctx.stroke();
+
+    // Loop marker
+    if (meta.isLooped && meta.sampleCount > 0) {
+      const lx = (meta.loopPoint / meta.sampleCount) * w;
+      ctx.strokeStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.moveTo(lx, 0);
+      ctx.lineTo(lx, h);
+      ctx.stroke();
+    }
+  }
+
+  private populateRomInspector(): void {
+    if (!this.romSet || !this.catalog || !this.pcmCatalog) return;
+    const r = this.romSet;
+    const c = this.catalog;
+
+    this.el('rom-summary-kv').innerHTML = `
+      <span class="k">Archive</span><span class="v">${r.archiveName}</span>
+      <span class="k">Uncompressed</span><span class="v">${(r.totalUncompressedSize / 1024 / 1024).toFixed(2)} MB (${r.chips.length} chips)</span>
+      <span class="k">Decode + Index</span><span class="v">${(r.parseTimeMs + c.indexTimeMs).toFixed(0)} ms</span>
+      <span class="k">3D Objects</span><span class="v">${c.objects.length.toLocaleString()} (${VF1_FIGHTER_BLOCKS.length} full rigs)</span>
+      <span class="k">Poly Records</span><span class="v">${c.totalPolyRecords.toLocaleString()} (Q:${c.totalQuads.toLocaleString()} / T:${c.totalTris.toLocaleString()})</span>
+      <span class="k">AM2 Motions</span><span class="v">${this.motionCatalog ? `${this.motionCatalog.totalDecoded} clips (B1:${this.motionCatalog.bank1.size} B2:${this.motionCatalog.bank2.size})` : 'N/A'}</span>
+      <span class="k">MultiPCM Audio</span><span class="v">${this.pcmCatalog.totalSamples} samples (8 MB)</span>
+      <span class="k">V60 Roster</span><span class="v">${r.detectedRoster.join(', ') || 'N/A'}</span>
+      <span class="k">68k Sound Vec</span><span class="v">${r.soundCpuVectors ? `SSP 0x${r.soundCpuVectors.ssp.toString(16)} / PC 0x${r.soundCpuVectors.pc.toString(16)}` : 'N/A'}</span>
+    `;
+
+    const romSin30 = tgpSin(r.tgpSinLut, Math.PI / 6);
+    const romSin45 = tgpSin(r.tgpSinLut, Math.PI / 4);
+    const romSin90 = tgpSin(r.tgpSinLut, Math.PI / 2);
+    const romSin270 = tgpSin(r.tgpSinLut, Math.PI * 1.5);
+    this.el('tgp-lut-kv').innerHTML = `
+      <span class="k">Quarter-Wave</span><span class="v">${r.tgpSinLut ? '16,384 float32 (0..90°)' : 'Missing'}</span>
+      <span class="k">sin(30°)</span><span class="v">${romSin30.toFixed(6)} (err ${Math.abs(romSin30 - 0.5).toExponential(1)})</span>
+      <span class="k">sin(45°)</span><span class="v">${romSin45.toFixed(6)} (err ${Math.abs(romSin45 - Math.SQRT1_2).toExponential(1)})</span>
+      <span class="k">sin(90°)</span><span class="v">${romSin90.toFixed(6)} (err ${Math.abs(romSin90 - 1.0).toExponential(1)})</span>
+      <span class="k">sin(270°)</span><span class="v">${romSin270.toFixed(6)} (err ${Math.abs(romSin270 + 1.0).toExponential(1)})</span>
+    `;
+
+    this.el('chip-total-size').textContent = `${(r.totalUncompressedSize / 1024 / 1024).toFixed(2)} MB`;
+    const list = this.el('chip-list');
+    list.innerHTML = '';
+    for (const chip of r.chips) {
+      const row = document.createElement('div');
+      row.className = 'chip-row';
+      row.innerHTML = `
+        <span>${chip.name} <span class="sub-tag">${chip.subsystem}</span></span>
+        <span style="color:var(--muted)">${(chip.size / 1024).toFixed(0)} KB</span>
+      `;
+      row.title = chip.role;
+      list.appendChild(row);
+    }
+  }
+
+  private rebuildObjectList(): void {
+    if (!this.catalog) return;
+    const bankObjs = this.catalog.byBank[this.selectedBank] ?? [];
+    const filtered = bankObjs.filter((o) => o.polyRecords >= this.minPolysFilter);
+    this.el('bank-count').textContent = `${filtered.length} / ${bankObjs.length} objs`;
+
+    const list = this.el('obj-list');
+    list.innerHTML = '';
+
+    const visible = filtered.slice(0, 250);
+    for (const meta of visible) {
+      const btn = document.createElement('button');
+      btn.className = 'obj-item';
+      btn.dataset.idx = String(meta.objectIndex);
+      if (meta.objectIndex === this.selectedObjIdx) btn.classList.add('selected');
+      const tag = meta.morphGroupId !== null ? ' ⟳' : meta.isStageLike ? ' ◼' : '';
+      btn.innerHTML = `
+        <span>#${meta.objectIndex}${tag}</span>
+        <span class="dim">${meta.polyRecords}p · ${meta.sizeX.toFixed(2)}×${meta.sizeY.toFixed(2)}</span>
+      `;
+      btn.addEventListener('click', () => {
+        this.stopMorph();
+        this.selectObject(meta.bankIndex, meta.objectIndex, true);
+      });
+      list.appendChild(btn);
+    }
+  }
+
+  private applyPreset(preset: QuickPreset): void {
+    if (!this.catalog) return;
+    this.stopMorph();
+    if (preset.paletteId) {
+      const pal = MODEL1_PALETTES.find((p) => p.id === preset.paletteId);
+      if (pal) {
+        this.selectedPalette = pal;
+        this.el<HTMLSelectElement>('palette-select').value = pal.id;
+        this.viewer.applyPalette(pal, 'p1');
+      }
+    }
+    if (preset.orientation) {
+      this.el<HTMLSelectElement>('axis-orient').value = preset.orientation;
+      this.viewer.updateOptions({ orientation: preset.orientation });
+    }
+    this.selectedBank = preset.bank;
+    this.el<HTMLSelectElement>('bank-select').value = String(preset.bank);
+    this.minPolysFilter = 0;
+    this.el<HTMLInputElement>('min-polys-slider').value = '0';
+    this.el('filter-val').textContent = '0';
+    this.rebuildObjectList();
+    this.selectObject(preset.bank, preset.objectIndex, true);
+
+    if (preset.playMorph && this.activeMorphSeq) {
+      this.morphPlaying = true;
+      this.updateMorphUi();
+    }
+  }
+
+  private stepObject(delta: number): void {
+    if (!this.catalog) return;
+    this.stopMorph();
+    const list = this.catalog.byBank[this.selectedBank];
+    if (!list || list.length === 0) return;
+    const next = (this.selectedObjIdx + delta + list.length) % list.length;
+    this.selectObject(this.selectedBank, next, true);
+  }
+
+  private selectObject(bankIdx: number, objIdx: number, resetCamera: boolean): void {
+    if (!this.romSet || !this.catalog) return;
+    const bankObjs = this.catalog.byBank[bankIdx];
+    if (!bankObjs || bankObjs.length === 0) return;
+
+    const clamped = Math.max(0, Math.min(objIdx, bankObjs.length - 1));
+    const meta: PolyObjectMeta = bankObjs[clamped];
+    this.selectedBank = bankIdx;
+    this.selectedObjIdx = clamped;
+
+    this.el<HTMLInputElement>('obj-index-input').value = String(clamped);
+
+    document.querySelectorAll<HTMLButtonElement>('#obj-list .obj-item').forEach((btn) => {
+      btn.classList.toggle('selected', Number(btn.dataset.idx) === clamped);
+    });
+
+    const decoded = decodeModel1Object(this.romSet.polyBanks[bankIdx], meta, this.selectedPalette, {
+      polyColorIndices: this.romSet.polyColorIndices,
+      romPaletteRgb555: this.romSet.romPaletteRgb555,
+      useTrueRomColors: this.selectedPalette.id !== 'material-debug',
+    });
+    this.viewer.displayDecodedMesh(decoded, resetCamera);
+
+    this.el('obj-kv').innerHTML = `
+      <span class="k">Bank / ID</span><span class="v">Bank ${bankIdx} #${meta.objectIndex} (Global #${meta.globalId})</span>
+      <span class="k">ROM Offset</span><span class="v">dw 0x${meta.dwordOffset.toString(16).padStart(6, '0')} (${(meta.dwordOffset * 4).toLocaleString()} B)</span>
+      <span class="k">Records</span><span class="v">${meta.polyRecords} (Seeds: ${decoded.seedRecords})</span>
+      <span class="k">Primitives</span><span class="v">${decoded.drawnQuads} Quads + ${decoded.drawnTris} Tris = ${decoded.emittedTriangles} GPU Tris</span>
+      <span class="k">ROM Bounds</span><span class="v">${meta.sizeX.toFixed(3)} × ${meta.sizeY.toFixed(3)} × ${meta.sizeZ.toFixed(3)}</span>
+      <span class="k">Mat Slots</span><span class="v">[${meta.materialSlots.join(', ')}]</span>
+      <span class="k">Link Attrs</span><span class="v">${meta.rawAttrs.map((a) => '0x' + a.toString(16)).join(', ')}</span>
+    `;
+
+    this.el('hud-bottom').textContent =
+      `Bank ${bankIdx} #${meta.objectIndex} · @0x${meta.dwordOffset.toString(16)} · ` +
+      `${decoded.drawnQuads}Q + ${decoded.drawnTris}T (${decoded.emittedTriangles} tris) · Slots [${meta.materialSlots.join(',')}]`;
+
+    const morphBox = this.el('morph-box');
+    if (meta.morphGroupId !== null) {
+      const seq = this.catalog.morphSequences[meta.morphGroupId];
+      this.activeMorphSeq = seq;
+      const offset = clamped - seq.startObjectIndex;
+      this.morphFrameFloat = offset;
+      morphBox.style.display = 'flex';
+      const slider = this.el<HTMLInputElement>('morph-slider');
+      slider.max = String(seq.length - 1);
+      slider.value = String(offset);
+      this.el('morph-frame-label').textContent = `${offset + 1} / ${seq.length}`;
+      this.updateMorphUi();
+    } else {
+      this.activeMorphSeq = null;
+      this.morphPlaying = false;
+      morphBox.style.display = 'none';
+    }
+  }
+
+  private stopMorph(): void {
+    this.morphPlaying = false;
+    this.updateMorphUi();
+  }
+
+  private updateMorphUi(): void {
+    const btn = this.el('btn-morph-play');
+    btn.textContent = this.morphPlaying ? '⏸ Pause Morph' : '▶ Play Morph';
+  }
+}
+
+new Vf1ViewerApp();
