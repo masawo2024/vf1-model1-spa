@@ -2,7 +2,7 @@
 
 An experimental browser-based Single Page Application (SPA) that decodes and runs **Sega Model 1 Virtua Fighter 1 (1993)** ROM assets (3D polygons, RGB555 color tables, NEC V60 skeletal motion tables, 43-channel AM2 animations, 68k YM3438 BGM sequences, and Yamaha MultiPCM SFX/voices) **100% client-side in WebGL2 / Web Audio**.
 
-> **Important Notice**: This repository contains **NO copyrighted ROM files or game assets**. You must supply your own legally owned arcade ROM `.zip` archive via drag-and-drop or the file picker. All ROM parsing happens locally in your browser; nothing is ever uploaded to any server.
+> **Important Notice**: This repository contains **NO copyrighted ROM files or game assets**. You must supply your own legally owned arcade ROM `.zip` archive once via drag-and-drop or the file picker. It is cached locally in your browser's **IndexedDB** so subsequent visits launch automatically without re-dragging (nothing is ever uploaded to any server; you can clear the saved cache anytime from the `ROM` tab).
 
 ## Controls (1P)
 - **Move / Jump / Crouch**: `W A S D` or Arrow keys (double-tap `←`/`→` to Dash / Backstep)

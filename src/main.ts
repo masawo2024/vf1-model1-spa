@@ -1,5 +1,6 @@
 import './style.css';
 import { loadModel1RomZip, tgpSin, type Model1RomSet } from './model1/romLoader';
+import { clearCachedRom, loadCachedRom, saveCachedRom } from './model1/romCache';
 import {
   decodeModel1Object,
   indexPolygonBanks,
@@ -78,6 +79,7 @@ class Vf1ViewerApp {
 
   // Playable 1v1 state (Milestone 3)
   private isPlayMode = true;
+  private romCachedInBrowser = false;
   private cpuDifficulty: CpuDifficulty = 'normal';
   private playSfxEnabled = true;
   private playBgmEnabled = true;
@@ -461,7 +463,10 @@ class Vf1ViewerApp {
           <!-- TAB 5: ROM / TGP -->
           <div id="tab-rom" class="tab-panel">
             <div class="section">
-              <div class="section-title"><span>Verified Sega Model 1 ROM Set</span></div>
+              <div class="section-title">
+                <span>Verified Sega Model 1 ROM Set</span>
+                <button id="btn-clear-rom-cache" class="btn secondary btn-sm">保存ROM削除</button>
+              </div>
               <div id="rom-summary-kv" class="kv-grid"></div>
             </div>
 
@@ -574,9 +579,10 @@ class Vf1ViewerApp {
             <div id="drop-card" class="drop-card">
               <h2>Virtua Fighter 1 (Sega Model 1)</h2>
               <p>
-                実アーケード ROM ZIP のポリゴン・RGB555カラー・V60モーション・MultiPCM音声/BGMをブラウザ内（クライアント完結・外部送信なし）でリアルタイム復号して 1v1 対戦できます。
+                実アーケード ROM ZIP のポリゴン・RGB555カラー・V60モーション・MultiPCM音声/BGMをブラウザ内（外部送信なし）でリアルタイム復号して 1v1 対戦できます。<br />
+                初回に読み込んだ ZIP はブラウザ内（IndexedDB）に自動保存され、次回からはドラッグ不要で自動起動します。
               </p>
-              <div id="load-status" class="status-line">ROM ZIP を選択またはドラッグ＆ドロップしてください。</div>
+              <div id="load-status" class="status-line">保存済み ROM を確認中...</div>
               <div class="row" style="justify-content:center;margin-top:6px;">
                 <button id="btn-pick-file" class="btn">ZIPファイルを選択</button>
                 <button id="btn-retry-dev" class="btn secondary" style="display:none;">ローカルROMを再読込</button>
@@ -880,6 +886,15 @@ class Vf1ViewerApp {
     this.el('btn-open-rom').addEventListener('click', () => fileInput.click());
     this.el('btn-open-rom-2').addEventListener('click', () => fileInput.click());
     this.el('btn-retry-dev').addEventListener('click', () => this.tryAutoLoadDevRom());
+    this.el('btn-clear-rom-cache').addEventListener('click', async () => {
+      await clearCachedRom();
+      this.romCachedInBrowser = false;
+      this.bgm.stop();
+      this.populateRomInspector();
+      this.el('load-status').textContent =
+        'ブラウザ保存済み ROM キャッシュを削除しました。新しい ROM ZIP をドラッグ＆ドロップまたは選択してください。';
+      this.el('drop-overlay').classList.remove('hidden');
+    });
 
     fileInput.addEventListener('change', async () => {
       const file = fileInput.files?.[0];
@@ -1171,12 +1186,31 @@ class Vf1ViewerApp {
 
   private async tryAutoLoadDevRom(): Promise<void> {
     const status = this.el('load-status');
-    // Production SPA (e.g. GitHub Pages): user supplies their own VF1 ROM ZIP locally in-browser
+
+    // 1. Check browser-local IndexedDB cache first so returning users auto-launch with zero drag-and-drop!
+    status.textContent = 'ブラウザ内キャッシュ（IndexedDB）を確認中...';
+    const cached = await loadCachedRom();
+    if (cached) {
+      try {
+        status.textContent = `保存済みROMを自動起動中: ${cached.name} ...`;
+        this.romCachedInBrowser = true;
+        this.ingestRomBuffer(cached.buffer, cached.name);
+        return;
+      } catch {
+        // Corrupt or outdated cache entry — clear and fall through cleanly
+        await clearCachedRom();
+        this.romCachedInBrowser = false;
+      }
+    }
+
+    // 2. Production SPA (e.g. GitHub Pages): prompt once; subsequent visits auto-launch from IndexedDB!
     if (!import.meta.env.DEV) {
       status.textContent =
-        'お手持ちの VF1 アーケード ROM ZIP をここにドラッグ＆ドロップするか、「ZIPファイルを選択」を押してください（ブラウザ内のみで処理されます）。';
+        '初回のみお手持ちの VF1 ROM ZIP をドラッグ＆ドロップまたは選択してください（ブラウザ内に自動保存され、次回から自動起動します）。';
       return;
     }
+
+    // 3. Local Vite dev server middleware fallback
     try {
       const listRes = await fetch('/__dev_rom/list');
       if (!listRes.ok) throw new Error('Dev ROM middleware unavailable');
@@ -1204,6 +1238,10 @@ class Vf1ViewerApp {
     try {
       const buf = await blob.arrayBuffer();
       this.ingestRomBuffer(buf, name);
+      // Persist validated ROM ZIP strictly inside local browser IndexedDB for zero-drag future launches
+      const saved = await saveCachedRom(name, buf);
+      this.romCachedInBrowser = saved;
+      this.populateRomInspector();
     } catch (err) {
       status.textContent = `読込エラー: ${err instanceof Error ? err.message : String(err)}`;
     }
@@ -1714,6 +1752,7 @@ class Vf1ViewerApp {
 
     this.el('rom-summary-kv').innerHTML = `
       <span class="k">Archive</span><span class="v">${r.archiveName}</span>
+      <span class="k">Browser Cache</span><span class="v">${this.romCachedInBrowser ? 'IndexedDB 保存済（次回自動起動）' : '未保存（Dev/一時読込）'}</span>
       <span class="k">Uncompressed</span><span class="v">${(r.totalUncompressedSize / 1024 / 1024).toFixed(2)} MB (${r.chips.length} chips)</span>
       <span class="k">Decode + Index</span><span class="v">${(r.parseTimeMs + c.indexTimeMs).toFixed(0)} ms</span>
       <span class="k">3D Objects</span><span class="v">${c.objects.length.toLocaleString()} (${VF1_FIGHTER_BLOCKS.length} full rigs)</span>
