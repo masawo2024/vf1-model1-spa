@@ -10,6 +10,7 @@ import {
   getFighterComboNext,
   getFighterMoveLabel,
   getFighterMoveTiming,
+  hasFighterSomersault,
   VF1_MOVES,
   type MoveId,
 } from './moves';
@@ -36,7 +37,7 @@ export interface CombatSfxEvent {
   whooshTier?: 'light' | 'medium' | 'heavy';
   roundNumber?: number;
   isExcellent?: boolean;
-  victoryVariant?: 0 | 1;
+  victoryVariant?: 0 | 1 | 2;
 }
 
 export interface HitSparkEvent {
@@ -131,8 +132,8 @@ export interface FighterState extends PoseInputState {
   hatKnockedOff: boolean;
   /** One-shot world velocity impulse [vx, vy, vz] consumed by viewer when headwear flies off */
   hatKnockImpulse: [number, number, number] | null;
-  /** Alternating authentic ROM Victory pose variant (0 = V60 k=118 WinA, 1 = V60 k=119 WinB) */
-  victoryVariant: 0 | 1;
+  /** Cycling authentic ROM Victory variant (0 = Row4 WinA, 1 = Row5 WinB, 2 = Row6 WinC) */
+  victoryVariant: 0 | 1 | 2;
   /** Attacker fighterId when locked in a synchronized ROM throw ('thrown' state) */
   throwAttackerId?: string;
   lastMoveLabel: string;
@@ -298,6 +299,10 @@ export class Vf1CombatEngine {
 
   public setDifficulty(diff: CpuDifficulty): void {
     this.difficulty = diff;
+  }
+
+  public abortActiveThrow(): void {
+    this.activeThrow = null;
   }
 
   public resetMatch(p1Name?: string, p2Name?: string, p1Id?: string, p2Id?: string): void {
@@ -469,7 +474,7 @@ export class Vf1CombatEngine {
           roundWinner.state = 'victory';
           roundWinner.stateFrame = 0;
           roundWinner.moveId = null;
-          roundWinner.victoryVariant = ((this.roundNumber - 1) & 1) as 0 | 1;
+          roundWinner.victoryVariant = ((roundWinner.victoryVariant + 1) % 3) as 0 | 1 | 2;
           roundWinner.vx = 0;
           roundWinner.vz = 0;
           this.sfxQueue.push({
@@ -594,6 +599,16 @@ export class Vf1CombatEngine {
     // Airborne states: jump, juggle, or air attack
     if (f.y > 0 || f.vy > 0 || f.state === 'jump' || f.state === 'juggle') {
       if (f.state === 'jump') {
+        // Authentic VF1 ↖+K (Back-Up + K) Somersault Kick forgiveness: if player rolled ↖ a few frames before K,
+        // cancel the early backward jump right into grounded Somersault!
+        if (f.stateFrame <= 6 && inp.back && inp.kPressed && hasFighterSomersault(f.fighterId)) {
+          f.y = 0;
+          f.vy = 0;
+          f.vx = 0;
+          f.vz = 0;
+          this.startAttack(f, 'somersault');
+          return;
+        }
         if (inp.kPressed) {
           this.startAttack(f, 'jk');
         } else if (inp.pPressed) {
@@ -847,7 +862,8 @@ export class Vf1CombatEngine {
     }
 
     if (inp.kPressed) {
-      if (inp.down) this.startAttack(f, 'ck');
+      if (inp.up && inp.back && hasFighterSomersault(f.fighterId)) this.startAttack(f, 'somersault');
+      else if (inp.down) this.startAttack(f, 'ck');
       else if (inp.forward) this.startAttack(f, 'fk');
       else if (inp.back) this.startAttack(f, 'bk');
       else this.startAttack(f, 'k');
@@ -1038,6 +1054,7 @@ export class Vf1CombatEngine {
       case 'dashP':
       case 'sigPK':
       case 'sigKG':
+      case 'somersault':
       case 'pounce':
         return 'heavy';
       default:

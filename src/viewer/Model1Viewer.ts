@@ -25,6 +25,10 @@ import { tgpCos, tgpSin, type Model1RomSet } from '../model1/romLoader';
 import type { DecodedRomMotion, RomMotionCatalog } from '../model1/motionDecoder';
 import { applyCombatRigPose } from '../game/combatPose';
 import type { FighterState, MatchPhase } from '../game/combatEngine';
+import {
+  buildArcadeStageBackdrop,
+  type ArcadeStageThemeId,
+} from './arcadeStageBackdrop';
 
 export interface PlayCameraFrame {
   p1: FighterState;
@@ -99,6 +103,7 @@ export class Model1Viewer {
   private p1Rig: FighterRig | null = null;
   private p2Rig: FighterRig | null = null;
   private stageGeometries: THREE.BufferGeometry[] = [];
+  private stageBackdropMaterials: THREE.Material[] = [];
   private stageWireMeshes: THREE.Mesh[] = [];
   private p1Pose: FighterPoseMode = 'stance';
   private p2Pose: FighterPoseMode = 'stance';
@@ -168,7 +173,7 @@ export class Model1Viewer {
       42,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.12,
-      120
+      240
     );
     this.camera.position.set(2.4, 1.8, 3.6);
 
@@ -413,12 +418,24 @@ export class Model1Viewer {
     p2Palette: Model1PalettePreset,
     stageRingIds: [number, number] | null,
     stagePalette: Model1PalettePreset,
-    resetCamera = true
+    resetCamera = true,
+    stageThemeId: ArcadeStageThemeId = 'akira'
   ): ArenaBuildStats {
     this.clearSingleMesh();
     this.clearArena();
     this.sceneMode = 'arena';
     this.controls.enabled = true;
+
+    // Build authentic 1993 Sega Model 1 3D Stage Background (Sky Dome + Horizon + Landmarks)
+    if (stageThemeId !== 'none') {
+      const backdrop = buildArcadeStageBackdrop(stageThemeId);
+      this.arenaGroup.add(backdrop.group);
+      this.stageGeometries.push(...backdrop.geometries);
+      this.stageBackdropMaterials.push(...backdrop.materials);
+      this.scene.fog = new THREE.Fog(backdrop.fogColor, 44, 125);
+    } else {
+      this.scene.fog = null;
+    }
 
     this.applyPalette(p1Palette, 'p1');
     this.applyPalette(p2Palette, 'p2');
@@ -482,6 +499,7 @@ export class Model1Viewer {
 
     this.shadowMaterial.uniforms.uPlaneY.value = 0.018;
     this.gridHelper.position.y = stageRingIds ? -0.52 : -0.004;
+    this.gridHelper.visible = this.options.showGrid && stageThemeId === 'none';
 
     // Build 1P Fighter Rig
     const usePlanarShadows = this.options.showShadow && this.options.qualityPreset !== 'low';
@@ -674,7 +692,10 @@ export class Model1Viewer {
     }
     for (const g of this.stageGeometries) g.dispose();
     this.stageGeometries = [];
+    for (const m of this.stageBackdropMaterials) m.dispose();
+    this.stageBackdropMaterials = [];
     this.stageWireMeshes = [];
+    this.scene.fog = null;
   }
 
   private clearSingleMesh(): void {

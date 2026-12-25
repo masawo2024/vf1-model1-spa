@@ -22,6 +22,7 @@ export type MoveId =
   | 'ck'
   | 'sigPK'
   | 'sigKG'
+  | 'somersault'
   | 'jp'
   | 'jk'
   | 'throw'
@@ -589,6 +590,26 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     hitsDowned: true,
     sfxHeavy: true,
   },
+  somersault: {
+    id: 'somersault',
+    label: 'サマーソルトキック Somersault (↖+K)',
+    startup: 10,
+    active: 8,
+    recovery: 22,
+    damage: 26,
+    hitLevel: 'mid',
+    knockback: 3.4,
+    blockPush: 2.2,
+    launchY: 4.5,
+    hitstun: 30,
+    blockstun: 14,
+    hitstop: 8,
+    activeLimb: 'ankleR',
+    reachOffset: 0.34,
+    hitRadius: 0.54,
+    lungeSpeed: 1.2,
+    sfxHeavy: true,
+  },
 };
 
 export interface FighterMoveFlavor {
@@ -786,11 +807,16 @@ const FIGHTER_COMBO_SUMMARY: Record<string, string> = {
   dural: 'P-P-P-K · P-P-K · P-K',
 };
 
+export function hasFighterSomersault(fighterId: string): boolean {
+  const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
+  return key === 'sarah' || key === 'pai' || key === 'jacky' || key === 'kage' || key === 'dural';
+}
+
 export function getFighterCommandList(fighterId: string): Array<[string, string]> {
   const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
   const fl = FIGHTER_MOVE_FLAVOR[key] ?? FIGHTER_MOVE_FLAVOR.akira;
   const combos = FIGHTER_COMBO_SUMMARY[key] ?? FIGHTER_COMBO_SUMMARY.akira;
-  return [
+  const rows: Array<[string, string]> = [
     ['Move / Jump', 'A D W S (or ← → ↑ ↓) · Double-tap Dash'],
     ['ROM Combos', combos],
     ['← + P', fl.bp],
@@ -798,11 +824,17 @@ export function getFighterCommandList(fighterId: string): Array<[string, string]
     ['→→ + P', fl.dashP],
     ['P + K (or I)', fl.sigPK],
     ['K + G (or O)', fl.sigKG],
+  ];
+  if (hasFighterSomersault(key)) {
+    rows.push(['↖ + K (後上+K)', 'サマーソルトキック Somersault Kick']);
+  }
+  rows.push(
     ['↑+P / ↓+P', `ダウン攻撃: ${fl.pounce} (相手ダウン中)`],
     key === 'akira'
       ? ['←+P+G / →+P+G', '倒身捜腿 (コマンド投げ・P+G単体投げなし)']
-      : ['P + G (or U)', fl.throwLabel],
-  ];
+      : ['P + G (or U)', fl.throwLabel]
+  );
+  return rows;
 }
 
 export function getMoveTotalFrames(spec: MoveSpec): number {
@@ -849,6 +881,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     k: [24, 7, 9, 0],
     fk: [24, 7, 9, 0],
     lowDown: [25, 9, 12, 0],
+    somersault: [30, 8, 13, 0],
   },
   lau: {
     p1: [16, 5, 6, 6],
@@ -872,6 +905,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     k: [24, 8, 9, 9],
     fk: [25, 8, 10, 0],
     kk: [32, 10, 11, 0],
+    somersault: [40, 8, 13, 0],
   },
   sarah: {
     p1: [11, 4, 5, 5],
@@ -884,6 +918,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     k: [24, 7, 8, 8],
     fk: [24, 7, 8, 8],
     kk: [21, 11, 12, 0],
+    somersault: [40, 8, 13, 0],
   },
   kage: {
     p1: [11, 4, 5, 5],
@@ -894,6 +929,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     pppk: [33, 9, 10, 0],
     k: [24, 7, 9, 0],
     fk: [24, 7, 9, 0],
+    somersault: [58, 10, 15, 0],
   },
   wolf: {
     p1: [13, 6, 7, 8],
@@ -921,6 +957,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     k: [25, 8, 10, 0],
     fk: [25, 8, 10, 0],
     lowDown: [25, 9, 12, 0],
+    somersault: [40, 8, 13, 0],
   },
 };
 

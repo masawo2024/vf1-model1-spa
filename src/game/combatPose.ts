@@ -42,7 +42,7 @@ export interface PoseInputState {
   moveId: MoveId | null;
   moveFrame: number;
   hitstunLow: boolean;
-  victoryVariant?: 0 | 1;
+  victoryVariant?: 0 | 1 | 2;
   /** Attacker fighterId when this fighter is in the synchronized ROM 'thrown' state */
   throwAttackerId?: string;
   /** True when entering knockdown/ko directly from a synchronized ROM throw (already lying flat on the mat!) */
@@ -106,6 +106,8 @@ export interface FighterV60MotionTable {
   dashP: MotionRef;
   sigPK: MotionRef;
   sigKG: MotionRef;
+  /** Authentic VF1 ↖+K (Back-Up + K) Somersault Kick */
+  somersault?: MotionRef;
   pppk: MotionRef;
   pppkLow?: MotionRef;
   ppbp?: MotionRef;
@@ -194,6 +196,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     dashP: { bank: 2, id: 524 },     // Cmd[4]  (33f) 翻身掌 Hanshinsho!
     sigPK: { bank: 1, id: 8 },       // k=134   (33f) 燕青連掌 Ensei Rensho!
     sigKG: { bank: 1, id: 193 },     // k=94    (30f) バック宙蹴り Somersault!
+    somersault: { bank: 1, id: 193 }, // ↖+K    (30f) バック宙蹴り Somersault!
     pppk: { bank: 2, id: 525 },      // V60 chain (37f) Pai P-P-P-K Finisher!
     pppkLow: { bank: 2, id: 131 },   // V60 chain (38f) Pai P-P-P-↓+K Low Finisher!
     kk: { bank: 2, id: 449 },        // k=44    (37f) Pai Spin Kick
@@ -317,6 +320,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     dashP: { bank: 2, id: 393 },     // Cmd[23] (23f) 十文字突進 Jumonji!
     sigPK: { bank: 2, id: 270 },     // Cmd[14] (60f) 葉隠疾風連撃 Shippu!
     sigKG: { bank: 2, id: 258 },     // k=94    (39f) 踵落とし Heel Drop!
+    somersault: { bank: 2, id: 506 }, // Cmd[32] (58f) バック宙蹴り Somersault!
     pppk: { bank: 1, id: 101 },      // V60 chain (33f) Kage P-P-P-K Finisher!
     kk: { bank: 2, id: 276 },        // Cmd[31] (39f) Kage Double Kick
     throwAtk: { bank: 1, id: 36 },   // Cmd[39] (40f) 葉隠投げ / 肩車 Kage Standing Throw!
@@ -347,6 +351,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     dashP: { bank: 2, id: 272 },     // Cmd[18] (30f) マーシャル突進蹴り!
     sigPK: { bank: 2, id: 529 },     // Cmd[36] (27f) ターンキック / ナックル!
     sigKG: { bank: 2, id: 266 },     // k=94    (40f) サマーソルトキック Somersault!
+    somersault: { bank: 2, id: 266 }, // ↖+K    (40f) サマーソルトキック Somersault!
     pppk: { bank: 2, id: 266 },      // V60 chain (40f) Sarah P-P-P-K Somersault Finisher!
     pppkLow: { bank: 2, id: 538 },   // V60 chain (30f) Sarah P-P-P-↓+K Low Finisher!
     kk: { bank: 2, id: 632 },        // V60 chain (21f) Sarah K-K / →+K-K Double Kick!
@@ -380,6 +385,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     dashP: { bank: 2, id: 177 },     // Cmd[2]  (36f) フラッシュピストン!
     sigPK: { bank: 2, id: 272 },     // Cmd[18] (30f) エルボースピン!
     sigKG: { bank: 2, id: 70 },      // Cmd[36] (27f) サマーソルトキック!
+    somersault: { bank: 2, id: 266 }, // ↖+K    (40f) サマーソルトキック Somersault!
     pppk: { bank: 2, id: 64 },       // Spin Kick
     kk: { bank: 2, id: 225 },        // V60 chain (32f) Jacky K-K Spinning Back Kick!
     throwAtk: { bank: 2, id: 33 },   // Cmd[39] (78f) ブレーンバスター Jacky Normal P+G Throw!
@@ -410,6 +416,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     dashP: { bank: 2, id: 31 },      // Cmd[9]  (44f) Chrome Body Charge
     sigPK: { bank: 2, id: 4 },       // Cmd[28] (27f) Chrome Soukosho
     sigKG: { bank: 2, id: 70 },      // Cmd[36] (27f) Chrome Somersault
+    somersault: { bank: 2, id: 266 }, // ↖+K    (40f) Chrome Somersault Kick!
     pppk: { bank: 1, id: 101 },      // V60 chain (33f) Dural P-P-P-K Finisher!
     kk: { bank: 1, id: 3 },          // k=109   (25f) Dural Kick
     throwAtk: { bank: 2, id: 207 },  // Cmd[39] (70f) Chrome Front Suplex Normal P+G Throw!
@@ -549,6 +556,7 @@ function selectRomClip(
       else if (moveId === 'dashP') clip = getMotion(catalog, tbl.dashP);
       else if (moveId === 'sigPK') clip = getMotion(catalog, tbl.sigPK);
       else if (moveId === 'sigKG') clip = getMotion(catalog, tbl.sigKG);
+      else if (moveId === 'somersault') clip = getMotion(catalog, tbl.somersault ?? tbl.sigKG);
       else if (moveId === 'pppk') clip = getMotion(catalog, tbl.pppk);
       else if (moveId === 'pppkLow') clip = getMotion(catalog, tbl.pppkLow ?? tbl.pppk);
       else if (moveId === 'ppbp') clip = getMotion(catalog, tbl.ppbp ?? tbl.p3);
@@ -693,7 +701,7 @@ function selectRomClip(
     }
 
     case 'victory': {
-      // Exact V60 per-fighter Victory Pose A (k=118) & B (k=119)!
+      // Exact V60 per-fighter Victory Pose A (k=118) & B (k=119) — variant 2 alternates back to WinA with 3rd voice!
       const vRef = f.victoryVariant === 1 ? tbl.victoryB : tbl.victoryA;
       const clip = getMotion(catalog, vRef) ?? b1.get(90);
       return {

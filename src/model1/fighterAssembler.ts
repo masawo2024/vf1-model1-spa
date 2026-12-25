@@ -154,11 +154,11 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     },
     headProp: {
       // Bank 0 #210 (125p blue/gold Chinese cap) is stored at 0.1x scale in ROM!
-      // Exact 1:1 original Model 1 arcade scale (10.0x -> W=0.208m, D=0.180m vs Head #199 W=0.215m, D=0.182m),
-      // pos=[0, 0.148, 0.004], tilt=+0.09 rad sits snugly on her hairline with 0 crown poke and authentic size!
+      // Exact 1:1 original Model 1 arcade scale (10.0x -> W=0.208m, D=0.180m) perched cleanly on top of her
+      // hairline (frontBrimY≈0.176m, backBrimY≈0.168m) so her forehead & eyes remain naturally visible!
       objectId: 210,
-      pos: [0, 0.148, 0.004],
-      rot: [Math.PI + 0.09, 0, 0],
+      pos: [0, 0.172, -0.006],
+      rot: [Math.PI - 0.04, 0, 0],
       scale: 10.0,
     },
     hairChains: [
@@ -205,7 +205,9 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
         attachTo: 'head',
         anchor: [0, 0.005, -0.185],
         basePitchX: 0.28,
-        objectIds: [68, 69, 70, 71, 72],
+        // Authentic ROM 5-link black braid (#67,#68,#70,#71) ending with small yellow tip ribbon (#72);
+        // excludes oversized stray yellow ribbon #69 (13.8cm wide)!
+        objectIds: [67, 68, 70, 71, 72],
         stiffness: 15,
         damping: 1.9,
         inertia: 5.2,
@@ -300,13 +302,13 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     hairChains: [
       {
         attachTo: 'head',
-        // Exact vertex-verified bottom cut socket of Sarah Head #126's rigid upper ponytail arch
-        // (X=[-0.027..+0.027], Y=[-0.018..-0.012], Z=[-0.188..-0.133] -> center [0, -0.014, -0.160], ZERO overlap!)
-        anchor: [0, -0.014, -0.16],
-        basePitchX: 0.22,
+        // Anchored directly at Sarah Head #126's ROM blue hair-tie (X=-0.097, Z_up=0.195 -> [0, 0.190, -0.106])
+        // with static fallback tail tris stripped from #126 so the ENTIRE ponytail flexes naturally from its root!
+        anchor: [0, 0.19, -0.106],
+        basePitchX: 0.58,
         objectIds: [137, 138, 139, 140, 141],
-        segSpacingScale: 0.56,
-        meshScale: 0.88,
+        segSpacingScale: 0.64,
+        meshScale: 0.86,
         stiffness: 11.0,
         damping: 0.89,
         inertia: 1.0,
@@ -582,6 +584,68 @@ export function buildFighterRig(
         }
         flags.needsUpdate = true;
         cols.needsUpdate = true;
+      }
+    }
+    // Strip static/immobile fallback blonde ponytail triangles (73 tris behind X < -0.115) from Sarah Head #126
+    // while preserving her entire head & blue hair-tie (X ≈ -0.097, Z_up ≈ 0.195), so the articulated Verlet
+    // ponytail (#137..#141) attaches cleanly right at the blue hair-tie with zero stiff upper stub!
+    if (def.id === 'sarah' && bankIdx === 0 && meta.objectIndex === 126) {
+      const geo = decoded.geometry;
+      const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
+      const normAttr = geo.getAttribute('normal') as THREE.BufferAttribute | undefined;
+      const colAttr = geo.getAttribute('color') as THREE.BufferAttribute | undefined;
+      const flagAttr = geo.getAttribute('aFlag') as THREE.BufferAttribute | undefined;
+      if (posAttr && colAttr) {
+        const triCount = Math.floor(posAttr.count / 3);
+        const keepTris: number[] = [];
+        for (let t = 0; t < triCount; t++) {
+          const i0 = t * 3;
+          const cx = (posAttr.getX(i0) + posAttr.getX(i0 + 1) + posAttr.getX(i0 + 2)) / 3;
+          let isBlueTie = false;
+          for (let k = 0; k < 3; k++) {
+            const idx = i0 + k;
+            if (colAttr.getZ(idx) > 0.7 && colAttr.getX(idx) < 0.65) isBlueTie = true;
+          }
+          if (cx < -0.115 && !isBlueTie) continue;
+          keepTris.push(t);
+        }
+        if (keepTris.length < triCount) {
+          const nv = keepTris.length * 3;
+          const newPos = new Float32Array(nv * 3);
+          const newNorm = normAttr ? new Float32Array(nv * 3) : null;
+          const newCol = new Float32Array(nv * 3);
+          const newFlag = flagAttr ? new Float32Array(nv * flagAttr.itemSize) : null;
+          const fSize = flagAttr ? flagAttr.itemSize : 0;
+          for (let ti = 0; ti < keepTris.length; ti++) {
+            const srcBase = keepTris[ti] * 3;
+            const dstBase = ti * 3;
+            for (let k = 0; k < 3; k++) {
+              const s = srcBase + k;
+              const d = dstBase + k;
+              newPos[d * 3] = posAttr.getX(s);
+              newPos[d * 3 + 1] = posAttr.getY(s);
+              newPos[d * 3 + 2] = posAttr.getZ(s);
+              if (newNorm && normAttr) {
+                newNorm[d * 3] = normAttr.getX(s);
+                newNorm[d * 3 + 1] = normAttr.getY(s);
+                newNorm[d * 3 + 2] = normAttr.getZ(s);
+              }
+              newCol[d * 3] = colAttr.getX(s);
+              newCol[d * 3 + 1] = colAttr.getY(s);
+              newCol[d * 3 + 2] = colAttr.getZ(s);
+              if (newFlag && flagAttr) {
+                for (let c = 0; c < fSize; c++) {
+                  newFlag[d * fSize + c] = flagAttr.array[s * fSize + c];
+                }
+              }
+            }
+          }
+          geo.setAttribute('position', new THREE.BufferAttribute(newPos, 3));
+          if (newNorm) geo.setAttribute('normal', new THREE.BufferAttribute(newNorm, 3));
+          geo.setAttribute('color', new THREE.BufferAttribute(newCol, 3));
+          if (newFlag) geo.setAttribute('aFlag', new THREE.BufferAttribute(newFlag, fSize));
+          geo.computeBoundingSphere();
+        }
       }
     }
     geometries.push(decoded.geometry, decoded.normalLines);

@@ -33,19 +33,20 @@ interface ActiveVoice {
   startedAt: number;
 }
 
+// 100% V60 ROM-Verified Stage-to-BGM mapping (proved from epr-16080.4+81.5 @ 0x104f8 & 0x10528 + 0xba16!):
 const TRACK_LABELS: Record<number, string> = {
-  10: 'BGM #10 — Main Stage Theme (Jacky / Arcade)',
-  1: 'BGM #01 — Oriental Arena A (Akira / Pai)',
-  3: 'BGM #03 — Oriental Arena B (Lau Stage)',
-  4: 'BGM #04 — Stage Theme C (Wolf Stage)',
-  5: 'BGM #05 — Oriental Arena C (Kage Stage)',
+  15: 'BGM #15 — Stage 1: Jacky (Beach)',
+  3: 'BGM #03 — Stage 2: Jeffry (Canyon)',
+  16: 'BGM #16 — Stage 3: Sarah (City)',
+  10: 'BGM #10 — Stage 4: Kage (Wetland)',
+  9: 'BGM #09 — Stage 5: Pai (Lake)',
+  14: 'BGM #14 — Stage 6: Wolf (Sunset)',
+  5: 'BGM #05 — Stage 7: Lau (Desert)',
+  4: 'BGM #04 — Stage 8: Akira (Dawn)',
+  13: 'BGM #13 — Final: Dural Stage',
+  1: 'BGM #01 — Advertize / Attract Theme',
   6: 'BGM #06 — Fighter Select',
-  9: 'BGM #09 — Stage Theme D (Sarah Stage)',
-  11: 'BGM #11 — High-Speed Stage (Name Entry)',
-  13: 'BGM #13 — Oriental Arena D',
-  14: 'BGM #14 — Oriental Arena E',
-  15: 'BGM #15 — Stage Theme E (Jeffry Stage)',
-  16: 'BGM #16 — Boss / Dural Stage',
+  11: 'BGM #11 — Name Entry',
   19: 'BGM #19 — Ending / Credits',
 };
 
@@ -113,8 +114,9 @@ export class SegaModel1BgmPlayer {
     }
 
     // Parse all real VF1 BGM playlists from the 68000 master table @ 0x01bdc..0x01c30
+    // Ordered in exact 1993 VF1 arcade stage progression (Stage 1 Jacky -> Stage 8 Akira -> Final Dural -> System)!
     const seenAddrs = new Set<number>();
-    const preferredOrder = [10, 1, 3, 4, 5, 9, 15, 16, 13, 14, 11, 6, 19];
+    const preferredOrder = [4, 15, 3, 16, 10, 9, 14, 5, 13, 1, 6, 11, 19];
     const discovered = new Map<number, Vf1BgmTrackInfo>();
 
     for (let slot = 1; slot < 21; slot++) {

@@ -1,0 +1,664 @@
+import { createEmptyInput, type FighterInput, type FighterState, type Vf1CombatEngine } from './combatEngine';
+import { getFighterMoveTiming, hasFighterSomersault, type MoveId } from './moves';
+
+export type LeverDir = 'N' | 'F' | 'B' | 'U' | 'D' | 'UF' | 'UB' | 'DF' | 'DB';
+
+export interface AutoInputStep {
+  /** Number of 60Hz frames to hold this lever/button state */
+  frames: number;
+  dir: LeverDir;
+  p?: boolean;
+  k?: boolean;
+  g?: boolean;
+  /** Rising edge triggers fired on frame 0 of this step */
+  pTap?: boolean;
+  kTap?: boolean;
+  gTap?: boolean;
+  dashFwd?: boolean;
+}
+
+export interface MoveTestCase {
+  id: string;
+  name: string;
+  command: string;
+  /** Exact moveId chain expected to execute in order */
+  expectedSeq: MoveId[];
+  /** If true, also require entering synchronized ROM throw_exec state */
+  expectThrowExec?: boolean;
+  /** If true, verify that this input must NOT trigger a throw (e.g. Akira neutral P+G!) */
+  expectNoThrow?: boolean;
+  /** Arena setup before running auto test */
+  setup: 'close' | 'mid' | 'downed';
+  /** Real lever+button frame script fed into combatEngine.step() */
+  buildSteps: (fighterId: string) => AutoInputStep[];
+}
+
+export interface MoveTestResult {
+  auto: 'idle' | 'running' | 'pass' | 'fail';
+  manual: boolean;
+  detail: string;
+}
+
+export function formatInputGlyphs(inp: FighterInput, facingRight: boolean): { arrow: string; buttons: string[] } {
+  const left = facingRight ? inp.back : inp.forward;
+  const right = facingRight ? inp.forward : inp.back;
+  let arrow = '●';
+  if (inp.up && left) arrow = '↖';
+  else if (inp.up && right) arrow = '↗';
+  else if (inp.down && left) arrow = '↙';
+  else if (inp.down && right) arrow = '↘';
+  else if (inp.up) arrow = '↑';
+  else if (inp.down) arrow = '↓';
+  else if (left) arrow = '←';
+  else if (right) arrow = '→';
+
+  const buttons: string[] = [];
+  if (inp.p || inp.pPressed) buttons.push('P');
+  if (inp.k || inp.kPressed) buttons.push('K');
+  if (inp.g || inp.gPressed) buttons.push('G');
+  if (inp.throwPressed && !(inp.p && inp.g)) buttons.push('P+G');
+  return { arrow, buttons };
+}
+
+function applyDir(out: FighterInput, dir: LeverDir): void {
+  out.forward = dir === 'F' || dir === 'UF' || dir === 'DF';
+  out.back = dir === 'B' || dir === 'UB' || dir === 'DB';
+  out.up = dir === 'U' || dir === 'UF' || dir === 'UB';
+  out.down = dir === 'D' || dir === 'DF' || dir === 'DB';
+}
+
+/**
+ * Build the complete V60 ROM-accurate Move & Combo verification suite for any of the 9 VF1 fighters!
+ */
+export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
+  const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
+  const t = (m: MoveId) => getFighterMoveTiming(key, m).chain60;
+  const cases: MoveTestCase[] = [];
+
+  // 1. P-P (All 9 fighters)
+  cases.push({
+    id: 'pp',
+    name: '2連パンチ (P-P)',
+    command: 'P → P',
+    expectedSeq: ['p1', 'p2'],
+    setup: 'close',
+    buildSteps: () => [
+      { frames: 1, dir: 'N', p: true, pTap: true },
+      { frames: Math.max(4, t('p1') - 3), dir: 'N' },
+      { frames: 1, dir: 'N', p: true, pTap: true },
+      { frames: 26, dir: 'N' },
+    ],
+  });
+
+  // 2. P-K (All 9 fighters)
+  cases.push({
+    id: 'pk',
+    name: 'ワンツーキック (P-K)',
+    command: 'P → K',
+    expectedSeq: ['p1', 'pk'],
+    setup: 'close',
+    buildSteps: () => [
+      { frames: 1, dir: 'N', p: true, pTap: true },
+      { frames: Math.max(4, t('p1') - 3), dir: 'N' },
+      { frames: 1, dir: 'N', k: true, kTap: true },
+      { frames: 32, dir: 'N' },
+    ],
+  });
+
+  // 3. P-P-P (Everyone except Akira)
+  if (key !== 'akira') {
+    cases.push({
+      id: 'ppp',
+      name: '3連パンチ (P-P-P)',
+      command: 'P → P → P',
+      expectedSeq: ['p1', 'p2', 'p3'],
+      setup: 'close',
+      buildSteps: () => [
+        { frames: 1, dir: 'N', p: true, pTap: true },
+        { frames: Math.max(4, t('p1') - 3), dir: 'N' },
+        { frames: 1, dir: 'N', p: true, pTap: true },
+        { frames: Math.max(4, t('p2') - 3), dir: 'N' },
+        { frames: 1, dir: 'N', p: true, pTap: true },
+        { frames: 32, dir: 'N' },
+      ],
+    });
+  }
+
+  // 4. P-P-K (Pai, Lau, Jacky, Sarah, Kage, Dural)
+  if (key !== 'akira' && key !== 'wolf' && key !== 'jeffry') {
+    cases.push({
+      id: 'ppk',
+      name: '3連コンビネーション (P-P-K)',
+      command: 'P → P → K',
+      expectedSeq: ['p1', 'p2', 'ppk'],
+      setup: 'close',
+      buildSteps: () => [
+        { frames: 1, dir: 'N', p: true, pTap: true },
+        { frames: Math.max(4, t('p1') - 3), dir: 'N' },
+        { frames: 1, dir: 'N', p: true, pTap: true },
+        { frames: Math.max(4, t('p2') - 3), dir: 'N' },
+        { frames: 1, dir: 'N', k: true, kTap: true },
+        { frames: 38, dir: 'N' },
+      ],
+    });
+  }
+
+  // 5. P-P-P-K (Pai, Lau, Sarah, Kage, Dural)
+  if (key === 'pai' || key === 'lau' || key === 'sarah' || key === 'kage' || key === 'dural') {
+    cases.push({
+      id: 'pppk',
+      name: '4連コンボ (P-P-P-K)',
+      command: 'P → P → P → K',
+      expectedSeq: ['p1', 'p2', 'p3', 'pppk'],
+      setup: 'close',
+      buildSteps: () => [
+        { frames: 1, dir: 'N', p: true, pTap: true },
+        { frames: Math.max(4, t('p1') - 3), dir: 'N' },
+        { frames: 1, dir: 'N', p: true, pTap: true },
+        { frames: Math.max(4, t('p2') - 3), dir: 'N' },
+        { frames: 1, dir: 'N', p: true, pTap: true },
+        { frames: Math.max(4, t('p3') - 3), dir: 'N' },
+        { frames: 1, dir: 'N', k: true, kTap: true },
+        { frames: 48, dir: 'N' },
+      ],
+    });
+  }
+
+  // 6. P-P-P-↓+K (Pai, Lau, Sarah)
+  if (key === 'pai' || key === 'lau' || key === 'sarah') {
+    cases.push({
+      id: 'pppkLow',
+      name: '4連下段派生 (P-P-P-↓+K)',
+      command: 'P → P → P → ↓+K',
+      expectedSeq: ['p1', 'p2', 'p3', 'pppkLow'],
+      setup: 'close',
+      buildSteps: () => [
+        { frames: 1, dir: 'N', p: true, pTap: true },
+        { frames: Math.max(4, t('p1') - 3), dir: 'N' },
+        { frames: 1, dir: 'N', p: true, pTap: true },
+        { frames: Math.max(4, t('p2') - 3), dir: 'N' },
+        { frames: 1, dir: 'N', p: true, pTap: true },
+        { frames: Math.max(4, t('p3') - 3), dir: 'D' },
+        { frames: 1, dir: 'D', k: true, kTap: true },
+        { frames: 45, dir: 'N' },
+      ],
+    });
+  }
+
+  // 7. Jacky P-P-←+P-K (Beat Knuckle Spin Kick!)
+  if (key === 'jacky') {
+    cases.push({
+      id: 'ppbpK',
+      name: 'ビート&スピン (P-P-←+P-K)',
+      command: 'P → P → ←+P → K',
+      expectedSeq: ['p1', 'p2', 'ppbp', 'ppbpK'],
+      setup: 'close',
+      buildSteps: () => [
+        { frames: 1, dir: 'N', p: true, pTap: true },
+        { frames: Math.max(4, t('p1') - 3), dir: 'N' },
+        { frames: 1, dir: 'N', p: true, pTap: true },
+        { frames: Math.max(4, t('p2') - 3), dir: 'B' },
+        { frames: 1, dir: 'B', p: true, pTap: true },
+        { frames: Math.max(4, t('ppbp') - 3), dir: 'N' },
+        { frames: 1, dir: 'N', k: true, kTap: true },
+        { frames: 42, dir: 'N' },
+      ],
+    });
+  }
+
+  // 8. K-K (Jacky, Sarah) & →+K-K (Sarah)
+  if (key === 'jacky' || key === 'sarah') {
+    cases.push({
+      id: 'kk',
+      name: '2連キック (K-K)',
+      command: 'K → K',
+      expectedSeq: ['k', 'kk'],
+      setup: 'close',
+      buildSteps: () => [
+        { frames: 1, dir: 'N', k: true, kTap: true },
+        { frames: Math.max(5, t('k') - 3), dir: 'N' },
+        { frames: 1, dir: 'N', k: true, kTap: true },
+        { frames: 36, dir: 'N' },
+      ],
+    });
+  }
+  if (key === 'sarah') {
+    cases.push({
+      id: 'fk-kk',
+      name: 'ニー&キック (→+K-K)',
+      command: '→+K → K',
+      expectedSeq: ['fk', 'kk'],
+      setup: 'close',
+      buildSteps: () => [
+        { frames: 1, dir: 'F', k: true, kTap: true },
+        { frames: Math.max(5, t('fk') - 3), dir: 'N' },
+        { frames: 1, dir: 'N', k: true, kTap: true },
+        { frames: 36, dir: 'N' },
+      ],
+    });
+  }
+
+  // 9. Somersault Kick (↖+K = Back+Up+K) for Sarah, Pai, Jacky, Kage, Dural!
+  if (hasFighterSomersault(key)) {
+    cases.push({
+      id: 'somersault',
+      name: 'サマーソルトキック (↖+K)',
+      command: '↖(後上) + K',
+      expectedSeq: ['somersault'],
+      setup: 'mid',
+      buildSteps: () => [
+        { frames: 2, dir: 'UB', k: true, kTap: true },
+        { frames: 48, dir: 'N' },
+      ],
+    });
+  }
+
+  // 10. Signature Directional & 2-Button Specials
+  cases.push(
+    {
+      id: 'bp',
+      name: '固有打撃 (←+P)',
+      command: '← + P',
+      expectedSeq: ['bp'],
+      setup: 'mid',
+      buildSteps: () => [
+        { frames: 2, dir: 'B', p: true, pTap: true },
+        { frames: 36, dir: 'N' },
+      ],
+    },
+    {
+      id: 'bk',
+      name: '固有蹴り (←+K)',
+      command: '← + K',
+      expectedSeq: ['bk'],
+      setup: 'mid',
+      buildSteps: () => [
+        { frames: 2, dir: 'B', k: true, kTap: true },
+        { frames: 38, dir: 'N' },
+      ],
+    },
+    {
+      id: 'sigPK',
+      name: '固有特殊技 (P+K)',
+      command: 'P + K',
+      expectedSeq: ['sigPK'],
+      setup: 'mid',
+      buildSteps: () => [
+        { frames: 2, dir: 'N', p: true, k: true, pTap: true, kTap: true },
+        { frames: 40, dir: 'N' },
+      ],
+    },
+    {
+      id: 'sigKG',
+      name: '固有特殊蹴り (K+G)',
+      command: 'K + G',
+      expectedSeq: ['sigKG'],
+      setup: 'mid',
+      buildSteps: () => [
+        { frames: 2, dir: 'N', k: true, g: true, kTap: true, gTap: true },
+        { frames: 40, dir: 'N' },
+      ],
+    }
+  );
+
+  // 11. Throws (ROM-exact: Akira has NO neutral P+G; uses ←+P+G command throw!)
+  if (key === 'akira') {
+    cases.push(
+      {
+        id: 'akira-no-pg',
+        name: 'P+G単体投げなし確認 (原作仕様)',
+        command: 'N + P+G (投げ不発)',
+        expectedSeq: [],
+        expectNoThrow: true,
+        setup: 'close',
+        buildSteps: () => [
+          { frames: 2, dir: 'N', p: true, g: true, pTap: true, gTap: true },
+          { frames: 20, dir: 'N' },
+        ],
+      },
+      {
+        id: 'akira-cmd-throw',
+        name: 'コマンド投げ 倒身捜腿 (←+P+G)',
+        command: '← + P+G',
+        expectedSeq: ['throw'],
+        expectThrowExec: true,
+        setup: 'close',
+        buildSteps: () => [
+          { frames: 2, dir: 'B', p: true, g: true, pTap: true, gTap: true },
+          { frames: 125, dir: 'N' },
+        ],
+      }
+    );
+  } else {
+    cases.push({
+      id: 'throw',
+      name: '通常投げ (P+G)',
+      command: 'P + G',
+      expectedSeq: ['throw'],
+      expectThrowExec: true,
+      setup: 'close',
+      buildSteps: () => [
+        { frames: 2, dir: 'N', p: true, g: true, pTap: true, gTap: true },
+        { frames: 95, dir: 'N' },
+      ],
+    });
+  }
+
+  // 12. Down Attacks (↓+P & ↑+P)
+  cases.push(
+    {
+      id: 'lowDown',
+      name: key === 'akira' ? '2連ダウン攻撃 (↓+P)' : 'ダウン攻撃 (↓+P)',
+      command: '↓ + P (相手ダウン中)',
+      expectedSeq: ['lowDown'],
+      setup: 'downed',
+      buildSteps: () => [
+        { frames: 2, dir: 'D', p: true, pTap: true },
+        { frames: 54, dir: 'N' },
+      ],
+    },
+    {
+      id: 'pounce',
+      name: key === 'akira' ? '2連飛び込みダウン (↑+P)' : '飛び込みダウン (↑+P)',
+      command: '↑ + P (相手ダウン中)',
+      expectedSeq: ['pounce'],
+      setup: 'downed',
+      buildSteps: () => [
+        { frames: 2, dir: 'U', p: true, pTap: true },
+        { frames: 78, dir: 'N' },
+      ],
+    }
+  );
+
+  return cases;
+}
+
+/**
+ * Live 60Hz Auto-Input Runner & Manual Move/Combo Verifier.
+ * Injects REAL FighterInput frames (identical to manual keyboard/touch pad input) when auto-testing,
+ * and continuously tracks manual execution of every ROM move & combo!
+ */
+export class MoveTestController {
+  public fighterId = 'akira';
+  public cases: MoveTestCase[] = [];
+  public results = new Map<string, MoveTestResult>();
+
+  // Auto-run queue state
+  private queue: MoveTestCase[] = [];
+  private activeCase: MoveTestCase | null = null;
+  private steps: AutoInputStep[] = [];
+  private stepIdx = 0;
+  private stepFrame = 0;
+  private observedSeq: MoveId[] = [];
+  private observedThrowExec = false;
+  private lastTrackedMove: MoveId | null = null;
+  private lastTrackedState = '';
+  private settleFrames = 0;
+
+  // Manual observation history (ring buffer of recent move transitions for P1)
+  private manualSeq: MoveId[] = [];
+  private manualLastMove: MoveId | null = null;
+  private manualLastState = '';
+  private manualIdleFrames = 0;
+
+  public lastFrameInput: FighterInput = createEmptyInput();
+  public isAutoRunning = false;
+  public activeAutoLabel = '';
+  public onStatusChange: (() => void) | null = null;
+
+  public setFighter(fighterId: string): void {
+    this.stopAuto();
+    this.fighterId = fighterId;
+    this.cases = getFighterMoveTestCases(fighterId);
+    this.results.clear();
+    for (const c of this.cases) {
+      this.results.set(c.id, { auto: 'idle', manual: false, detail: '' });
+    }
+    this.manualSeq = [];
+    this.manualLastMove = null;
+    this.onStatusChange?.();
+  }
+
+  public stopAuto(): void {
+    this.queue = [];
+    this.activeCase = null;
+    this.isAutoRunning = false;
+    this.activeAutoLabel = '';
+    this.lastFrameInput = createEmptyInput();
+    this.onStatusChange?.();
+  }
+
+  public runSingle(caseId: string, engine: Vf1CombatEngine): void {
+    const tc = this.cases.find((c) => c.id === caseId);
+    if (!tc) return;
+    this.stopAuto();
+    this.queue = [tc];
+    this.startNextCase(engine);
+  }
+
+  public runAll(engine: Vf1CombatEngine): void {
+    this.stopAuto();
+    for (const c of this.cases) {
+      const r = this.results.get(c.id);
+      if (r) {
+        r.auto = 'idle';
+        r.detail = '';
+      }
+    }
+    this.queue = [...this.cases];
+    this.startNextCase(engine);
+  }
+
+  private startNextCase(engine: Vf1CombatEngine): void {
+    const next = this.queue.shift() ?? null;
+    if (!next) {
+      this.activeCase = null;
+      this.isAutoRunning = false;
+      this.activeAutoLabel = '';
+      this.lastFrameInput = createEmptyInput();
+      this.onStatusChange?.();
+      return;
+    }
+
+    this.activeCase = next;
+    this.isAutoRunning = true;
+    this.activeAutoLabel = `${next.name} [${next.command}]`;
+    this.steps = next.buildSteps(this.fighterId);
+    this.stepIdx = 0;
+    this.stepFrame = 0;
+    this.observedSeq = [];
+    this.observedThrowExec = false;
+    this.lastTrackedMove = null;
+    this.lastTrackedState = '';
+    this.settleFrames = 8;
+
+    const r = this.results.get(next.id);
+    if (r) {
+      r.auto = 'running';
+      r.detail = '実行中...';
+    }
+
+    // Prepare clean fighting state & P2 dummy position for reproducible test!
+    engine.abortActiveThrow();
+    engine.phase = 'fighting';
+    engine.phaseFrame = 60;
+    engine.hitstopFrames = 0;
+    engine.bannerTitle = '';
+    engine.bannerSub = '';
+
+    const p1 = engine.p1;
+    const p2 = engine.p2;
+    p1.hp = p1.maxHp; p1.trailHp = p1.maxHp;
+    p2.hp = p2.maxHp; p2.trailHp = p2.maxHp;
+    p1.state = 'idle'; p1.stateFrame = 0; p1.moveId = null; p1.moveFrame = 0; p1.bufferedChain = null;
+    p1.y = 0; p1.vx = 0; p1.vy = 0; p1.vz = 0; p1.comboCount = 0;
+    p2.y = 0; p2.vx = 0; p2.vy = 0; p2.vz = 0; p2.invulnFrames = 0; p2.downHitTaken = false;
+    p2.moveId = null; p2.moveFrame = 0; p2.bufferedChain = null;
+
+    const halfDist = next.setup === 'close' ? 0.48 : next.setup === 'downed' ? 0.52 : 0.72;
+    p1.x = -halfDist; p1.z = 0; p1.facingYaw = Math.PI * 0.5;
+    p2.x = halfDist;  p2.z = 0; p2.facingYaw = -Math.PI * 0.5;
+
+    if (next.setup === 'downed') {
+      p2.state = 'knockdown';
+      p2.stateFrame = 2;
+      p2.postThrowDown = false;
+    } else {
+      p2.state = 'idle';
+      p2.stateFrame = 0;
+    }
+
+    this.onStatusChange?.();
+  }
+
+  /**
+   * Generate the current 60Hz FighterInput during auto-testing (returns null when in manual mode).
+   */
+  public produceAutoInput(engine: Vf1CombatEngine): FighterInput | null {
+    if (!this.activeCase) return null;
+
+    const out = createEmptyInput();
+    if (this.settleFrames > 0) {
+      this.settleFrames--;
+      this.lastFrameInput = out;
+      return out;
+    }
+
+    // Keep P2 alive during multi-hit combo tests so KO doesn't abort the test early!
+    if (engine.p2.hp < 50) {
+      engine.p2.hp = engine.p2.maxHp;
+      engine.p2.trailHp = engine.p2.maxHp;
+    }
+
+    // Hold frame timer during hitstop? No — let's STILL feed inputs during hitstop (just like a human player!)
+    // so we prove hitstop buffering works identically for auto & manual inputs!
+    if (this.stepIdx < this.steps.length) {
+      const st = this.steps[this.stepIdx];
+      applyDir(out, st.dir);
+      out.p = !!st.p;
+      out.k = !!st.k;
+      out.g = !!st.g;
+      if (this.stepFrame === 0) {
+        out.pPressed = !!st.pTap;
+        out.kPressed = !!st.kTap;
+        out.gPressed = !!st.gTap;
+        out.dashFwdPressed = !!st.dashFwd;
+        // Authentic simultaneous chord flags (same logic as Vf1InputController!)
+        out.throwPressed = !!(out.p && out.g && (out.pPressed || out.gPressed));
+        out.pkPressed = !!(out.p && out.k && (out.pPressed || out.kPressed));
+        out.kgPressed = !!(out.k && out.g && (out.kPressed || out.gPressed));
+      }
+      this.stepFrame++;
+      if (this.stepFrame >= st.frames) {
+        this.stepIdx++;
+        this.stepFrame = 0;
+      }
+      this.lastFrameInput = out;
+      return out;
+    }
+
+    // Finished all script frames -> evaluate result & advance queue!
+    this.finishActiveCase(engine);
+    this.lastFrameInput = out;
+    return out;
+  }
+
+  /**
+   * Observe P1's actual resulting FighterState AFTER combatEngine.step() — works for BOTH auto & manual play!
+   */
+  public observeAfterStep(p1: FighterState, rawManualInput: FighterInput | null): void {
+    if (this.activeCase) {
+      if (p1.state === 'attack' && p1.moveId && (p1.moveId !== this.lastTrackedMove || p1.moveFrame <= 1 && this.lastTrackedState !== 'attack')) {
+        if (this.observedSeq[this.observedSeq.length - 1] !== p1.moveId) {
+          this.observedSeq.push(p1.moveId);
+        }
+      }
+      if (p1.state === 'throw_exec') {
+        this.observedThrowExec = true;
+      }
+      this.lastTrackedMove = p1.moveId;
+      this.lastTrackedState = p1.state;
+      return;
+    }
+
+    // Manual mode tracking!
+    if (rawManualInput) {
+      this.lastFrameInput = rawManualInput;
+    }
+
+    if (p1.state === 'attack' && p1.moveId) {
+      this.manualIdleFrames = 0;
+      if (p1.moveId !== this.manualLastMove || (p1.moveFrame <= 1 && this.manualLastState !== 'attack')) {
+        this.manualSeq.push(p1.moveId);
+        if (this.manualSeq.length > 8) this.manualSeq.shift();
+        this.checkManualMatches(false);
+      }
+    } else if (p1.state === 'throw_exec' && this.manualLastState !== 'throw_exec') {
+      this.manualIdleFrames = 0;
+      this.checkManualMatches(true);
+    } else if (p1.state === 'idle' || p1.state === 'walk_fwd' || p1.state === 'walk_back' || p1.state === 'crouch') {
+      this.manualIdleFrames++;
+      if (this.manualIdleFrames === 24) {
+        this.manualSeq = [];
+      }
+    }
+    this.manualLastMove = p1.moveId;
+    this.manualLastState = p1.state;
+  }
+
+  private checkManualMatches(justThrew: boolean): void {
+    let changed = false;
+    for (const tc of this.cases) {
+      const r = this.results.get(tc.id);
+      if (!r || r.manual || tc.expectNoThrow) continue;
+      if (tc.expectThrowExec) {
+        if (justThrew) {
+          r.manual = true;
+          changed = true;
+        }
+        continue;
+      }
+      if (tc.expectedSeq.length > 0 && this.seqContainsSubsequence(this.manualSeq, tc.expectedSeq)) {
+        r.manual = true;
+        changed = true;
+      }
+    }
+    if (changed) this.onStatusChange?.();
+  }
+
+  private seqContainsSubsequence(haystack: MoveId[], needle: MoveId[]): boolean {
+    if (needle.length === 0 || haystack.length < needle.length) return false;
+    // Match contiguous suffix or contiguous slice!
+    for (let i = 0; i <= haystack.length - needle.length; i++) {
+      let ok = true;
+      for (let j = 0; j < needle.length; j++) {
+        if (haystack[i + j] !== needle[j]) { ok = false; break; }
+      }
+      if (ok) return true;
+    }
+    return false;
+  }
+
+  private finishActiveCase(engine: Vf1CombatEngine): void {
+    const tc = this.activeCase;
+    if (!tc) return;
+    const r = this.results.get(tc.id);
+    if (r) {
+      let pass = false;
+      if (tc.expectNoThrow) {
+        pass = !this.observedThrowExec && !this.observedSeq.includes('throw');
+        r.detail = pass ? '不発OK (原作準拠)' : `誤発動: ${this.observedSeq.join('→')}`;
+      } else if (tc.expectThrowExec) {
+        pass = this.observedThrowExec;
+        r.detail = pass ? '投げ成立 OK' : `未成立 (${this.observedSeq.join('→') || 'なし'})`;
+      } else {
+        pass = this.seqContainsSubsequence(this.observedSeq, tc.expectedSeq);
+        r.detail = pass
+          ? `OK (${this.observedSeq.join('→')})`
+          : `NG (期待:${tc.expectedSeq.join('→')} / 実測:${this.observedSeq.join('→') || 'なし'})`;
+      }
+      r.auto = pass ? 'pass' : 'fail';
+    }
+    this.startNextCase(engine);
+  }
+}

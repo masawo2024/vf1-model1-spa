@@ -32,6 +32,7 @@ import {
   type AxisOrientation,
   type GraphicsQualityPreset,
 } from './viewer/Model1Viewer';
+import { VF1_ARCADE_STAGES } from './viewer/arcadeStageBackdrop';
 import {
   Vf1CombatEngine,
   type CombatSfxEvent,
@@ -40,6 +41,7 @@ import {
 } from './game/combatEngine';
 import { getFighterCommandList } from './game/moves';
 import { Vf1InputController } from './game/inputController';
+import { formatInputGlyphs, MoveTestController } from './game/moveTester';
 
 type VPadWidgetId = 'stick' | 'g' | 'p' | 'k' | 'throw';
 
@@ -99,13 +101,7 @@ const QUICK_PRESETS: QuickPreset[] = [
   { title: '3D Emblem / Logo B', meta: 'Bank 3 #790 (2801p)', bank: 3, objectIndex: 790, paletteId: 'vf1-arcade', orientation: 'raw-yup' },
 ];
 
-const STAGE_RINGS: Array<{ id: string; label: string; pair: [number, number] | null }> = [
-  { id: 'ring-0', label: 'Stage Ring #1 (Bank 0 #0+#1)', pair: [0, 1] },
-  { id: 'ring-2', label: 'Stage Ring #2 (Bank 0 #2+#3)', pair: [2, 3] },
-  { id: 'ring-4', label: 'Stage Ring #3 (Bank 0 #4+#5)', pair: [4, 5] },
-  { id: 'ring-11', label: 'Stage Ring #4 (Bank 0 #11+#12)', pair: [11, 12] },
-  { id: 'none', label: 'No Ring (Grid Only)', pair: null },
-];
+const STAGE_RINGS = VF1_ARCADE_STAGES;
 
 class Vf1ViewerApp {
   private romSet: Model1RomSet | null = null;
@@ -117,6 +113,9 @@ class Vf1ViewerApp {
   private viewer!: Model1Viewer;
   private combat = new Vf1CombatEngine('AKIRA', 'DURAL');
   private input = new Vf1InputController();
+  private moveTester = new MoveTestController();
+  private showInputMonitor = true;
+  private lastInputHudKey = '';
 
   // Playable 1v1 state (Milestone 3)
   private isPlayMode = true;
@@ -124,7 +123,7 @@ class Vf1ViewerApp {
   private cpuDifficulty: CpuDifficulty = 'normal';
   private playSfxEnabled = true;
   private playBgmEnabled = true;
-  private selectedBgmSlot = 10;
+  private selectedBgmSlot = 4; // Stage 8: Akira (Dawn) — matches default 'akira' stage!
   private showTouchPad = false;
   private vpadEditMode = false;
   private vpadEditTarget: VPadWidgetId = 'stick';
@@ -135,7 +134,7 @@ class Vf1ViewerApp {
   private arenaVersus = true;
   private p1FighterId = 'akira';
   private p2FighterId = 'dural';
-  private stageRingId = 'ring-0';
+  private stageRingId = 'akira';
   private p1Pose: FighterPoseMode = 'stance';
   private p2Pose: FighterPoseMode = 'stance';
 
@@ -307,6 +306,19 @@ class Vf1ViewerApp {
               <div style="font-size:10px;color:var(--muted);line-height:1.45;">
                 「⚙ スワイプ配置」ON中、レバーや G / P / K / P+G を1つずつスワイプ移動＆⤢ハンドルでサイズ変更できます（−/＋で微調整、自動保存）。
               </div>
+            </div>
+
+            <div class="section">
+              <div class="section-title">
+                <span>技・コンボ検証 (自動 / 手動)</span>
+                <label class="toggle" style="font-size:10px;gap:4px;"><input id="chk-input-hud" type="checkbox" checked /> 入力表示</label>
+              </div>
+              <div class="row">
+                <button type="button" id="btn-mt-run-all" class="btn btn-sm" style="flex:1;">▶ 全技一括テスト</button>
+                <button type="button" id="btn-mt-stop" class="btn secondary btn-sm">■ 停止</button>
+              </div>
+              <div id="mt-summary" class="mt-summary">自動: 0/0 · 手動: 0/0 (2P棒立ち推奨)</div>
+              <div id="mt-list" class="mt-list"></div>
             </div>
 
             <div class="section">
@@ -636,6 +648,15 @@ class Vf1ViewerApp {
               <div id="hud-banner-sub" class="vf-banner-sub">READY...</div>
               <button id="btn-hud-rematch" class="vf-rematch-btn">▶ REMATCH</button>
             </div>
+            <!-- Live Lever & Button Input Monitor (Auto & Manual Verification) -->
+            <div id="input-monitor-hud" class="input-monitor-hud">
+              <span id="im-mode" class="im-badge manual">MANUAL</span>
+              <span id="im-arrow" class="im-arrow">●</span>
+              <span id="im-btn-p" class="im-btn">P</span>
+              <span id="im-btn-k" class="im-btn">K</span>
+              <span id="im-btn-g" class="im-btn">G</span>
+              <span id="im-move" class="im-move">READY</span>
+            </div>
           </div>
 
           <!-- SEGA ASTRO CITY 8-WAY ARCADE STICK & MULTI-TOUCH 3-BUTTON PAD -->
@@ -896,6 +917,15 @@ class Vf1ViewerApp {
     this.el<HTMLSelectElement>('play-ring-select').addEventListener('change', (e) => {
       this.stageRingId = (e.target as HTMLSelectElement).value;
       this.el<HTMLSelectElement>('stage-ring-select').value = this.stageRingId;
+      // Sync stage BGM to the exact V60 ROM BGM slot for this arcade stage!
+      const ringSpec = STAGE_RINGS.find((r) => r.id === this.stageRingId);
+      if (ringSpec) {
+        this.selectedBgmSlot = ringSpec.bgmSlot;
+        const bgmSel = this.el<HTMLSelectElement>('play-bgm-select');
+        if (Array.from(bgmSel.options).some((o) => Number(o.value) === ringSpec.bgmSlot)) {
+          bgmSel.value = String(ringSpec.bgmSlot);
+        }
+      }
       this.enterPlayMode(true);
     });
     const applyQuality = (q: GraphicsQualityPreset, persist = true) => {
@@ -1042,16 +1072,38 @@ class Vf1ViewerApp {
       bgmTracks: this.bgm.tracks.length,
     });
 
+    // Move & Combo Auto/Manual Verification UI bindings
+    this.moveTester.onStatusChange = () => this.renderMoveTesterList();
+    this.el<HTMLInputElement>('chk-input-hud').addEventListener('change', (e) => {
+      this.showInputMonitor = (e.target as HTMLInputElement).checked;
+      this.el('input-monitor-hud').classList.toggle('hidden', !this.showInputMonitor);
+    });
+    this.el('btn-mt-run-all').addEventListener('click', () => {
+      if (!this.isPlayMode) return;
+      // Automatically switch 2P to Standing Dummy so auto-input tests run cleanly without AI interference!
+      this.cpuDifficulty = 'dummy';
+      this.el<HTMLSelectElement>('play-diff-select').value = 'dummy';
+      this.combat.setDifficulty('dummy');
+      this.input.setLocal2P(false);
+      this.moveTester.runAll(this.combat);
+    });
+    this.el('btn-mt-stop').addEventListener('click', () => {
+      this.moveTester.stopAuto();
+    });
+
     // Fixed 60 Hz VF1 combat simulation tick driven by Model1Viewer
     this.viewer.onCombatStep(() => {
       if (!this.isPlayMode) return null;
       const rigs = this.viewer.getRigs();
       const p1FacingRight = this.combat.p2.x >= this.combat.p1.x;
-      const p1In = this.input.sampleP1(p1FacingRight);
+      const autoIn = this.moveTester.produceAutoInput(this.combat);
+      const manualIn = autoIn ? null : this.input.sampleP1(p1FacingRight);
+      const p1In = autoIn ?? manualIn!;
       const p2In =
-        this.cpuDifficulty === 'human' ? this.input.sampleP2(!p1FacingRight) : null;
+        this.cpuDifficulty === 'human' && !autoIn ? this.input.sampleP2(!p1FacingRight) : null;
 
       this.combat.step(p1In, p2In, rigs.p1, rigs.p2);
+      this.moveTester.observeAfterStep(this.combat.p1, manualIn);
 
       // Authentic 1993 VF1 has NO 3D starburst hit sparks — drain queue without rendering sparks
       this.combat.consumeSparks();
@@ -1060,6 +1112,7 @@ class Vf1ViewerApp {
       }
 
       this.renderArcadeHud(this.combat.getHudSnapshot());
+      this.renderInputMonitorHud(p1In, p1FacingRight);
 
       return {
         p1: this.combat.p1,
@@ -1529,7 +1582,8 @@ class Vf1ViewerApp {
       p2Pal,
       ringSpec.pair,
       this.getPalette('vf1-arcade'),
-      false
+      false,
+      ringSpec.id
     );
 
     this.combat.setRingBounds(ringSpec.pair !== null);
@@ -1549,6 +1603,11 @@ class Vf1ViewerApp {
     this.el('play-cmd-list').innerHTML = cmdRows
       .map(([k, v]) => `<span class="ck">${k}</span><span class="cv">${v}</span>`)
       .join('');
+    if (this.moveTester.fighterId !== p1Def.id || this.moveTester.cases.length === 0) {
+      this.moveTester.setFighter(p1Def.id);
+    } else {
+      this.moveTester.stopAuto();
+    }
 
     this.viewer.setPlayMode(true);
     this.lastHudKey = '';
@@ -1577,6 +1636,7 @@ class Vf1ViewerApp {
 
   private exitPlayMode(): void {
     this.isPlayMode = false;
+    this.moveTester.stopAuto();
     this.bgm.stop();
     this.input.setEnabled(false);
     this.el('viewport-wrap').classList.remove('playing');
@@ -1597,7 +1657,100 @@ class Vf1ViewerApp {
     bar.textContent =
       this.cpuDifficulty === 'human'
         ? '1P: WASD + J(P)/K(K)/L(G) · 投げ: J+L / U · 2P: Arrows + N/M/, · 投げ: N+, / .'
-        : 'Move: A/D/W/S · P: J · K: K · G: L · 投げ: P+G (J+L / U) · P+K: I · K+G: O · ダウン攻撃: ↑+P / ↓+P';
+        : 'Move: A/D/W/S · P: J · K: K · G: L · 投げ: P+G (J+L / U) · ↖+K: サマーソルト · ダウン攻撃: ↑+P / ↓+P';
+  }
+
+  private renderMoveTesterList(): void {
+    const listEl = this.el('mt-list');
+    const sumEl = this.el('mt-summary');
+    const cases = this.moveTester.cases;
+    let autoPass = 0;
+    let autoFail = 0;
+    let manPass = 0;
+    for (const c of cases) {
+      const r = this.moveTester.results.get(c.id);
+      if (r?.auto === 'pass') autoPass++;
+      if (r?.auto === 'fail') autoFail++;
+      if (r?.manual) manPass++;
+    }
+    const failTxt = autoFail > 0 ? ` · NG:${autoFail}` : '';
+    sumEl.textContent = `自動: ${autoPass}/${cases.length} PASS${failTxt} · 手動: ${manPass}/${cases.length} OK`;
+
+    listEl.innerHTML = '';
+    for (const c of cases) {
+      const r = this.moveTester.results.get(c.id) ?? { auto: 'idle', manual: false, detail: '' };
+      const row = document.createElement('div');
+      row.className = `mt-row${r.auto === 'running' ? ' running' : ''}`;
+
+      const info = document.createElement('div');
+      info.className = 'mt-info';
+      const title = document.createElement('div');
+      title.className = 'mt-name';
+      title.textContent = c.name;
+      const cmd = document.createElement('div');
+      cmd.className = 'mt-cmd';
+      cmd.textContent = r.detail ? `${c.command} · ${r.detail}` : c.command;
+      info.append(title, cmd);
+
+      const badges = document.createElement('div');
+      badges.className = 'mt-badges';
+
+      const bAuto = document.createElement('span');
+      bAuto.className = `mt-pill ${r.auto}`;
+      bAuto.textContent =
+        r.auto === 'pass' ? '自動✓' : r.auto === 'fail' ? '自動NG' : r.auto === 'running' ? '実行中' : '自動-';
+
+      const bMan = document.createElement('span');
+      bMan.className = `mt-pill ${r.manual ? 'pass' : 'idle'}`;
+      bMan.textContent = c.expectNoThrow ? '仕様' : r.manual ? '手動✓' : '手動-';
+
+      const runBtn = document.createElement('button');
+      runBtn.type = 'button';
+      runBtn.className = 'btn secondary btn-sm mt-run-btn';
+      runBtn.textContent = '▶';
+      runBtn.title = `${c.name} を自動入力テスト`;
+      runBtn.addEventListener('click', () => {
+        if (!this.isPlayMode) return;
+        this.cpuDifficulty = 'dummy';
+        this.el<HTMLSelectElement>('play-diff-select').value = 'dummy';
+        this.combat.setDifficulty('dummy');
+        this.input.setLocal2P(false);
+        this.moveTester.runSingle(c.id, this.combat);
+      });
+
+      badges.append(bAuto, bMan, runBtn);
+      row.append(info, badges);
+      listEl.appendChild(row);
+    }
+  }
+
+  private renderInputMonitorHud(inp: import('./game/combatEngine').FighterInput, facingRight: boolean): void {
+    const hud = this.el('input-monitor-hud');
+    if (!this.showInputMonitor) {
+      hud.classList.add('hidden');
+      return;
+    }
+    hud.classList.remove('hidden');
+    const { arrow } = formatInputGlyphs(inp, facingRight);
+    const pOn = inp.p || inp.pPressed;
+    const kOn = inp.k || inp.kPressed;
+    const gOn = inp.g || inp.gPressed;
+    const mode = this.moveTester.isAutoRunning ? 'AUTO' : 'MANUAL';
+    const moveTxt = this.moveTester.isAutoRunning
+      ? this.moveTester.activeAutoLabel
+      : this.combat.p1.lastMoveLabel || this.combat.p1.state.toUpperCase();
+    const key = `${mode}|${arrow}|${pOn ? 1 : 0}${kOn ? 1 : 0}${gOn ? 1 : 0}|${moveTxt}`;
+    if (key === this.lastInputHudKey) return;
+    this.lastInputHudKey = key;
+
+    const modeEl = this.el('im-mode');
+    modeEl.textContent = mode;
+    modeEl.className = `im-badge ${this.moveTester.isAutoRunning ? 'auto' : 'manual'}`;
+    this.el('im-arrow').textContent = arrow;
+    this.el('im-btn-p').classList.toggle('lit', pOn);
+    this.el('im-btn-k').classList.toggle('lit', kOn);
+    this.el('im-btn-g').classList.toggle('lit', gOn);
+    this.el('im-move').textContent = moveTxt;
   }
 
   private renderArcadeHud(snap: MatchHudSnapshot): void {
@@ -1706,18 +1859,18 @@ class Vf1ViewerApp {
       }
     };
 
-    // 100% NEC V60 Hardware-Exact Per-Fighter Victory Voices (V60 @ 0x1a7b3 slot[5] & 0x1a7e3 slot[3]):
-    const VICTORY_VOICE_BY_FIGHTER: Record<string, [number | null, number | null]> = {
-      akira: [217, 217],      // col 11: 「十年早いんだよ！」
-      'akira-2p': [217, 217],
-      lau: [223, 223],        // col  0: 「ハッハッハッハッハ！」 (V60 0x1a7b3[0])
-      jacky: [220, 220],      // col  1: 「YEAH!!」 (V60 0x1a7b3[1])
-      kage: [253, 252],       // col  2: 「南無ーー！」(0x1a7e3[2]) / 「修行が足りん！」(0x1a7b3[2])
-      wolf: [209, 209],       // col  4: 「アォーーーウ！」 (V60 0x1a7b3[4])
-      dural: [null, null],    // col  5: Silent in VF1 ROM (0x00000000 -> Announcer "YOU WIN!" only)
-      sarah: [236, 236],      // col  6: 「ヤッホー！」 (V60 0x1a7b3[6])
-      pai: [229, 229],        // col  7: 「キャハハハ！」 (V60 0x1a7b3[7])
-      jeffry: [245, 245],     // col  8: 「I WIN!!」 (V60 0x1a7b3[8])
+    // 100% NEC V60 Hardware-Exact Per-Fighter Victory Voices (V60 Rows 4/5/6 @ 0x1a7b3 / 0x1a7e3 / 0x1a813, ear-verified!):
+    const VICTORY_VOICE_BY_FIGHTER: Record<string, [number | null, number | null, number | null]> = {
+      akira: [217, 212, 216],      // col 11: 「十年早いんだよ！」 / 「オラオラオラーッ！」 / 「オリャーッ！」
+      'akira-2p': [217, 212, 216],
+      lau: [223, 223, 223],        // col  0: 「ハッハッハッハッハ！」
+      jacky: [220, 220, 220],      // col  1: 「YEAH!!」
+      kage: [252, 253, 251],       // col  2: 「修行が足りん！」 / 「南無ーー！」 / 「甘い！」
+      wolf: [209, 209, 209],       // col  4: 「アォーーーウ！」
+      dural: [null, null, null],   // col  5: Silent in VF1 ROM (Announcer "YOU WIN!" only)
+      sarah: [236, 236, 236],      // col  6: 「ヤッホー！」
+      pai: [229, 229, 229],        // col  7: 「キャハハハ！」 (※「クンフーが足りないわ」はVF2以降収録)
+      jeffry: [245, 245, 245],     // col  8: 「I WIN!!」
     };
 
     // 100% NEC V60 Hardware-Exact Per-Fighter Kiai Voices (V60 @ 0x1a6f3, 0x1a723, 0x1a753, 0x1a783):
@@ -1756,7 +1909,7 @@ class Vf1ViewerApp {
         //   #1 (165ms) = light jab/punch, #2 (206ms) = medium kick/strike, #3 (283ms) = heavy spin kick / PPPK finisher!
         const tier = ev.whooshTier ?? 'medium';
         const sampleIdx = tier === 'light' ? 1 : tier === 'heavy' ? 3 : 2;
-        const gain = tier === 'light' ? 0.62 : tier === 'heavy' ? 0.82 : 0.72;
+        const gain = tier === 'light' ? 0.44 : tier === 'heavy' ? 0.76 : 0.62;
         triggerChip1(sampleIdx, RATE_REG3_00, gain, 0);
         if (ev.fighterId && Math.random() < (tier === 'heavy' ? 0.65 : 0.45)) {
           triggerFighterKiai(ev.fighterId, 0.66);
@@ -1764,13 +1917,14 @@ class Vf1ViewerApp {
         break;
       }
       case 'hitLight':
-        // Authentic Chip 1 crisp light hit impact (#4)
-        triggerChip1(4, 32000, 0.9, 0);
+        // Authentic Chip 1 crisp VF1 punch smack (#21 + #8 @ native 24 kHz — ear-verified vs muffled #4!)
+        triggerChip1(21, RATE_REG3_00, 0.96, 0);
+        triggerChip1(8, RATE_REG3_00, 0.58, 0);
         break;
       case 'hitHeavy':
-        // Authentic Chip 1 heavy hit impact (#6) + crack (#19)
-        triggerChip1(6, 32000, 0.95, 0);
-        triggerChip1(19, 32000, 0.72, 0);
+        // Authentic Chip 1 heavy hit impact (#6) + sharp crack (#19) @ native 24 kHz
+        triggerChip1(6, RATE_REG3_00, 0.96, 0);
+        triggerChip1(19, RATE_REG3_00, 0.78, 0);
         break;
       case 'guard':
         // Authentic Chip 1 tight guard block thud (#32)
@@ -1816,11 +1970,12 @@ class Vf1ViewerApp {
         triggerChip1(206, RATE_REG3_00, 0.98, 0);
         break;
       case 'victory': {
-        // Authentic Per-Fighter ROM Victory Voice (V60 @ 0x1a7b3 / 0x1a7e3, Reg3=0xF5 -> 15750 Hz!)
+        // Authentic Per-Fighter ROM Victory Voice (V60 Rows 4/5/6 @ 0x1a7b3/0x1a7e3/0x1a813, Reg3=0xF5 -> 15750 Hz!)
         // followed by Announcer "YOU WIN!" (#176, Reg3=0xF6 -> 16500 Hz)!
         const fid = ev.fighterId ?? 'akira';
-        const pair = VICTORY_VOICE_BY_FIGHTER[fid] ?? [217, 217];
-        const voiceIdx = pair[ev.victoryVariant === 1 ? 1 : 0];
+        const trio = VICTORY_VOICE_BY_FIGHTER[fid] ?? [217, 212, 216];
+        const vIdx = ev.victoryVariant === 1 ? 1 : ev.victoryVariant === 2 ? 2 : 0;
+        const voiceIdx = trio[vIdx];
         if (voiceIdx !== null) {
           triggerChip1(voiceIdx, RATE_REG3_F5, 0.98, 0);
           window.setTimeout(() => triggerChip1(176, RATE_REG3_F6, 0.92, 0), 1550);
@@ -1865,7 +2020,8 @@ class Vf1ViewerApp {
       p2Pal,
       ringSpec.pair,
       stagePal,
-      resetCamera
+      resetCamera,
+      ringSpec.id
     );
 
     this.el('arena-kv').innerHTML = `
