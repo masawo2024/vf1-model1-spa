@@ -84,7 +84,7 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     launchY: 0,
     hitstun: 20,
     blockstun: 11,
-    hitstop: 3,
+    hitstop: 2,
     activeLimb: 'wristL',
     reachOffset: 0.26,
     hitRadius: 0.4,
@@ -106,7 +106,7 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     launchY: 0,
     hitstun: 22,
     blockstun: 12,
-    hitstop: 4,
+    hitstop: 2,
     activeLimb: 'wristR',
     reachOffset: 0.28,
     hitRadius: 0.42,
@@ -833,6 +833,8 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     pk: [23, 7, 8, 0],
     k: [25, 8, 10, 0],
     fk: [25, 8, 10, 0],
+    lowDown: [25, 8, 17, 0],
+    pounce: [36, 14, 24, 0],
   },
   pai: {
     p1: [15, 4, 5, 5],
@@ -844,6 +846,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     pppkLow: [38, 10, 11, 0],
     k: [24, 7, 9, 0],
     fk: [24, 7, 9, 0],
+    lowDown: [25, 9, 12, 0],
   },
   lau: {
     p1: [16, 5, 6, 6],
@@ -915,6 +918,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     pppk: [33, 9, 10, 0],
     k: [25, 8, 10, 0],
     fk: [25, 8, 10, 0],
+    lowDown: [25, 9, 12, 0],
   },
 };
 

@@ -116,6 +116,8 @@ export interface FighterV60MotionTable {
   throwDef: MotionRef;
   throwMeta: PairedThrowMeta;
   pounce: MotionRef;
+  /** Authentic V60 Cmd[22] (0x12 0x48 flag) standing down attack (↓+P vs downed foe) */
+  lowDown?: MotionRef;
   victoryA: MotionRef;
   victoryB: MotionRef;
 }
@@ -146,10 +148,10 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     ppk: { bank: 1, id: 5 },         // k=24  (25f) Spin Kick
     cp: { bank: 1, id: 6 },          // k=26  (14f) Low Punch
     ck: { bank: 1, id: 7 },          // k=28  (25f) Low Sweep
-    bp: { bank: 2, id: 503 },        // Cmd[22] (25f) 鉄山靠 Tetsuzanko!
+    bp: { bank: 2, id: 4 },          // Cmd[28] (30f) 鉄山靠 Tetsuzanko!
     bk: { bank: 2, id: 454 },        // Cmd[31] (41f) 連環腿 Renkantai Kick!
     dashP: { bank: 1, id: 240 },     // Cmd[9]  (18f) 躍歩頂肘 Yakuho Chochu!
-    sigPK: { bank: 2, id: 4 },       // Cmd[28] (27f) 崩撃雲身双虎掌 Soukosho!
+    sigPK: { bank: 2, id: 37 },      // Cmd[6]  (35f) 崩撃雲身双虎掌 Soukosho!
     sigKG: { bank: 1, id: 86 },      // k=94    (28f) 提膝弾腿 Teishitsu Dantai!
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Kick Finisher
     kk: { bank: 1, id: 3 },          // k=109   (25f) Kick
@@ -166,7 +168,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
       atkEndsGrounded: false,
       damage: 38,
     },
-    pounce: { bank: 2, id: 196 },    // k=130   (33f) 震脚追い討ち Down Attack!
+    pounce: { bank: 2, id: 196 },    // k=130   (36f) 震脚2連追い討ち Down Attack!
+    lowDown: { bank: 2, id: 503 },   // Cmd[22] (25f, 0x12 0x48 flag) 2連下段追い討ちパンチ!
     victoryA: { bank: 1, id: 90 },   // k=118   (89f) Akira Victory A ("十年早いんだよ！")
     victoryB: { bank: 2, id: 56 },   // k=119   (97f) Akira Victory B
   },
@@ -198,6 +201,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     throwDef: { bank: 2, id: 7 },    // Paired victim motion (V60 u16@13 = vid 249)
     throwMeta: { total30: 60, slam30: 37, atkEnd: [0.10, 0.00], defEnd: [-1.00, 0.20], defEndKdYawOffset: -0.782, atkEndsGrounded: false, damage: 34 },
     pounce: { bank: 2, id: 246 },    // k=130   (41f) 燕青追い討ち Down Attack!
+    lowDown: { bank: 2, id: 595 },   // Cmd[22] (25f, 0x12 0x48 flag) 燕青下段追い討ち!
     victoryA: { bank: 2, id: 60 },   // k=118   (73f) Pai Victory A ("キャハハハ！")
     victoryB: { bank: 2, id: 109 },  // k=119   (65f) Pai Victory B
   },
@@ -412,6 +416,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     throwDef: { bank: 2, id: 208 },  // Paired victim motion (V60 u16@13 = vid 450)
     throwMeta: { total30: 70, slam30: 57, atkEnd: [0.25, 1.00], defEnd: [0.00, -0.20], defEndKdYawOffset: -3.142, atkEndsGrounded: true, damage: 42 },
     pounce: { bank: 2, id: 197 },    // k=130   (65f) Chrome Down Attack!
+    lowDown: { bank: 2, id: 595 },   // Cmd[22] (25f, 0x12 0x48 flag) Chrome Low Down Attack!
     victoryA: { bank: 1, id: 90 },   // k=118   (89f) Dural Victory A
     victoryB: { bank: 1, id: 90 },   // k=119   (89f) Dural Victory B
   },
@@ -562,15 +567,14 @@ function selectRomClip(
         };
       }
       else if (moveId === 'pounce') clip = getMotion(catalog, tbl.pounce) ?? b1.get(15);
-      else if (moveId === 'lowDown') clip = getMotion(catalog, tbl.cp);
+      else if (moveId === 'lowDown') clip = getMotion(catalog, tbl.lowDown ?? tbl.cp);
       else if (moveId === 'jp') clip = b1.get(VF1_BANK1_MOTIONS.jp);
       else if (moveId === 'jk') clip = b1.get(VF1_BANK1_MOTIONS.jk);
 
       clip = clip ?? getMotion(catalog, tbl.p1) ?? b1.get(VF1_BANK1_MOTIONS.p1);
-      // Play authentic Sega AM2 attack & combo clips at 1:1 NATIVE 30Hz speed (0.5 ROM frames per 60Hz tick)
-      // instead of squashing 37-40f combo finishers into 200% fast-forward!
+      // Play authentic Sega AM2 attack, combo & down-attack clips at 1:1 NATIVE 30Hz speed (0.5 ROM frames per 60Hz tick)
       const frameFloat = clip
-        ? spec.isAir || spec.isPounce
+        ? spec.isAir
           ? Math.min(1, f.moveFrame / totalSimFrames) * (clip.frameCount - 1)
           : Math.min(clip.frameCount - 1, f.moveFrame * 0.5)
         : 0;
@@ -816,9 +820,9 @@ export function applyCombatRigPose(
     : isAtomicThrowHandoff
       ? 1.0
       : f.state === 'attack'
-        ? f.moveFrame <= 2
-          ? 0.65
-          : 0.94
+        ? f.moveFrame <= 1
+          ? 0.82
+          : 0.95
         : f.state === 'hitstun'
           ? 0.65
           : 0.36;

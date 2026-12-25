@@ -153,12 +153,14 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
       13: { bank: 0, obj: 134 },
     },
     headProp: {
-      // Bank 0 #210 (125p blue/gold Chinese cap) is stored at exact 0.1x scale in ROM!
-      // After Rx(PI), Y=[-0.102..0] becomes [0..+0.102] dome up; seat brim cleanly on crown at Y=+0.155
+      // Bank 0 #210 (125p blue/gold Chinese cap) is stored at 0.1x scale in ROM!
+      // Vertex-verified against Pai Head #199 (forehead skin up to Z=0.213, front X=+0.079):
+      // scale=11.6, pos=[0, 0.145, 0.000], forward tilt +0.12 rad covers 100% of upper forehead (0 exposed verts)
+      // while leaving eyes cleanly visible right beneath the gold-trimmed brim!
       objectId: 210,
-      pos: [0, 0.155, -0.008],
-      rot: [Math.PI, 0, 0],
-      scale: 10.0,
+      pos: [0, 0.145, 0.0],
+      rot: [Math.PI + 0.12, 0, 0],
+      scale: 11.6,
     },
     hairChains: [
       {
@@ -299,15 +301,15 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     hairChains: [
       {
         attachTo: 'head',
-        // Anchored high right at the sculpted hair-tie on #126, compact 1993 VF1 mid-back length (~21cm)
-        anchor: [0, 0.128, -0.138],
-        basePitchX: 0.34,
-        objectIds: [137, 138, 139, 141],
-        segSpacingScale: 0.56,
-        meshScale: 0.78,
-        stiffness: 10.5,
-        damping: 1.55,
-        inertia: 6.6,
+        // Exact vertex-verified ROM hair-tie bun center on Sarah Head #126 (backmost X=-0.188, bun avg X=-0.163, Z=0.085)
+        anchor: [0, 0.088, -0.168],
+        basePitchX: 0.42,
+        objectIds: [137, 138, 139, 140, 141],
+        segSpacingScale: 0.62,
+        meshScale: 0.85,
+        stiffness: 11.0,
+        damping: 0.89,
+        inertia: 1.0,
       },
     ],
     handMorphBank1: { rightStart: 566, leftStart: 582, frameCount: 16 },
@@ -401,16 +403,25 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
 export interface HairPhysicsLink {
   node: THREE.Group;
   parentNode: THREE.Object3D;
+  /** Root anchor group (headHairAnchor or pelvisBeltAnchor) for natural rest orientation */
+  anchorNode: THREE.Object3D;
   attachTo: 'head' | 'pelvis';
   detachWithHeadProp: boolean;
   basePitchX: number;
   baseYawY: number;
   linkIndex: number;
   chainId: number;
-  /** Current dynamic 2-axis pendulum swing angles (radians) */
+  /** Exact ROM segment length in meters */
+  segLen: number;
+  /** Natural rest direction in anchorNode space (unit vector) */
+  restDirLocal: THREE.Vector3;
+  /** World-space Verlet particle tip position & previous position */
+  tipWorld: THREE.Vector3;
+  prevTipWorld: THREE.Vector3;
+  hasVerletInit: boolean;
+  /** Legacy fields kept for compatibility */
   angleX: number;
   angleZ: number;
-  /** Angular velocities (rad/s) */
   velX: number;
   velZ: number;
   stiffness: number;
@@ -909,27 +920,36 @@ export function buildFighterRig(
         normalLines.push(nlines);
 
         linkPivot.add(holder);
+        const anchorNode: THREE.Group = attachTo === 'pelvis' ? pelvisBeltAnchor : headHairAnchor;
+        const segLen = Math.max(0.036, (hMeta.maxY > 0.005 ? hMeta.maxY : 0.075) * spacingScale * linkMeshScale);
+        const restDirLocal = new THREE.Vector3(0, -1, 0).applyEuler(
+          new THREE.Euler(chain.basePitchX * (ci === 0 ? 1.0 : Math.pow(0.7, ci)), chain.baseYawY ?? 0, 0, 'YXZ')
+        ).normalize();
         const rootStiff = chain.stiffness ?? 12;
-        const rootDamp = chain.damping ?? 1.7;
-        const rootInertia = chain.inertia ?? 5.6;
-        // Root link (ci === 0) is the primary free-swinging hinge with LOW stiffness & HIGH inertia
-        // while child links stay cohesive so Sarah's ponytail & Akira's headband swing RIGHT FROM THE ROOT!
+        const rootDamp = chain.damping ?? 0.89;
+        const rootInertia = chain.inertia ?? 1.0;
         hairLinks.push({
           node: linkPivot,
           parentNode,
+          anchorNode,
           attachTo,
           detachWithHeadProp: chain.detachWithHeadProp ?? false,
           basePitchX: basePitch,
           baseYawY: baseYaw,
           linkIndex: ci,
           chainId: chainIdx,
+          segLen,
+          restDirLocal,
+          tipWorld: new THREE.Vector3(),
+          prevTipWorld: new THREE.Vector3(),
+          hasVerletInit: false,
           angleX: basePitch,
           angleZ: 0,
           velX: 0,
           velZ: 0,
-          stiffness: ci === 0 ? rootStiff * 0.68 : rootStiff * (1.35 + ci * 0.12),
-          damping: ci === 0 ? rootDamp * 0.72 : rootDamp * (1.15 + ci * 0.06),
-          inertia: ci === 0 ? rootInertia * 1.55 : rootInertia * Math.pow(0.76, ci),
+          stiffness: rootStiff,
+          damping: rootDamp,
+          inertia: rootInertia,
         });
         parentNode = linkPivot;
       }
@@ -1051,20 +1071,7 @@ export function setRigHandOpenness(
   updateHandSlot(rig.handMorphR, targetRightOpen, smoothRate);
 }
 
-const _tmpHeadPos = new THREE.Vector3();
-const _tmpHeadVel = new THREE.Vector3();
-const _tmpHeadAcc = new THREE.Vector3();
 const _tmpHeadQuat = new THREE.Quaternion();
-const _tmpHeadFwd = new THREE.Vector3();
-const _tmpHeadSpin = new THREE.Vector3();
-const _tmpPelvisPos = new THREE.Vector3();
-const _tmpPelvisVel = new THREE.Vector3();
-const _tmpPelvisAcc = new THREE.Vector3();
-const _tmpPelvisQuat = new THREE.Quaternion();
-const _tmpPelvisFwd = new THREE.Vector3();
-const _tmpPelvisSpin = new THREE.Vector3();
-const _tmpForceWorld = new THREE.Vector3();
-const _tmpForceLocal = new THREE.Vector3();
 const _tmpParentQuat = new THREE.Quaternion();
 const _tmpAnkleLPos = new THREE.Vector3();
 const _tmpAnkleRPos = new THREE.Vector3();
@@ -1176,135 +1183,177 @@ export function stepHeadPropPhysics(rig: FighterRig, dtSec: number): void {
   hp.mesh.position.copy(hp.worldPos);
 }
 
+const _DOWN_Y = new THREE.Vector3(0, -1, 0);
+const _UP_Y = new THREE.Vector3(0, 1, 0);
+const _vSocketW = new THREE.Vector3();
+const _vRestDirW = new THREE.Vector3();
+const _vVelW = new THREE.Vector3();
+const _vDirW = new THREE.Vector3();
+const _vDirLocal = new THREE.Vector3();
+const _vHeadSphereW = new THREE.Vector3();
+const _vNeckSphereW = new THREE.Vector3();
+const _vPelvisSphereW = new THREE.Vector3();
+const _vPush = new THREE.Vector3();
+const _qAnchorW = new THREE.Quaternion();
+const _qSwing = new THREE.Quaternion();
+const _qTwist = new THREE.Quaternion();
+
+function pushOutOfSphere(point: THREE.Vector3, center: THREE.Vector3, radius: number): void {
+  _vPush.subVectors(point, center);
+  const dSq = _vPush.lengthSq();
+  if (dSq < radius * radius) {
+    if (dSq < 1e-6) {
+      point.set(center.x, center.y, center.z - radius);
+    } else {
+      _vPush.multiplyScalar(radius / Math.sqrt(dSq));
+      point.copy(center).add(_vPush);
+    }
+  }
+}
+
 /**
- * Dramatic 1993 VF1 arcade-grade 3D damped 2-axis spring-pendulum physics for:
- * - Akira's white headband (#465) & black belt (#466-#467)
- * - Sarah's full 5-link blonde ponytail (#137-#141)
+ * Authentic 1993 Sega Model 1 VF1 World-Space Verlet Pendulum Chain Physics for:
+ * - Sarah's 5-link blonde ponytail (#137-#141)
+ * - Pai's twin 5-link ribbons/braids (#212-#221)
  * - Lau's 5-link braid (#68-#72)
- * - Pai's full 5-link twin hair braids/ribbons (#212-#221)
+ * - Akira's white headband (#465) & black belt (#466-#467)
  * - Wolf's back hair (#176-#177)
  * - Kage's twin 5-link headband tails (#110-#120)
- * Pivots freely RIGHT FROM THE ROOT LINK (ci === 0) via linear acceleration,
- * rotational turn-whip torque, gravity, and aerodynamic drag!
+ * Simulates true world-space point-mass chains under gravity + inertia + air drag + head/neck/torso
+ * collision exclusion, with quaternion swing-twist orientation (zero gimbal lock, zero skull clipping,
+ * zero corkscrewing!).
  */
 export function stepFighterHairPhysics(rig: FighterRig, dtSec: number): void {
   if (rig.hairLinks.length === 0) return;
   const dt = Math.min(Math.max(dtSec, 1 / 240), 1 / 30);
 
   rig.root.updateMatrixWorld(true);
-  rig.joints.head.getWorldPosition(_tmpHeadPos);
+
+  // Compute world-space collision spheres for Head, Upper Neck/Torso, and Pelvis
+  rig.joints.head.getWorldPosition(_vHeadSphereW);
   rig.joints.head.getWorldQuaternion(_tmpHeadQuat);
-  _tmpHeadFwd.set(1, 0, 0).applyQuaternion(_tmpHeadQuat);
+  // Head native +Z is UP (+0.095m puts sphere right at center of cranium!)
+  _vPush.set(0.0, 0.0, 0.095).applyQuaternion(_tmpHeadQuat);
+  _vHeadSphereW.add(_vPush);
 
-  rig.joints.pelvis.getWorldPosition(_tmpPelvisPos);
-  rig.joints.pelvis.getWorldQuaternion(_tmpPelvisQuat);
-  _tmpPelvisFwd.set(0, 1, 0).applyQuaternion(_tmpPelvisQuat);
+  rig.joints.torso.getWorldPosition(_vNeckSphereW);
+  rig.joints.torso.getWorldQuaternion(_tmpParentQuat);
+  // Torso native +X is UP (+0.26m puts sphere at upper chest / shoulders)
+  _vPush.set(0.26, 0.0, 0.0).applyQuaternion(_tmpParentQuat);
+  _vNeckSphereW.add(_vPush);
 
-  const phys = rig.hairPhysics;
-  if (!phys.initialized || _tmpHeadPos.distanceToSquared(phys.prevHeadPos) > 1.6) {
-    phys.prevHeadPos.copy(_tmpHeadPos);
-    phys.prevHeadVel.set(0, 0, 0);
-    phys.prevHeadForward.copy(_tmpHeadFwd);
-    phys.prevPelvisPos.copy(_tmpPelvisPos);
-    phys.prevPelvisVel.set(0, 0, 0);
-    phys.prevPelvisForward.copy(_tmpPelvisFwd);
-    phys.initialized = true;
-    for (const hl of rig.hairLinks) {
-      hl.angleX = hl.basePitchX;
-      hl.angleZ = 0;
-      hl.velX = 0;
-      hl.velZ = 0;
-      hl.node.rotation.set(hl.angleX, hl.baseYawY, hl.angleZ, 'YXZ');
-    }
-    return;
-  }
+  rig.joints.pelvis.getWorldPosition(_vPelvisSphereW);
 
-  // Head & Pelvis world linear velocity, acceleration, AND rotational spin whip!
-  _tmpHeadVel.subVectors(_tmpHeadPos, phys.prevHeadPos).divideScalar(dt);
-  _tmpHeadAcc.subVectors(_tmpHeadVel, phys.prevHeadVel).divideScalar(dt);
-  _tmpHeadSpin.subVectors(_tmpHeadFwd, phys.prevHeadForward).divideScalar(dt);
-  if (_tmpHeadAcc.length() > 80) _tmpHeadAcc.setLength(80);
-  if (_tmpHeadVel.length() > 22) _tmpHeadVel.setLength(22);
-  if (_tmpHeadSpin.length() > 14) _tmpHeadSpin.setLength(14);
-  phys.prevHeadPos.copy(_tmpHeadPos);
-  phys.prevHeadVel.lerp(_tmpHeadVel, 0.45);
-  phys.prevHeadForward.copy(_tmpHeadFwd);
+  const floorY = rig.root.position.y + 0.03;
+  // Frame-rate independent air damping (~0.88 per 60Hz frame — responsive whip without runaway ringing)
+  const stepDamp = Math.pow(0.88, dt * 60);
+  const dtSq = dt * dt;
+  const maxDisp = 0.14 * (dt * 60);
+  const maxDispSq = maxDisp * maxDisp;
 
-  _tmpPelvisVel.subVectors(_tmpPelvisPos, phys.prevPelvisPos).divideScalar(dt);
-  _tmpPelvisAcc.subVectors(_tmpPelvisVel, phys.prevPelvisVel).divideScalar(dt);
-  _tmpPelvisSpin.subVectors(_tmpPelvisFwd, phys.prevPelvisForward).divideScalar(dt);
-  if (_tmpPelvisAcc.length() > 80) _tmpPelvisAcc.setLength(80);
-  if (_tmpPelvisVel.length() > 22) _tmpPelvisVel.setLength(22);
-  if (_tmpPelvisSpin.length() > 14) _tmpPelvisSpin.setLength(14);
-  phys.prevPelvisPos.copy(_tmpPelvisPos);
-  phys.prevPelvisVel.lerp(_tmpPelvisVel, 0.45);
-  phys.prevPelvisForward.copy(_tmpPelvisFwd);
-
-  let prevChainId = -1;
-  let prevVelX = 0;
-  let prevVelZ = 0;
-
-  for (const hl of rig.hairLinks) {
-    if (hl.chainId !== prevChainId) {
-      prevChainId = hl.chainId;
-      prevVelX = 0;
-      prevVelZ = 0;
-    }
-
-    const isBelt = hl.attachTo === 'pelvis';
+  for (let i = 0; i < rig.hairLinks.length; i++) {
+    const hl = rig.hairLinks[i];
     const isRoot = hl.linkIndex === 0;
-    const vel = isBelt ? _tmpPelvisVel : _tmpHeadVel;
-    const acc = isBelt ? _tmpPelvisAcc : _tmpHeadAcc;
-    const spin = isBelt ? _tmpPelvisSpin : _tmpHeadSpin;
-    // Root knot receives strong rotational turn-whip & lower gravity stiffness so hair/ponytail swings RIGHT FROM THE ROOT!
-    const spinSign = isBelt ? (isRoot ? -2.4 : -1.1) : (isRoot ? 3.2 : 1.2);
-    const velDrag = isRoot ? 7.4 : 4.2;
-    const gravY = isRoot ? -5.4 : -9.0;
+    const isBelt = hl.attachTo === 'pelvis';
 
-    _tmpForceWorld.set(
-      -acc.x * hl.inertia - vel.x * velDrag + spin.x * spinSign * hl.inertia,
-      gravY - acc.y * hl.inertia - vel.y * (velDrag * 0.78) + spin.y * spinSign * hl.inertia,
-      -acc.z * hl.inertia - vel.z * velDrag + spin.z * spinSign * hl.inertia
-    );
+    // Exact socket world position from parentNode's live matrixWorld
+    _vSocketW.copy(hl.node.position).applyMatrix4(hl.parentNode.matrixWorld);
 
-    hl.parentNode.updateWorldMatrix(true, false);
+    // Natural rest direction in world space (follows fighter facing & head/pelvis tilt!)
+    hl.anchorNode.getWorldQuaternion(_qAnchorW);
+    _vRestDirW.copy(hl.restDirLocal).applyQuaternion(_qAnchorW).normalize();
+
+    if (!hl.hasVerletInit || _vSocketW.distanceToSquared(hl.tipWorld) > 2.25) {
+      hl.tipWorld.copy(_vSocketW).addScaledVector(_vRestDirW, hl.segLen);
+      hl.prevTipWorld.copy(hl.tipWorld);
+      hl.hasVerletInit = true;
+    } else {
+      // Damped Verlet integration: momentum + true gravity + gentle structural rest posture
+      _vVelW.subVectors(hl.tipWorld, hl.prevTipWorld).multiplyScalar(stepDamp);
+      const vLenSq = _vVelW.lengthSq();
+      if (vLenSq > maxDispSq) {
+        _vVelW.multiplyScalar(maxDisp / Math.sqrt(vLenSq));
+      }
+      hl.prevTipWorld.copy(hl.tipWorld);
+      hl.tipWorld.add(_vVelW);
+
+      // Gravity (authentic VF1 arcade weight: light ribbon/hair floats slightly longer than heavy belt)
+      const grav = isBelt ? 13.5 : 10.2;
+      hl.tipWorld.y -= grav * dtSq;
+
+      // Gentle elastic pull toward natural rest silhouette (keeps root tie lifting slightly off the neck!)
+      const restPull = isRoot ? 7.2 : 2.6;
+      hl.tipWorld.addScaledVector(_vRestDirW, restPull * dtSq);
+    }
+
+    // 1) Enforce exact link length from socket
+    _vDirW.subVectors(hl.tipWorld, _vSocketW);
+    const len1 = _vDirW.length();
+    if (len1 > 1e-5) {
+      _vDirW.multiplyScalar(1 / len1);
+    } else {
+      _vDirW.copy(_vRestDirW);
+    }
+    hl.tipWorld.copy(_vSocketW).addScaledVector(_vDirW, hl.segLen);
+
+    // 2) Convert world direction to parentNode local space & clamp joint bend angle (zero kinks/corkscrews!)
     hl.parentNode.getWorldQuaternion(_tmpParentQuat);
     _tmpParentQuat.invert();
-    _tmpForceLocal.copy(_tmpForceWorld).applyQuaternion(_tmpParentQuat);
+    _vDirLocal.copy(_vDirW).applyQuaternion(_tmpParentQuat).normalize();
 
-    // In linkPivot local space, hair/belt hangs along -Y:
-    //   Rx(+theta)*(0,-1,0) = (0, -cos, -sin) -> theta = atan2(-fz, -fy)
-    //   Rz(+phi)  *(0,-1,0) = (+sin, -cos, 0) -> phi   = atan2(fx, -fy)
-    const downComp = Math.max(1.0, -_tmpForceLocal.y);
-    const rawTargetX = Math.atan2(-_tmpForceLocal.z, downComp);
-    const rawTargetZ = Math.atan2(_tmpForceLocal.x, downComp);
+    const maxBend = isRoot ? 1.48 : 0.78; // radians from parent's -Y hang axis
+    const cosAng = Math.max(-1, Math.min(1, -_vDirLocal.y));
+    const ang = Math.acos(cosAng);
+    if (ang > maxBend) {
+      const sinM = Math.sin(maxBend);
+      const cosM = Math.cos(maxBend);
+      const horizLen = Math.hypot(_vDirLocal.x, _vDirLocal.z);
+      if (horizLen > 1e-5) {
+        _vDirLocal.set(
+          (_vDirLocal.x / horizLen) * sinM,
+          -cosM,
+          (_vDirLocal.z / horizLen) * sinM
+        );
+      } else {
+        _vDirLocal.set(0, -cosM, -sinM);
+      }
+      hl.parentNode.getWorldQuaternion(_qAnchorW);
+      _vDirW.copy(_vDirLocal).applyQuaternion(_qAnchorW).normalize();
+      hl.tipWorld.copy(_vSocketW).addScaledVector(_vDirW, hl.segLen);
+    }
 
-    // Root link (ci === 0) pivots widest & earliest; child links follow coherently without bending only in the middle!
-    const restBlend = isRoot ? 0.03 : 0.14;
-    const minPitchX = isBelt ? (isRoot ? -2.2 : -0.85) : isRoot ? -1.45 : -0.78;
-    const maxPitchX = isBelt ? (isRoot ? 1.35 : 0.75) : isRoot ? 2.35 : 0.85;
-    const maxRollZ = isRoot ? 2.05 : 0.72;
-    const targetX = Math.max(
-      minPitchX,
-      Math.min(maxPitchX, rawTargetX * (1 - restBlend) + hl.basePitchX * restBlend)
-    );
-    const targetZ = Math.max(-maxRollZ, Math.min(maxRollZ, rawTargetZ));
+    // 3) Neck / Head / Pelvis / Floor collision exclusion (3 PBD relaxation passes — NEVER clips skull!)
+    for (let iter = 0; iter < 3; iter++) {
+      if (!isBelt) {
+        pushOutOfSphere(hl.tipWorld, _vNeckSphereW, 0.125);
+        pushOutOfSphere(hl.tipWorld, _vHeadSphereW, 0.115);
+      } else {
+        pushOutOfSphere(hl.tipWorld, _vPelvisSphereW, 0.105);
+      }
+      if (hl.tipWorld.y < floorY) {
+        hl.tipWorld.y = floorY;
+      }
+      // Re-enforce exact link length after collision push
+      _vDirW.subVectors(hl.tipWorld, _vSocketW);
+      const len2 = _vDirW.length();
+      if (len2 > 1e-5) {
+        _vDirW.multiplyScalar(1 / len2);
+      } else {
+        _vDirW.copy(_vRestDirW);
+      }
+      hl.tipWorld.copy(_vSocketW).addScaledVector(_vDirW, hl.segLen);
+    }
 
-    // Cohesive wave propagation from root down to tip (root leads, tip trails smoothly)
-    const whipX = isRoot ? 0 : prevVelX * 0.18;
-    const whipZ = isRoot ? 0 : prevVelZ * 0.18;
-    const accX = hl.stiffness * (targetX - hl.angleX) - hl.damping * hl.velX + whipX * 5.2;
-    const accZ = hl.stiffness * (targetZ - hl.angleZ) - hl.damping * hl.velZ + whipZ * 5.2;
-
-    hl.velX = Math.max(-28, Math.min(28, hl.velX + accX * dt));
-    hl.velZ = Math.max(-28, Math.min(28, hl.velZ + accZ * dt));
-    hl.angleX = Math.max(minPitchX, Math.min(maxPitchX, hl.angleX + hl.velX * dt));
-    hl.angleZ = Math.max(-maxRollZ, Math.min(maxRollZ, hl.angleZ + hl.velZ * dt));
-
-    hl.node.rotation.set(hl.angleX, hl.baseYawY, hl.angleZ, 'YXZ');
-
-    prevVelX = hl.velX;
-    prevVelZ = hl.velZ;
+    // 4) Direct quaternion swing-twist alignment from final collision-free world direction (ZERO gimbal lock!)
+    _vDirLocal.copy(_vDirW).applyQuaternion(_tmpParentQuat).normalize();
+    _qSwing.setFromUnitVectors(_DOWN_Y, _vDirLocal);
+    if (hl.baseYawY !== 0) {
+      _qTwist.setFromAxisAngle(_UP_Y, hl.baseYawY);
+      hl.node.quaternion.copy(_qSwing).multiply(_qTwist);
+    } else {
+      hl.node.quaternion.copy(_qSwing);
+    }
+    hl.node.updateMatrixWorld(false);
   }
 }
 

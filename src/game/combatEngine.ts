@@ -10,7 +10,6 @@ import {
   getFighterComboNext,
   getFighterMoveLabel,
   getFighterMoveTiming,
-  getMoveTotalFrames,
   VF1_MOVES,
   type MoveId,
 } from './moves';
@@ -113,6 +112,8 @@ export interface FighterState extends PoseInputState {
   moveId: MoveId | null;
   moveFrame: number;
   moveHasHit: boolean;
+  /** Number of hits landed during the current attack (supports Akira's 2-hit ROM down attacks!) */
+  moveHitCount: number;
   bufferedChain: MoveId | null;
   stunFrames: number;
   hitstunLow: boolean;
@@ -208,6 +209,7 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     moveId: null,
     moveFrame: 0,
     moveHasHit: false,
+    moveHitCount: 0,
     bufferedChain: null,
     stunFrames: 0,
     hitstunLow: false,
@@ -322,6 +324,7 @@ export class Vf1CombatEngine {
       f.moveId = null;
       f.moveFrame = 0;
       f.moveHasHit = false;
+      f.moveHitCount = 0;
       f.bufferedChain = null;
       f.stunFrames = 0;
       f.hitstunLow = false;
@@ -402,7 +405,23 @@ export class Vf1CombatEngine {
     if (this.calloutTimerP2 > 0 && --this.calloutTimerP2 === 0) this.calloutP2 = '';
 
     // Impact Hitstop freeze (only during active fighting, NEVER on K.O. / round_end!)
+    // CRITICAL: Still buffer combo P/K presses during hitstop so rhythm inputs (e.g. Pai P-P-P-K)
+    // are NEVER dropped or delayed right before the combo finisher!
     if (this.phase === 'fighting' && this.hitstopFrames > 0) {
+      const bufferDuringHitstop = (f: FighterState, inp: FighterInput | null) => {
+        if (!inp || f.state !== 'attack' || !f.moveId) return;
+        if (inp.pPressed) {
+          const nextP = getFighterComboNext(f.fighterId, f.moveId, 'p', { down: inp.down, back: inp.back });
+          if (nextP) f.bufferedChain = nextP;
+        } else if (inp.kPressed) {
+          const nextK = getFighterComboNext(f.fighterId, f.moveId, 'k', { down: inp.down, back: inp.back });
+          if (nextK) f.bufferedChain = nextK;
+        }
+      };
+      bufferDuringHitstop(this.p1, p1Input);
+      if (this.difficulty === 'human') {
+        bufferDuringHitstop(this.p2, p2HumanInput);
+      }
       this.hitstopFrames--;
       return;
     }
@@ -578,8 +597,8 @@ export class Vf1CombatEngine {
         }
       } else if (f.state === 'attack' && f.moveId) {
         f.moveFrame++;
-        const spec = VF1_MOVES[f.moveId];
-        if (f.moveFrame >= getMoveTotalFrames(spec)) {
+        const timing = getFighterMoveTiming(f.fighterId, f.moveId);
+        if (f.moveFrame >= timing.total60) {
           f.state = 'jump';
           f.moveId = null;
           f.stateFrame = 0;
@@ -613,6 +632,10 @@ export class Vf1CombatEngine {
           f.juggleCount = 0;
           this.cameraShake = Math.max(this.cameraShake, 0.06);
           this.sfxQueue.push({ kind: 'hitLight' });
+        } else if (f.state === 'attack' && f.moveId === 'pounce') {
+          // Keep pounce attack alive through its grounded landing / 2nd hit / recovery frames!
+          f.vx = 0;
+          f.vz = 0;
         } else {
           f.state = 'idle';
           f.moveId = null;
@@ -976,6 +999,7 @@ export class Vf1CombatEngine {
     f.moveId = moveId;
     f.moveFrame = 0;
     f.moveHasHit = false;
+    f.moveHitCount = 0;
     f.bufferedChain = null;
     f.lastMoveLabel = getFighterMoveLabel(f.fighterId, moveId);
     const spec = VF1_MOVES[moveId];
@@ -990,9 +1014,10 @@ export class Vf1CombatEngine {
     this.startAttack(f, 'pounce');
     const dx = opp.x - f.x;
     const dz = opp.z - f.z;
+    // Match ballistic air time (2*vy/|g| ≈ 0.44s ≈ 26-27f) to horizontal travel so attacker lands right on the downed opponent!
     const flightTime = 0.44;
-    f.vy = 5.4;
-    f.y = 0.08;
+    f.vy = 3.26;
+    f.y = 0.06;
     f.vx = Math.max(-5.5, Math.min(5.5, dx / flightTime));
     f.vz = Math.max(-5.5, Math.min(5.5, dz / flightTime));
     f.facingYaw = Math.atan2(dx, dz);
@@ -1074,25 +1099,55 @@ export class Vf1CombatEngine {
     }
 
     // Handle VF1 Down Attacks (Pounce / Ground Strike) against knocked-down opponents!
+    // Authentic ROM 2-Hit Down Attack for Akira (B2#503 ↓+P: f18 + f30; B2#196 ↑+P: f30 + f44)!
     if (def.state === 'knockdown') {
-      if (!spec.hitsDowned || def.downHitTaken) return;
-      const distDown = Math.hypot(def.x - att.x, def.z - att.z);
-      const maxDownReach = spec.isPounce ? 1.15 : 1.55;
-      if (distDown > maxDownReach || (spec.isPounce && att.y > 0.72)) return;
+      if (!spec.hitsDowned) return;
+      const isAkira2Hit =
+        att.fighterId.startsWith('akira') &&
+        (att.moveId === 'lowDown' || att.moveId === 'pounce');
+      const maxDownHits = isAkira2Hit ? 2 : 1;
+      if (att.moveHitCount >= maxDownHits) return;
+      if (!isAkira2Hit && def.downHitTaken) return;
+      if (isAkira2Hit && att.moveHitCount === 0 && def.downHitTaken) return;
 
-      att.moveHasHit = true;
+      // For Akira's 2-hit down attacks, fire Hit 1 on the left downward strike and Hit 2 on the right downward strike!
+      if (isAkira2Hit) {
+        const hit1Frame = att.moveId === 'lowDown' ? 17 : 28;
+        const hit2Frame = att.moveId === 'lowDown' ? 29 : 42;
+        if (att.moveHitCount === 0 && att.moveFrame < hit1Frame) return;
+        if (att.moveHitCount === 1 && att.moveFrame < hit2Frame) return;
+      }
+
+      const distDown = Math.hypot(def.x - att.x, def.z - att.z);
+      const maxDownReach = spec.isPounce ? 1.35 : 1.7;
+      if (distDown > maxDownReach || (spec.isPounce && att.y > 0.78)) return;
+
+      att.moveHitCount++;
+      if (att.moveHitCount >= maxDownHits) {
+        att.moveHasHit = true;
+      } else if (isAkira2Hit) {
+        // Keep downed opponent pinned on the ring floor so Akira's 2nd follow-up ground punch connects cleanly!
+        const kdDuration = def.postThrowDown ? 42 : 56;
+        def.stateFrame = Math.min(def.stateFrame, kdDuration - 22);
+      }
       def.downHitTaken = true;
-      def.hp = Math.max(0, def.hp - spec.damage);
+      const hitDmg = isAkira2Hit
+        ? att.moveHitCount === 1
+          ? Math.round(spec.damage * 0.55)
+          : Math.max(6, spec.damage - Math.round(spec.damage * 0.55) + 4)
+        : spec.damage;
+      def.hp = Math.max(0, def.hp - hitDmg);
       att.comboCount++;
       att.comboTimer = 55;
+      const calloutTxt = isAkira2Hit && att.moveHitCount === 2 ? '2 HIT DOWN ATTACK!' : 'DOWN ATTACK!';
       if (att.slot === 0) {
-        this.calloutP1 = 'DOWN ATTACK!';
+        this.calloutP1 = calloutTxt;
         this.calloutTimerP1 = 55;
       } else {
-        this.calloutP2 = 'DOWN ATTACK!';
+        this.calloutP2 = calloutTxt;
         this.calloutTimerP2 = 55;
       }
-      this.hitstopFrames = spec.hitstop;
+      this.hitstopFrames = isAkira2Hit ? 3 : spec.hitstop;
       this.cameraShake = 0.12;
       if (def.hp <= 0) {
         this.triggerKo(att, def);
@@ -1278,8 +1333,20 @@ export class Vf1CombatEngine {
       }
     }
 
-    this.hitstopFrames = spec.hitstop + (isCounter ? 2 : 0);
-    this.cameraShake = Math.max(this.cameraShake, spec.sfxHeavy || isCounter ? 0.095 : 0.045);
+    // Keep mid-chain combo hits (e.g. Pai/Lau/Sarah/Kage/Dural p3 right before PPPK!) ultra-snappy (2f hitstop)
+    // so there is ZERO stutter/pause right before the final combo kick!
+    const isMidChainComboHit =
+      (att.moveId === 'p3' &&
+        getFighterComboNext(att.fighterId, 'p3', 'k', { down: false, back: false }) !== null) ||
+      (att.moveId === 'fk' && att.bufferedChain === 'kk') ||
+      att.moveId === 'p1' ||
+      att.moveId === 'p2' ||
+      att.moveId === 'ppbp';
+    this.hitstopFrames = isMidChainComboHit ? 2 : spec.hitstop + (isCounter ? 2 : 0);
+    this.cameraShake = Math.max(
+      this.cameraShake,
+      !isMidChainComboHit && (spec.sfxHeavy || isCounter) ? 0.095 : 0.04
+    );
 
     this.sparkQueue.push({
       x: _limbPos.x,
