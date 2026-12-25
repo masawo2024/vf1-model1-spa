@@ -951,6 +951,7 @@ input[type='range'] {
   padding: 4px 0;
   font-size: 14px;
   font-weight: 800;
+  touch-action: manipulation;
 }
 
 .vpad-fine-grid .vf-val {
@@ -1058,6 +1059,7 @@ input[type='range'] {
   padding: 2px 6px;
   font-size: 13px;
   font-weight: 800;
+  touch-action: manipulation;
 }
 
 /* Freely Positionable & Scalable Virtual Pad Widgets */

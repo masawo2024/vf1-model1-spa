@@ -33,6 +33,7 @@ export type CombatSfxKind =
 export interface CombatSfxEvent {
   kind: CombatSfxKind;
   fighterId?: string;
+  whooshTier?: 'light' | 'medium' | 'heavy';
   roundNumber?: number;
   isExcellent?: boolean;
   victoryVariant?: 0 | 1;
@@ -112,6 +113,8 @@ export interface FighterState extends PoseInputState {
   moveId: MoveId | null;
   moveFrame: number;
   moveHasHit: boolean;
+  /** True once the swing air-whoosh SFX has fired at peak limb acceleration */
+  moveWhooshPlayed: boolean;
   /** Number of hits landed during the current attack (supports Akira's 2-hit ROM down attacks!) */
   moveHitCount: number;
   bufferedChain: MoveId | null;
@@ -209,6 +212,7 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     moveId: null,
     moveFrame: 0,
     moveHasHit: false,
+    moveWhooshPlayed: false,
     moveHitCount: 0,
     bufferedChain: null,
     stunFrames: 0,
@@ -598,6 +602,7 @@ export class Vf1CombatEngine {
       } else if (f.state === 'attack' && f.moveId) {
         f.moveFrame++;
         const timing = getFighterMoveTiming(f.fighterId, f.moveId);
+        this.emitMoveWhooshIfDue(f, timing);
         if (f.moveFrame >= timing.total60) {
           f.state = 'jump';
           f.moveId = null;
@@ -734,9 +739,12 @@ export class Vf1CombatEngine {
       f.moveFrame++;
       const spec = VF1_MOVES[f.moveId];
       const timing = getFighterMoveTiming(f.fighterId, f.moveId);
+      this.emitMoveWhooshIfDue(f, timing);
 
       // Simultaneous chord-cancel window for multi-button arcade moves:
       // - P+G Throw stays generous (<= 6f) since G is never a combo follow-up.
+      //   NOTE (V60 ROM Slot 11 @ 0x1c7aa): Akira has Cmd[39] = 0xFFFF (NO neutral P+G throw!),
+      //   only directional command throws (←+P+G / →+P+G -> Cmd[34] B2#572)!
       // - P+K / K+G tightened to <= 4f (66ms) so fast P -> K combos NEVER get hijacked into P+K!
       const isBasicChordCancelable =
         f.moveId === 'p1' ||
@@ -748,7 +756,7 @@ export class Vf1CombatEngine {
         f.moveId === 'bk' ||
         f.moveId === 'ck';
       if (isBasicChordCancelable) {
-        if (f.moveFrame <= 6 && (inp.throwPressed || (inp.p && inp.g))) {
+        if (f.moveFrame <= 6 && this.wantsThrowInput(f.fighterId, inp, true)) {
           this.startAttack(f, 'throw');
           return;
         }
@@ -798,8 +806,10 @@ export class Vf1CombatEngine {
     }
 
     // === FREE NEUTRAL / WALK / CROUCH / GUARD STATES ===
-    // 0. Check Throw (P+G simultaneous or Throw button) BEFORE down attack so P+G never misfires as lowDown!
-    if (inp.throwPressed || (inp.pPressed && inp.g) || (inp.gPressed && inp.p)) {
+    // 0. Check Throw BEFORE down attack so P+G never misfires as lowDown!
+    // Authentic V60 ROM rule (0x1b820 Cmd[39]): All fighters EXCEPT Akira have neutral P+G throw;
+    // Akira (Slot 11) has Cmd[39]=NONE and uses directional command throw (←+P+G / →+P+G -> Cmd[34] B2#572)!
+    if (this.wantsThrowInput(f.fighterId, inp, false)) {
       this.startAttack(f, 'throw');
       return;
     }
@@ -926,6 +936,7 @@ export class Vf1CombatEngine {
       f.moveFrame++;
       const spec = VF1_MOVES[f.moveId];
       const timing = getFighterMoveTiming(f.fighterId, f.moveId);
+      this.emitMoveWhooshIfDue(f, timing);
       if (f.moveFrame <= timing.activeEnd60 && spec.lungeSpeed > 0 && f.y <= 0.01) {
         const fwdX = Math.sin(f.facingYaw);
         const fwdZ = Math.cos(f.facingYaw);
@@ -993,20 +1004,79 @@ export class Vf1CombatEngine {
     }
   }
 
+  /**
+   * V60 ROM-accurate throw command check (0x1b820 Cmd[39]):
+   * - Lau, Jacky, Kage, Wolf, Dural, Sarah, Pai, Jeffry all have universal neutral P+G throw (Cmd[39]).
+   * - Akira (Slot 11 @ 0x1c7aa) has Cmd[39] = 0xFFFF (NO neutral P+G throw in original 1993 VF1!).
+   *   Akira only throws via directional command throw (←+P+G or →+P+G -> Cmd[34] B2#572).
+   */
+  private wantsThrowInput(fighterId: string, inp: FighterInput, allowHeldChord: boolean): boolean {
+    const chord = allowHeldChord
+      ? inp.throwPressed || (inp.p && inp.g)
+      : inp.throwPressed || (inp.pPressed && inp.g) || (inp.gPressed && inp.p);
+    if (!chord) return false;
+    if (fighterId.startsWith('akira')) {
+      return inp.back || inp.forward;
+    }
+    return true;
+  }
+
+  private getMoveWhooshTier(moveId: MoveId): 'light' | 'medium' | 'heavy' {
+    switch (moveId) {
+      case 'p1':
+      case 'p2':
+      case 'cp':
+      case 'jp':
+        return 'light';
+      case 'pppk':
+      case 'pppkLow':
+      case 'ppbpK':
+      case 'ppk':
+      case 'kk':
+      case 'bk':
+      case 'bp':
+      case 'dashP':
+      case 'sigPK':
+      case 'sigKG':
+      case 'pounce':
+        return 'heavy';
+      default:
+        return 'medium';
+    }
+  }
+
+  /**
+   * Emit authentic VF1 MultiPCM Chip 1 swing air-whoosh (#1/#2/#3) RIGHT at limb acceleration
+   * (5 frames before startup60), instead of moveFrame 0 where prior combo hit sounds mask it
+   * long before long-startup kicks (like Pai's P-P-P-K) actually swing!
+   */
+  private emitMoveWhooshIfDue(f: FighterState, timing: { startup60: number }): void {
+    if (f.moveWhooshPlayed || !f.moveId) return;
+    if (f.moveId === 'throw') {
+      if (f.moveFrame < 4) return;
+    } else {
+      const whooshFrame = Math.max(1, timing.startup60 - 5);
+      if (f.moveFrame < whooshFrame) return;
+    }
+    f.moveWhooshPlayed = true;
+    const spec = VF1_MOVES[f.moveId];
+    this.sfxQueue.push({
+      kind: 'whoosh',
+      whooshTier: this.getMoveWhooshTier(f.moveId),
+      fighterId: spec.sfxHeavy ? f.fighterId : undefined,
+    });
+  }
+
   private startAttack(f: FighterState, moveId: MoveId): void {
     f.state = 'attack';
     f.stateFrame = 0;
     f.moveId = moveId;
     f.moveFrame = 0;
     f.moveHasHit = false;
+    f.moveWhooshPlayed = false;
     f.moveHitCount = 0;
     f.bufferedChain = null;
     f.lastMoveLabel = getFighterMoveLabel(f.fighterId, moveId);
-    const spec = VF1_MOVES[moveId];
-    this.sfxQueue.push({
-      kind: 'whoosh',
-      fighterId: spec.sfxHeavy ? f.fighterId : undefined,
-    });
   }
 
   /** Authentic 1993 VF1 Leaping Down Attack (↑+P Pounce onto knocked-down opponent!) */
@@ -1719,6 +1789,9 @@ export class Vf1CombatEngine {
     if (this.aiDecisionCooldown === 0 && dist < 1.95 && Math.random() < aggroProb) {
       const r = Math.random();
       if (dist < 1.15 && (opp.state === 'guard_high' || opp.state === 'guard_low') && r < 0.45) {
+        if (me.fighterId.startsWith('akira')) {
+          inp.back = true; // VF1 Akira has no neutral P+G throw — uses directional command throw!
+        }
         inp.throwPressed = true;
       } else if (r < 0.28) {
         inp.pPressed = true; // Jab -> combo

@@ -154,13 +154,12 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     },
     headProp: {
       // Bank 0 #210 (125p blue/gold Chinese cap) is stored at 0.1x scale in ROM!
-      // Vertex-verified against Pai Head #199 (forehead skin up to Z=0.213, front X=+0.079):
-      // scale=11.6, pos=[0, 0.145, 0.000], forward tilt +0.12 rad covers 100% of upper forehead (0 exposed verts)
-      // while leaving eyes cleanly visible right beneath the gold-trimmed brim!
+      // Exact 1:1 original Model 1 arcade scale (10.0x -> W=0.208m, D=0.180m vs Head #199 W=0.215m, D=0.182m),
+      // pos=[0, 0.148, 0.004], tilt=+0.09 rad sits snugly on her hairline with 0 crown poke and authentic size!
       objectId: 210,
-      pos: [0, 0.145, 0.0],
-      rot: [Math.PI + 0.12, 0, 0],
-      scale: 11.6,
+      pos: [0, 0.148, 0.004],
+      rot: [Math.PI + 0.09, 0, 0],
+      scale: 10.0,
     },
     hairChains: [
       {
@@ -204,8 +203,8 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     hairChains: [
       {
         attachTo: 'head',
-        anchor: [0, -0.015, -0.175],
-        basePitchX: 0.22,
+        anchor: [0, 0.005, -0.185],
+        basePitchX: 0.28,
         objectIds: [68, 69, 70, 71, 72],
         stiffness: 15,
         damping: 1.9,
@@ -301,12 +300,13 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     hairChains: [
       {
         attachTo: 'head',
-        // Exact vertex-verified ROM hair-tie bun center on Sarah Head #126 (backmost X=-0.188, bun avg X=-0.163, Z=0.085)
-        anchor: [0, 0.088, -0.168],
-        basePitchX: 0.42,
+        // Exact vertex-verified bottom cut socket of Sarah Head #126's rigid upper ponytail arch
+        // (X=[-0.027..+0.027], Y=[-0.018..-0.012], Z=[-0.188..-0.133] -> center [0, -0.014, -0.160], ZERO overlap!)
+        anchor: [0, -0.014, -0.16],
+        basePitchX: 0.22,
         objectIds: [137, 138, 139, 140, 141],
-        segSpacingScale: 0.62,
-        meshScale: 0.85,
+        segSpacingScale: 0.56,
+        meshScale: 0.88,
         stiffness: 11.0,
         damping: 0.89,
         inertia: 1.0,
@@ -1192,6 +1192,8 @@ const _vDirW = new THREE.Vector3();
 const _vDirLocal = new THREE.Vector3();
 const _vHeadSphereW = new THREE.Vector3();
 const _vNeckSphereW = new THREE.Vector3();
+const _vTorsoMidSphereW = new THREE.Vector3();
+const _vTorsoLowSphereW = new THREE.Vector3();
 const _vPelvisSphereW = new THREE.Vector3();
 const _vPush = new THREE.Vector3();
 const _qAnchorW = new THREE.Quaternion();
@@ -1229,7 +1231,8 @@ export function stepFighterHairPhysics(rig: FighterRig, dtSec: number): void {
 
   rig.root.updateMatrixWorld(true);
 
-  // Compute world-space collision spheres for Head, Upper Neck/Torso, and Pelvis
+  // Compute world-space collision capsule (Head + 3-sphere Torso/Back + Pelvis)
+  // so Lau's braid, Sarah's ponytail, Pai's ribbons, and Kage's tails NEVER clip into the torso/back!
   rig.joints.head.getWorldPosition(_vHeadSphereW);
   rig.joints.head.getWorldQuaternion(_tmpHeadQuat);
   // Head native +Z is UP (+0.095m puts sphere right at center of cranium!)
@@ -1238,9 +1241,15 @@ export function stepFighterHairPhysics(rig: FighterRig, dtSec: number): void {
 
   rig.joints.torso.getWorldPosition(_vNeckSphereW);
   rig.joints.torso.getWorldQuaternion(_tmpParentQuat);
-  // Torso native +X is UP (+0.26m puts sphere at upper chest / shoulders)
+  // Torso native +X is UP: build 3 overlapping spheres covering upper back (+0.26), mid back (+0.15), lower back (+0.04)
+  _vTorsoMidSphereW.copy(_vNeckSphereW);
+  _vTorsoLowSphereW.copy(_vNeckSphereW);
   _vPush.set(0.26, 0.0, 0.0).applyQuaternion(_tmpParentQuat);
   _vNeckSphereW.add(_vPush);
+  _vPush.set(0.15, 0.0, 0.0).applyQuaternion(_tmpParentQuat);
+  _vTorsoMidSphereW.add(_vPush);
+  _vPush.set(0.04, 0.0, 0.0).applyQuaternion(_tmpParentQuat);
+  _vTorsoLowSphereW.add(_vPush);
 
   rig.joints.pelvis.getWorldPosition(_vPelvisSphereW);
 
@@ -1322,11 +1331,14 @@ export function stepFighterHairPhysics(rig: FighterRig, dtSec: number): void {
       hl.tipWorld.copy(_vSocketW).addScaledVector(_vDirW, hl.segLen);
     }
 
-    // 3) Neck / Head / Pelvis / Floor collision exclusion (3 PBD relaxation passes — NEVER clips skull!)
+    // 3) Torso-capsule / Head / Pelvis / Floor collision exclusion (3 PBD relaxation passes — NEVER clips skull or torso!)
     for (let iter = 0; iter < 3; iter++) {
       if (!isBelt) {
-        pushOutOfSphere(hl.tipWorld, _vNeckSphereW, 0.125);
-        pushOutOfSphere(hl.tipWorld, _vHeadSphereW, 0.115);
+        pushOutOfSphere(hl.tipWorld, _vPelvisSphereW, 0.122);
+        pushOutOfSphere(hl.tipWorld, _vTorsoLowSphereW, 0.128);
+        pushOutOfSphere(hl.tipWorld, _vTorsoMidSphereW, 0.132);
+        pushOutOfSphere(hl.tipWorld, _vNeckSphereW, 0.124);
+        pushOutOfSphere(hl.tipWorld, _vHeadSphereW, 0.12);
       } else {
         pushOutOfSphere(hl.tipWorld, _vPelvisSphereW, 0.105);
       }

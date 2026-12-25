@@ -59,7 +59,7 @@ const VPAD_X_MAX = 98;
 const VPAD_Y_MIN = 2;
 const VPAD_Y_MAX = 95;
 const VPAD_SCALE_MIN = 0.35;
-const VPAD_SCALE_MAX = 2.5;
+const VPAD_SCALE_MAX = 3.0;
 const DEFAULT_VPAD_LAYOUT: VPadLayout = {
   stick: { x: 15, y: 20, scale: 1.0 },
   g: { x: 71, y: 15, scale: 1.0 },
@@ -275,34 +275,34 @@ class Vf1ViewerApp {
                 <button id="btn-vpad-edit" class="btn secondary btn-sm">⚙ スワイプ配置</button>
               </div>
               <div class="vpad-opt-tabs">
-                <button class="btn btn-sm active-pose" data-vpad-select="stick">🕹</button>
-                <button class="btn btn-sm secondary" data-vpad-select="g">G</button>
-                <button class="btn btn-sm secondary" data-vpad-select="p">P</button>
-                <button class="btn btn-sm secondary" data-vpad-select="k">K</button>
-                <button class="btn btn-sm secondary" data-vpad-select="throw">P+G</button>
+                <button type="button" class="btn btn-sm active-pose" data-vpad-select="stick">🕹</button>
+                <button type="button" class="btn btn-sm secondary" data-vpad-select="g">G</button>
+                <button type="button" class="btn btn-sm secondary" data-vpad-select="p">P</button>
+                <button type="button" class="btn btn-sm secondary" data-vpad-select="k">K</button>
+                <button type="button" class="btn btn-sm secondary" data-vpad-select="throw">P+G</button>
               </div>
               <div class="vpad-fine-grid">
                 <span class="vf-lbl">横位置 (X)</span>
                 <div class="vf-step">
-                  <button class="btn secondary btn-sm" data-vpad-step="x:-1">−</button>
+                  <button type="button" class="btn secondary btn-sm" data-vpad-step="x:-1">−</button>
                   <span id="vpad-opt-x-val" class="vf-val">15%</span>
-                  <button class="btn secondary btn-sm" data-vpad-step="x:1">+</button>
+                  <button type="button" class="btn secondary btn-sm" data-vpad-step="x:1">+</button>
                 </div>
                 <span class="vf-lbl">縦位置 (Y)</span>
                 <div class="vf-step">
-                  <button class="btn secondary btn-sm" data-vpad-step="y:-1">−</button>
+                  <button type="button" class="btn secondary btn-sm" data-vpad-step="y:-1">−</button>
                   <span id="vpad-opt-y-val" class="vf-val">20%</span>
-                  <button class="btn secondary btn-sm" data-vpad-step="y:1">+</button>
+                  <button type="button" class="btn secondary btn-sm" data-vpad-step="y:1">+</button>
                 </div>
                 <span class="vf-lbl">サイズ</span>
                 <div class="vf-step">
-                  <button class="btn secondary btn-sm" data-vpad-step="scale:-0.05">−</button>
+                  <button type="button" class="btn secondary btn-sm" data-vpad-step="scale:-0.05">−</button>
                   <span id="vpad-opt-scale-val" class="vf-val">100%</span>
-                  <button class="btn secondary btn-sm" data-vpad-step="scale:0.05">+</button>
+                  <button type="button" class="btn secondary btn-sm" data-vpad-step="scale:0.05">+</button>
                 </div>
               </div>
-              <div class="row" style="margin-top:4px;">
-                <button id="btn-vpad-reset" class="btn secondary btn-sm" style="flex:1;">↺ 初期配置に戻す</button>
+              <div class="row" style="margin-top:8px;">
+                <button type="button" id="btn-vpad-reset" class="btn secondary btn-sm" style="flex:1;">↺ 初期配置に戻す</button>
               </div>
               <div style="font-size:10px;color:var(--muted);line-height:1.45;">
                 「⚙ スワイプ配置」ON中、レバーや G / P / K / P+G を1つずつスワイプ移動＆⤢ハンドルでサイズ変更できます（−/＋で微調整、自動保存）。
@@ -645,33 +645,33 @@ class Vf1ViewerApp {
               <div class="vpad-et-head">
                 <span class="vpad-et-title">⚙ 個別配置（スワイプ移動 / ⤢サイズ / −＋微調整）</span>
                 <div class="vpad-et-head-btns">
-                  <button class="btn btn-sm active-pose" data-vpad-select="stick">🕹</button>
-                  <button class="btn btn-sm secondary" data-vpad-select="g">G</button>
-                  <button class="btn btn-sm secondary" data-vpad-select="p">P</button>
-                  <button class="btn btn-sm secondary" data-vpad-select="k">K</button>
-                  <button class="btn btn-sm secondary" data-vpad-select="throw">P+G</button>
-                  <button id="btn-et-reset" class="btn btn-sm secondary">↺ 初期化</button>
-                  <button id="btn-et-done" class="btn btn-sm">✓ 完了</button>
+                  <button type="button" class="btn btn-sm active-pose" data-vpad-select="stick">🕹</button>
+                  <button type="button" class="btn btn-sm secondary" data-vpad-select="g">G</button>
+                  <button type="button" class="btn btn-sm secondary" data-vpad-select="p">P</button>
+                  <button type="button" class="btn btn-sm secondary" data-vpad-select="k">K</button>
+                  <button type="button" class="btn btn-sm secondary" data-vpad-select="throw">P+G</button>
+                  <button type="button" id="btn-et-reset" class="btn btn-sm secondary">↺ 初期化</button>
+                  <button type="button" id="btn-et-done" class="btn btn-sm">✓ 完了</button>
                 </div>
               </div>
               <div class="vpad-et-steps">
                 <div class="vpad-et-cell">
                   <span>X</span>
-                  <button class="btn secondary btn-sm" data-vpad-step="x:-1">−</button>
+                  <button type="button" class="btn secondary btn-sm" data-vpad-step="x:-1">−</button>
                   <strong id="vpad-et-x-val">15%</strong>
-                  <button class="btn secondary btn-sm" data-vpad-step="x:1">+</button>
+                  <button type="button" class="btn secondary btn-sm" data-vpad-step="x:1">+</button>
                 </div>
                 <div class="vpad-et-cell">
                   <span>Y</span>
-                  <button class="btn secondary btn-sm" data-vpad-step="y:-1">−</button>
+                  <button type="button" class="btn secondary btn-sm" data-vpad-step="y:-1">−</button>
                   <strong id="vpad-et-y-val">20%</strong>
-                  <button class="btn secondary btn-sm" data-vpad-step="y:1">+</button>
+                  <button type="button" class="btn secondary btn-sm" data-vpad-step="y:1">+</button>
                 </div>
                 <div class="vpad-et-cell">
                   <span>SIZE</span>
-                  <button class="btn secondary btn-sm" data-vpad-step="scale:-0.05">−</button>
+                  <button type="button" class="btn secondary btn-sm" data-vpad-step="scale:-0.05">−</button>
                   <strong id="vpad-et-scale-val">100%</strong>
-                  <button class="btn secondary btn-sm" data-vpad-step="scale:0.05">+</button>
+                  <button type="button" class="btn secondary btn-sm" data-vpad-step="scale:0.05">+</button>
                 </div>
               </div>
             </div>
@@ -1751,13 +1751,18 @@ class Vf1ViewerApp {
     };
 
     switch (ev.kind) {
-      case 'whoosh':
-        // Authentic Chip 1 punch/kick air whoosh (#1) + matching fighter kiai on heavy strikes!
-        triggerChip1(1, 32000, 0.52, 0);
-        if (ev.fighterId && Math.random() < 0.55) {
+      case 'whoosh': {
+        // Authentic Chip 1 air-whoosh samples at native 24 kHz:
+        //   #1 (165ms) = light jab/punch, #2 (206ms) = medium kick/strike, #3 (283ms) = heavy spin kick / PPPK finisher!
+        const tier = ev.whooshTier ?? 'medium';
+        const sampleIdx = tier === 'light' ? 1 : tier === 'heavy' ? 3 : 2;
+        const gain = tier === 'light' ? 0.62 : tier === 'heavy' ? 0.82 : 0.72;
+        triggerChip1(sampleIdx, RATE_REG3_00, gain, 0);
+        if (ev.fighterId && Math.random() < (tier === 'heavy' ? 0.65 : 0.45)) {
           triggerFighterKiai(ev.fighterId, 0.66);
         }
         break;
+      }
       case 'hitLight':
         // Authentic Chip 1 crisp light hit impact (#4)
         triggerChip1(4, 32000, 0.9, 0);
@@ -2267,17 +2272,45 @@ class Vf1ViewerApp {
     this.el('btn-vpad-quick-edit').addEventListener('click', () => this.setVPadEditMode(!this.vpadEditMode));
     this.el('btn-et-done').addEventListener('click', () => this.setVPadEditMode(false));
 
-    const resetLayout = () => {
+    // 2-step confirmation on Reset so rapid tapping near SIZE + can NEVER accidentally wipe all positions!
+    let resetArmed = false;
+    let resetArmTimer = 0;
+    const optResetBtn = this.el('btn-vpad-reset');
+    const etResetBtn = this.el('btn-et-reset');
+    const disarmReset = () => {
+      resetArmed = false;
+      if (resetArmTimer) {
+        window.clearTimeout(resetArmTimer);
+        resetArmTimer = 0;
+      }
+      optResetBtn.textContent = '↺ 初期配置に戻す';
+      etResetBtn.textContent = '↺ 初期化';
+    };
+    const resetLayout = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!resetArmed) {
+        resetArmed = true;
+        optResetBtn.textContent = '⚠ もう一度押すと初期化';
+        etResetBtn.textContent = '⚠ 再押しで初期化';
+        if (resetArmTimer) window.clearTimeout(resetArmTimer);
+        resetArmTimer = window.setTimeout(disarmReset, 3000);
+        return;
+      }
+      disarmReset();
       this.vpadLayout = cloneDefaultVPadLayout();
       this.applyVPadLayout();
       this.saveVPadLayout();
     };
-    this.el('btn-vpad-reset').addEventListener('click', resetLayout);
-    this.el('btn-et-reset').addEventListener('click', resetLayout);
+    optResetBtn.addEventListener('click', resetLayout);
+    etResetBtn.addEventListener('click', resetLayout);
 
     // Individual widget selector tabs (🕹 / G / P / K / P+G)
     document.querySelectorAll<HTMLButtonElement>('[data-vpad-select]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        disarmReset();
         const id = btn.dataset.vpadSelect as VPadWidgetId;
         if (VPAD_WIDGET_IDS.includes(id)) {
           this.selectVPadEditTarget(id);
@@ -2287,7 +2320,10 @@ class Vf1ViewerApp {
 
     // Fine-tune +/- buttons (both Play tab options & floating toolbar)
     document.querySelectorAll<HTMLButtonElement>('[data-vpad-step]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        disarmReset();
         const [prop, deltaStr] = (btn.dataset.vpadStep ?? '').split(':');
         const delta = Number(deltaStr);
         if (!Number.isFinite(delta)) return;

@@ -610,7 +610,7 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     sigPK: '崩撃雲身双虎掌 Soukosho (P+K)',
     sigKG: '提膝弾腿 Teishitsu Dantai (K+G)',
     pppk: '八極連撃 (P-P-P-K)',
-    throwLabel: '倒身捜腿 Toushin Soutai (P+G)',
+    throwLabel: '倒身捜腿 Toushin Soutai (←+P+G / →+P+G)',
     pounce: '震脚追い討ち (↑+P)',
   },
   pai: {
@@ -799,7 +799,9 @@ export function getFighterCommandList(fighterId: string): Array<[string, string]
     ['P + K (or I)', fl.sigPK],
     ['K + G (or O)', fl.sigKG],
     ['↑+P / ↓+P', `ダウン攻撃: ${fl.pounce} (相手ダウン中)`],
-    ['P + G (or U)', fl.throwLabel],
+    key === 'akira'
+      ? ['←+P+G / →+P+G', '倒身捜腿 (コマンド投げ・P+G単体投げなし)']
+      : ['P + G (or U)', fl.throwLabel],
   ];
 }
 
