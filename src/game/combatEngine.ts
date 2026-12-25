@@ -6,9 +6,16 @@ import {
   type FighterActionState,
   type PoseInputState,
 } from './combatPose';
-import { getFighterComboNext, getFighterMoveLabel, getMoveTotalFrames, VF1_MOVES, type MoveId } from './moves';
+import {
+  getFighterComboNext,
+  getFighterMoveLabel,
+  getFighterMoveTiming,
+  getMoveTotalFrames,
+  VF1_MOVES,
+  type MoveId,
+} from './moves';
 
-export type CpuDifficulty = 'easy' | 'normal' | 'hard' | 'human';
+export type CpuDifficulty = 'easy' | 'normal' | 'hard' | 'dummy' | 'human';
 export type MatchPhase = 'intro' | 'fighting' | 'round_end' | 'match_end';
 export type CombatSfxKind =
   | 'whoosh'
@@ -114,6 +121,8 @@ export interface FighterState extends PoseInputState {
   comboTimer: number;
   invulnFrames: number;
   downHitTaken: boolean;
+  /** True when entering knockdown/ko directly from a synchronized ROM throw (already flat on the mat!) */
+  postThrowDown: boolean;
   /** True once detachable headwear (Pai's hat #210 / Kage's headband #107) fell off on knockdown */
   hatKnockedOff: boolean;
   /** One-shot world velocity impulse [vx, vy, vz] consumed by viewer when headwear flies off */
@@ -205,6 +214,7 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     comboTimer: 0,
     invulnFrames: 0,
     downHitTaken: false,
+    postThrowDown: false,
     hatKnockedOff: false,
     hatKnockImpulse: null,
     victoryVariant: 0,
@@ -262,6 +272,7 @@ export class Vf1CombatEngine {
   private aiAction: 'idle' | 'approach' | 'retreat' | 'guard' | 'crouch_guard' = 'idle';
   private aiActionTimer = 0;
   private aiInput: FighterInput = createEmptyInput();
+  private dummyInput: FighterInput = createEmptyInput();
 
   private roundWinnerSlot: 0 | 1 | -1 = -1;
   private roundVictoryTriggered = false;
@@ -317,6 +328,7 @@ export class Vf1CombatEngine {
       f.comboTimer = 0;
       f.invulnFrames = 0;
       f.downHitTaken = false;
+      f.postThrowDown = false;
       f.hatKnockedOff = false;
       f.hatKnockImpulse = null;
       f.lastMoveLabel = '';
@@ -480,11 +492,13 @@ export class Vf1CombatEngine {
       return;
     }
 
-    // Generate CPU AI input if not 2P Human
+    // Generate CPU AI input if not 2P Human or Standing Dummy (棒立ち Debug Mode)
     const p2Input =
-      this.difficulty === 'human' && p2HumanInput
-        ? p2HumanInput
-        : this.computeCpuInput(this.p2, this.p1);
+      this.difficulty === 'dummy'
+        ? this.dummyInput
+        : this.difficulty === 'human' && p2HumanInput
+          ? p2HumanInput
+          : this.computeCpuInput(this.p2, this.p1);
 
     // Step fighter state machines & movement
     this.stepFighter(this.p1, this.p2, p1Input);
@@ -573,6 +587,7 @@ export class Vf1CombatEngine {
           f.state = 'knockdown';
           f.stateFrame = 0;
           f.downHitTaken = false;
+          f.postThrowDown = false;
           // Knockdown drops Pai's hat (#210) and Kage's headband (#107) cleanly upon hitting the ring floor!
           this.dropHeadgearOnKnockdown(f, f.vx * 0.45, 3.4, f.vz * 0.45);
           f.vx *= 0.35;
@@ -612,9 +627,11 @@ export class Vf1CombatEngine {
       f.z += f.vz * DT;
       f.vx *= 0.82;
       f.vz *= 0.82;
-      if (f.stateFrame >= 52) {
+      const kdDuration = f.postThrowDown ? 42 : 56;
+      if (f.stateFrame >= kdDuration) {
         f.state = 'getup';
         f.stateFrame = 0;
+        f.postThrowDown = false;
         f.invulnFrames = 18;
       }
       return;
@@ -675,37 +692,39 @@ export class Vf1CombatEngine {
     if (f.state === 'attack' && f.moveId) {
       f.moveFrame++;
       const spec = VF1_MOVES[f.moveId];
+      const timing = getFighterMoveTiming(f.fighterId, f.moveId);
 
-      // 7-frame (116ms) VF1 simultaneous chord-cancel window!
-      // When pressing P+G (or P+K / K+G) together on keyboard OR mobile touch pad, one input often arrives
-      // 1-6 frames early; allow cancelling early startup of basic P/K moves into Throw / P+K / K+G cleanly!
-      if (
-        f.moveFrame <= 7 &&
-        (f.moveId === 'p1' ||
-          f.moveId === 'fp' ||
-          f.moveId === 'bp' ||
-          f.moveId === 'cp' ||
-          f.moveId === 'k' ||
-          f.moveId === 'fk' ||
-          f.moveId === 'bk' ||
-          f.moveId === 'ck')
-      ) {
-        if (inp.throwPressed || (inp.p && inp.g)) {
+      // Simultaneous chord-cancel window for multi-button arcade moves:
+      // - P+G Throw stays generous (<= 6f) since G is never a combo follow-up.
+      // - P+K / K+G tightened to <= 4f (66ms) so fast P -> K combos NEVER get hijacked into P+K!
+      const isBasicChordCancelable =
+        f.moveId === 'p1' ||
+        f.moveId === 'fp' ||
+        f.moveId === 'bp' ||
+        f.moveId === 'cp' ||
+        f.moveId === 'k' ||
+        f.moveId === 'fk' ||
+        f.moveId === 'bk' ||
+        f.moveId === 'ck';
+      if (isBasicChordCancelable) {
+        if (f.moveFrame <= 6 && (inp.throwPressed || (inp.p && inp.g))) {
           this.startAttack(f, 'throw');
           return;
         }
-        if (inp.pkPressed || (inp.p && inp.k)) {
+        if (f.moveFrame <= 4 && (inp.pkPressed || (inp.p && inp.k))) {
           this.startAttack(f, 'sigPK');
           return;
         }
-        if (inp.kgPressed || (inp.k && inp.g)) {
+        if (f.moveFrame <= 4 && (inp.kgPressed || (inp.k && inp.g))) {
           this.startAttack(f, 'sigKG');
           return;
         }
       }
 
-      // Authentic V60 ROM per-fighter combo buffering (allows buffering P/K chains from frame 2 onward!)
-      if (f.moveFrame >= 2 && f.moveFrame <= spec.startup + spec.active + 6) {
+      // Authentic V60 ROM per-fighter combo buffering:
+      // Open from frame 1 through (chain60 + 16) so both fast taps AND relaxed VF1 rhythm chain reliably!
+      const bufEnd = Math.min(timing.total60 - 2, timing.chain60 + 16);
+      if (f.moveFrame >= 1 && f.moveFrame <= bufEnd) {
         if (inp.pPressed) {
           const nextP = getFighterComboNext(f.fighterId, f.moveId, 'p', { down: inp.down, back: inp.back });
           if (nextP) f.bufferedChain = nextP;
@@ -715,21 +734,21 @@ export class Vf1CombatEngine {
         }
       }
 
-      // Transition into chained follow-up smoothly right after active frames!
-      if (f.bufferedChain && f.moveFrame >= spec.startup + spec.active) {
+      // Transition into chained follow-up on the EXACT V60 ROM chain frame (or immediately if pressed after)!
+      if (f.bufferedChain && f.moveFrame >= timing.chain60) {
         const nextMove = f.bufferedChain;
         this.startAttack(f, nextMove);
         return;
       }
 
       // Forward lunge during startup & active
-      if (f.moveFrame <= spec.startup + spec.active && spec.lungeSpeed > 0) {
-        const lunge = spec.lungeSpeed * (1 - f.moveFrame / (spec.startup + spec.active + 4));
+      if (f.moveFrame <= timing.activeEnd60 && spec.lungeSpeed > 0) {
+        const lunge = spec.lungeSpeed * (1 - f.moveFrame / (timing.activeEnd60 + 4));
         f.x += fwdX * lunge * DT;
         f.z += fwdZ * lunge * DT;
       }
 
-      if (f.moveFrame >= getMoveTotalFrames(spec)) {
+      if (f.moveFrame >= timing.total60) {
         f.state = 'idle';
         f.moveId = null;
         f.stateFrame = 0;
@@ -990,7 +1009,8 @@ export class Vf1CombatEngine {
     }
 
     const spec = VF1_MOVES[att.moveId];
-    if (att.moveFrame < spec.startup || att.moveFrame >= spec.startup + spec.active) {
+    const timing = getFighterMoveTiming(att.fighterId, att.moveId);
+    if (att.moveFrame < timing.startup60 || att.moveFrame >= timing.activeEnd60) {
       return;
     }
 
@@ -1049,17 +1069,7 @@ export class Vf1CombatEngine {
       return;
     }
 
-    // 1. Obtain attacker's active limb 3D world position from the real ROM skeleton!
-    if (attRig) {
-      getRigLimbWorldPos(attRig, spec.activeLimb, spec.reachOffset, att.facingYaw, _limbPos);
-    } else {
-      const fx = Math.sin(att.facingYaw);
-      const fz = Math.cos(att.facingYaw);
-      const limbY = spec.hitLevel === 'low' ? 0.35 : spec.hitLevel === 'high' ? 1.4 : 1.0;
-      _limbPos.set(att.x + fx * 0.9, att.y + limbY, att.z + fz * 0.9);
-    }
-
-    // 2. Obtain defender's 3D hurtbox spheres (Head, Torso, Pelvis) from real ROM skeleton!
+    // 1. Obtain defender's 3D hurtbox spheres (Head, Torso, Pelvis) from real ROM skeleton!
     if (defRig) {
       defRig.joints.head.getWorldPosition(_hurtHead);
       defRig.joints.torso.getWorldPosition(_hurtTorso);
@@ -1071,17 +1081,84 @@ export class Vf1CombatEngine {
       _hurtPelvis.set(def.x, def.y + 0.78 + crouchOff * 0.6, def.z);
     }
 
+    // 2. Test 3D Limb Capsules (elbow->fist+reach OR knee->foot+reach) for BOTH L & R limbs!
+    // Using a capsule segment instead of a single overshooting tip point ensures close-range kicks & combos
+    // NEVER overshoot behind the opponent's head/torso and whiff, regardless of L vs R ROM strike limb!
+    const distPtSeg = (p: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3): number => {
+      const abx = b.x - a.x;
+      const aby = b.y - a.y;
+      const abz = b.z - a.z;
+      const lenSq = abx * abx + aby * aby + abz * abz;
+      if (lenSq < 1e-6) return p.distanceTo(a);
+      const t = Math.max(
+        0,
+        Math.min(1, ((p.x - a.x) * abx + (p.y - a.y) * aby + (p.z - a.z) * abz) / lenSq)
+      );
+      const cx = a.x + abx * t;
+      const cy = a.y + aby * t;
+      const cz = a.z + abz * t;
+      return Math.hypot(p.x - cx, p.y - cy, p.z - cz);
+    };
+
     const rHit = spec.hitRadius;
-    const hitHead = _limbPos.distanceTo(_hurtHead) < rHit + 0.24;
-    const hitTorso = _limbPos.distanceTo(_hurtTorso) < rHit + 0.32;
-    const hitPelvis = _limbPos.distanceTo(_hurtPelvis) < rHit + 0.32;
+    let hitConnected = false;
 
-    // For low sweeps, also allow hitting shin/ankle height near defender's horizontal radius
-    const horizDist = Math.hypot(_limbPos.x - def.x, _limbPos.z - def.z);
-    const hitLowSweep =
-      spec.hitLevel === 'low' && def.y < 0.35 && horizDist < rHit + 0.42;
+    if (attRig) {
+      const pairs: Array<[keyof FighterRig['joints'], keyof FighterRig['joints']]> =
+        spec.activeLimb === 'wristL' || spec.activeLimb === 'wristR'
+          ? [
+              ['elbowL', 'wristL'],
+              ['elbowR', 'wristR'],
+            ]
+          : spec.activeLimb === 'ankleL' || spec.activeLimb === 'ankleR'
+            ? [
+                ['kneeL', 'ankleL'],
+                ['kneeR', 'ankleR'],
+              ]
+            : [['pelvis', 'torso']];
 
-    if (!hitHead && !hitTorso && !hitPelvis && !hitLowSweep) return;
+      const basePos = new THREE.Vector3();
+      const tipPos = new THREE.Vector3();
+      let bestDist = Infinity;
+
+      for (const [bKey, tKey] of pairs) {
+        attRig.joints[bKey].getWorldPosition(basePos);
+        getRigLimbWorldPos(attRig, tKey as 'wristL' | 'wristR' | 'ankleL' | 'ankleR' | 'torso', spec.reachOffset, att.facingYaw, tipPos);
+
+        const dH = distPtSeg(_hurtHead, basePos, tipPos);
+        const dT = distPtSeg(_hurtTorso, basePos, tipPos);
+        const dP = distPtSeg(_hurtPelvis, basePos, tipPos);
+        const minD = Math.min(dH, dT, dP);
+        if (minD < bestDist) {
+          bestDist = minD;
+          _limbPos.copy(tipPos);
+        }
+
+        const hitH = dH < rHit + 0.24;
+        const hitT = dT < rHit + 0.32;
+        const hitP = dP < rHit + 0.32;
+        const horizDist = Math.hypot(tipPos.x - def.x, tipPos.z - def.z);
+        const hitLow = spec.hitLevel === 'low' && def.y < 0.35 && horizDist < rHit + 0.42;
+        if (hitH || hitT || hitP || hitLow) {
+          hitConnected = true;
+          _limbPos.copy(tipPos);
+          break;
+        }
+      }
+    } else {
+      const fx = Math.sin(att.facingYaw);
+      const fz = Math.cos(att.facingYaw);
+      const limbY = spec.hitLevel === 'low' ? 0.35 : spec.hitLevel === 'high' ? 1.4 : 1.0;
+      _limbPos.set(att.x + fx * 0.9, att.y + limbY, att.z + fz * 0.9);
+      const hitHead = _limbPos.distanceTo(_hurtHead) < rHit + 0.24;
+      const hitTorso = _limbPos.distanceTo(_hurtTorso) < rHit + 0.32;
+      const hitPelvis = _limbPos.distanceTo(_hurtPelvis) < rHit + 0.32;
+      const horizDist = Math.hypot(_limbPos.x - def.x, _limbPos.z - def.z);
+      const hitLowSweep = spec.hitLevel === 'low' && def.y < 0.35 && horizDist < rHit + 0.42;
+      hitConnected = hitHead || hitTorso || hitPelvis || hitLowSweep;
+    }
+
+    if (!hitConnected) return;
 
     att.moveHasHit = true;
 
@@ -1170,25 +1247,34 @@ export class Vf1CombatEngine {
     this.sfxQueue.push({ kind: spec.sfxHeavy || isCounter ? 'hitHeavy' : 'hitLight' });
 
     // Apply launch / juggle / sweep / grounded hitstun
+    // For 4-hit combo fighters (Pai/Lau/Sarah/Kage/Dural), p3 is a mid-chain punch into P-P-P-K/↓+K:
+    // keep opponent grounded & in range so the 4th hit connects cleanly!
+    // Likewise for Sarah's →+K-K double kick when the second K is buffered!
+    const isMidChainP3 =
+      att.moveId === 'p3' &&
+      getFighterComboNext(att.fighterId, 'p3', 'k', { down: false, back: false }) !== null;
+    const isMidChainSarahFk = att.moveId === 'fk' && att.bufferedChain === 'kk';
+    const effLaunchY = isMidChainP3 || isMidChainSarahFk ? 0 : spec.launchY;
+    const effKnockback = isMidChainP3 || isMidChainSarahFk ? 1.5 : spec.knockback;
     const shouldLaunch =
-      spec.launchY > 0 || isAirJuggle || spec.isSweep;
+      effLaunchY > 0 || isAirJuggle || spec.isSweep;
 
     if (shouldLaunch) {
       def.state = 'juggle';
       def.stateFrame = 0;
       def.juggleCount = isAirJuggle ? def.juggleCount + 1 : 1;
       const launchScale = isAirJuggle ? Math.max(0.55, 1 - def.juggleCount * 0.14) : 1.0;
-      def.vy = Math.max(3.6, spec.launchY > 0 ? spec.launchY : 4.8) * launchScale;
-      def.vx = pushDirX * spec.knockback * (isAirJuggle ? 0.75 : 0.9);
-      def.vz = pushDirZ * spec.knockback * (isAirJuggle ? 0.75 : 0.9);
+      def.vy = Math.max(3.6, effLaunchY > 0 ? effLaunchY : 4.8) * launchScale;
+      def.vx = pushDirX * effKnockback * (isAirJuggle ? 0.75 : 0.9);
+      def.vz = pushDirZ * effKnockback * (isAirJuggle ? 0.75 : 0.9);
       if (def.y < 0.08) def.y = 0.08;
     } else {
       def.state = 'hitstun';
       def.stateFrame = 0;
       def.stunFrames = spec.hitstun + (isCounter ? 4 : 0);
       def.hitstunLow = spec.hitLevel === 'low';
-      def.vx = pushDirX * spec.knockback;
-      def.vz = pushDirZ * spec.knockback;
+      def.vx = pushDirX * effKnockback;
+      def.vz = pushDirZ * effKnockback;
     }
   }
 
@@ -1341,10 +1427,11 @@ export class Vf1CombatEngine {
     att.state = t.atkEndsGrounded ? 'getup' : 'idle';
     att.stateFrame = 0;
 
-    // Check KO first (no hitstop freeze!)
+    // Check KO first (no hitstop freeze!) — atomic B1#116 flat-supine handoff (stateFrame=0, postThrowDown=true)
     if (def.hp <= 0) {
       def.state = 'ko';
-      def.stateFrame = 28;
+      def.stateFrame = 0;
+      def.postThrowDown = true;
       this.triggerKo(att, def);
       return;
     }
@@ -1353,9 +1440,10 @@ export class Vf1CombatEngine {
     this.checkRingOut();
     if (this.phase !== 'fighting') return;
 
-    // Opponent remains briefly knocked down on the mat (vulnerable to VF1 Down Attacks!)
+    // Opponent remains naturally flat on their back (B1#116 f=0, atomic handoff with 0° spin / 0cm slide!)
     def.state = 'knockdown';
-    def.stateFrame = 24;
+    def.stateFrame = 0;
+    def.postThrowDown = true;
     def.downHitTaken = false;
   }
 
@@ -1443,8 +1531,8 @@ export class Vf1CombatEngine {
       me.moveId &&
       (me.moveId === 'p1' || me.moveId === 'p2' || me.moveId === 'p3' || me.moveId === 'k' || me.moveId === 'ppbp')
     ) {
-      const spec = VF1_MOVES[me.moveId];
-      if (me.moveFrame === spec.startup + 2 && dist < 1.85 && Math.random() < comboProb) {
+      const timing = getFighterMoveTiming(me.fighterId, me.moveId);
+      if (me.moveFrame === timing.chain60 - 2 && dist < 1.85 && Math.random() < comboProb) {
         const wantP = getFighterComboNext(me.fighterId, me.moveId, 'p', { down: false, back: false });
         const wantK = getFighterComboNext(me.fighterId, me.moveId, 'k', { down: false, back: false });
         if (wantP && wantK) {

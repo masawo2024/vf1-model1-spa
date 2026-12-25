@@ -274,12 +274,47 @@ function decodeMotionBank(
 }
 
 /**
- * Decode all 830+ authentic Sega AM2 Virtua Fighter 1 skeletal animations directly from ROM!
+ * Decode all 860+ authentic Sega AM2 Virtua Fighter 1 skeletal animations directly from ROM,
+ * including the 30 Bank 2 entries whose V60 pointers alias clips in Bank 1 (0x100000..0x1fffff)!
  */
 export function decodeAllRomMotions(romSet: Model1RomSet): RomMotionCatalog {
   const t0 = performance.now();
   const bank1 = decodeMotionBank(1, romSet.motionBank1, 0x100000);
   const bank2 = decodeMotionBank(2, romSet.motionBank2, 0x200000);
+
+  // Resolve cross-bank V60 pointers in Bank 2 that point into Bank 1 (e.g. B2#199 Jacky P-P-<-P -> Bank1#56 @ 0x10fb3c)
+  const b1Buf = romSet.motionBank1;
+  const b2Buf = romSet.motionBank2;
+  if (b1Buf && b2Buf && b1Buf.byteLength >= 64 && b2Buf.byteLength >= 64) {
+    const dv1 = new DataView(b1Buf.buffer, b1Buf.byteOffset, b1Buf.byteLength);
+    const dv2 = new DataView(b2Buf.buffer, b2Buf.byteOffset, b2Buf.byteLength);
+    const b1First = dv1.getUint32(0, true);
+    const b2First = dv2.getUint32(0, true);
+    if (b1First > 0x100000 && b1First < 0x100000 + b1Buf.byteLength && b2First > 0x200000 && b2First < 0x200000 + b2Buf.byteLength) {
+      const b1Count = (b1First - 0x100000) >>> 2;
+      const b2Count = (b2First - 0x200000) >>> 2;
+      const b1PtrToClip = new Map<number, DecodedRomMotion>();
+      for (let i = 0; i < b1Count; i++) {
+        const clip = bank1.get(i);
+        if (clip) b1PtrToClip.set(dv1.getUint32(i * 4, true), clip);
+      }
+      for (let id = 0; id < b2Count; id++) {
+        if (bank2.has(id)) continue;
+        const p = dv2.getUint32(id * 4, true);
+        if (p >= 0x100000 && p < 0x200000) {
+          const target = b1PtrToClip.get(p);
+          if (target) {
+            bank2.set(id, {
+              ...target,
+              bank: 2,
+              id,
+            });
+          }
+        }
+      }
+    }
+  }
+
   return {
     bank1,
     bank2,

@@ -214,6 +214,7 @@ class Vf1ViewerApp {
                   <option value="easy">CPU — Easy (Beginner)</option>
                   <option value="normal" selected>CPU — Normal (Arcade)</option>
                   <option value="hard">CPU — Hard (Aggressive)</option>
+                  <option value="dummy">Dummy — 棒立ち (Debug)</option>
                   <option value="human">2P Local Keyboard (Versus)</option>
                 </select>
               </label>

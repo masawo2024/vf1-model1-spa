@@ -45,6 +45,8 @@ export interface PoseInputState {
   victoryVariant?: 0 | 1;
   /** Attacker fighterId when this fighter is in the synchronized ROM 'thrown' state */
   throwAttackerId?: string;
+  /** True when entering knockdown/ko directly from a synchronized ROM throw (already lying flat on the mat!) */
+  postThrowDown?: boolean;
   vx: number;
   vy: number;
   vz: number;
@@ -65,12 +67,13 @@ export interface PairedThrowMeta {
   slam30: number;
   /** Optional native 30Hz frame for a follow-up strike inside the throw (e.g. Akira punch!) */
   extraHit30?: number;
-  /** Optional ROM follow-up punch clip spliced cleanly after slam (Akira B2#572 + B1#6 punch!) */
+  /** Optional ROM follow-up punch clip spliced cleanly after slam (Akira B2#572 + B2#503 downward ground punch!) */
   followUpClip?: {
     ref: MotionRef;
     start30: number;
     dur30: number;
-    anchorXZ: [number, number];
+    /** Added to the follow-up clip's native ROM (ch[0], ch[2]) so Akira steps/drops cleanly over the downed opponent */
+    addOffsetXZ: [number, number];
   };
   /** Final attacker root (X, Z) in ROM throw coordinates */
   atkEnd: [number, number];
@@ -150,14 +153,14 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     sigKG: { bank: 1, id: 86 },      // k=94    (28f) 提膝弾腿 Teishitsu Dantai!
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Kick Finisher
     kk: { bank: 1, id: 3 },          // k=109   (25f) Kick
-    throwAtk: { bank: 2, id: 572 },  // Cmd[34] (32f) 倒身捜腿 Akira Normal P+G Throw + ROM Downward Punch (B1#6)!
+    throwAtk: { bank: 2, id: 572 },  // Cmd[34] (32f) 倒身捜腿 Akira Normal P+G Throw + ROM Downward Ground Punch (B2#503)!
     throwDef: { bank: 2, id: 573 },  // Paired victim motion (V60 u16@13 = vid 815)
     throwMeta: {
-      total30: 42,
+      total30: 43,
       slam30: 16,
       extraHit30: 27,
-      followUpClip: { ref: { bank: 1, id: 6 }, start30: 20, dur30: 14, anchorXZ: [0.12, 0.36] },
-      atkEnd: [0.21, -0.02],
+      followUpClip: { ref: { bank: 2, id: 503 }, start30: 18, dur30: 25, addOffsetXZ: [0.14, 0.29] },
+      atkEnd: [0.14, 0.29],
       defEnd: [-0.25, 0.85],
       defEndKdYawOffset: -1.222,
       atkEndsGrounded: false,
@@ -364,7 +367,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     fk: { bank: 1, id: 3 },          // k=13  (25f) Jacky Knee
     fp: { bank: 2, id: 35 },         // k=23  (20f) Jacky Elbow
     ppk: { bank: 1, id: 103 },       // V60 chain (28f) Jacky P-P-K!
-    ppbp: { bank: 1, id: 199 },      // V60 chain (35f) Jacky P-P-←+P Beat Backfist!
+    ppbp: { bank: 2, id: 199 },      // V60 chain (20f, Bank1#56 alias @ 0x10fb3c) Jacky P-P-←+P Beat Backfist!
     ppbpK: { bank: 2, id: 64 },      // V60 chain (30f) Jacky P-P-←+P-K Spin Kick Finisher!
     cp: { bank: 1, id: 6 },          // k=26  (14f) Jacky Low Punch
     ck: { bank: 1, id: 7 },          // k=28  (25f) Jacky Low Sweep
@@ -433,7 +436,7 @@ function selectRomClip(
   frameFloat: number;
   loop: boolean;
   useRomY: boolean;
-  overrideRootXZ?: [number, number];
+  addRootXZ?: [number, number];
 } {
   const b1 = catalog.bank1;
   const tbl = getFighterMotionTable(f.fighterId);
@@ -564,10 +567,16 @@ function selectRomClip(
       else if (moveId === 'jk') clip = b1.get(VF1_BANK1_MOTIONS.jk);
 
       clip = clip ?? getMotion(catalog, tbl.p1) ?? b1.get(VF1_BANK1_MOTIONS.p1);
-      const frac = Math.min(1, f.moveFrame / totalSimFrames);
+      // Play authentic Sega AM2 attack & combo clips at 1:1 NATIVE 30Hz speed (0.5 ROM frames per 60Hz tick)
+      // instead of squashing 37-40f combo finishers into 200% fast-forward!
+      const frameFloat = clip
+        ? spec.isAir || spec.isPounce
+          ? Math.min(1, f.moveFrame / totalSimFrames) * (clip.frameCount - 1)
+          : Math.min(clip.frameCount - 1, f.moveFrame * 0.5)
+        : 0;
       return {
         clip,
-        frameFloat: clip ? frac * (clip.frameCount - 1) : 0,
+        frameFloat,
         loop: false,
         useRomY: !spec.isAir && !spec.isPounce,
       };
@@ -575,29 +584,21 @@ function selectRomClip(
 
     case 'throw_exec': {
       // Full synchronized Sega AM2 ROM attacker throw animation (30 Hz native),
-      // with optional spliced follow-up punch clip (Akira B2#572 normal throw + B1#6 downward punch!)
+      // with optional spliced ROM follow-up downward punch clip (Akira B2#572 normal throw + B2#503 ground punch!)
       const f30 = f.stateFrame * 0.5;
       const fu = tbl.throwMeta.followUpClip;
       if (fu && f30 >= fu.start30) {
-        if (f30 < fu.start30 + fu.dur30) {
-          const fuClip = getMotion(catalog, fu.ref);
-          const fuLocal = ((f30 - fu.start30) / fu.dur30) * ((fuClip?.frameCount ?? 14) - 1);
-          return {
-            clip: fuClip,
-            frameFloat: fuLocal,
-            loop: false,
-            useRomY: true,
-            overrideRootXZ: fu.anchorXZ,
-          };
-        }
-        // Smooth recovery back to standing after follow-up punch
-        const clip = getMotion(catalog, tbl.throwAtk);
-        const recLocal = 24 + Math.min(7, f30 - (fu.start30 + fu.dur30));
+        const fuClip = getMotion(catalog, fu.ref);
+        const fuLocal = Math.min(
+          (fuClip?.frameCount ?? fu.dur30) - 1,
+          Math.max(0, f30 - fu.start30)
+        );
         return {
-          clip,
-          frameFloat: recLocal,
+          clip: fuClip,
+          frameFloat: fuLocal,
           loop: false,
           useRomY: true,
+          addRootXZ: fu.addOffsetXZ,
         };
       }
       const clip = getMotion(catalog, tbl.throwAtk);
@@ -644,10 +645,23 @@ function selectRomClip(
 
     case 'knockdown':
     case 'ko': {
-      const clip = b1.get(VF1_BANK1_MOTIONS.knockdown);
+      // Authentic ROM supine lying pose:
+      // - Post-throw victims ALREADY ended lying flat at the exact pose of B1#116 f=0 (head=(-23,47,0), flat back!).
+      //   Hold B1#116 f=0 (instead of twisted B1#117 neck-crunch!) for 100% seamless ROM lying posture.
+      // - Normal strike knockdowns play B1#26 (30f standing-to-flat-supine fall ending at the exact same flat pose!).
+      if (f.postThrowDown) {
+        const clip = b1.get(116) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
+        return {
+          clip,
+          frameFloat: 0,
+          loop: false,
+          useRomY: true,
+        };
+      }
+      const clip = b1.get(26) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
       return {
         clip,
-        frameFloat: f.stateFrame * 0.5,
+        frameFloat: clip ? Math.min(clip.frameCount - 1, f.stateFrame * 0.5) : 0,
         loop: false,
         useRomY: true,
       };
@@ -785,21 +799,29 @@ export function applyCombatRigPose(
   if (!clip) return;
 
   sampleRomMotionFrame(clip, sel.frameFloat, sel.loop, _romSample);
-  if (sel.overrideRootXZ) {
-    _romSample[0] = sel.overrideRootXZ[0];
-    _romSample[2] = sel.overrideRootXZ[1];
+  if (sel.addRootXZ) {
+    _romSample[0] += sel.addRootXZ[0];
+    _romSample[2] += sel.addRootXZ[1];
   }
 
   const isSyncThrow = f.state === 'throw_exec' || f.state === 'thrown';
+  const isAtomicThrowHandoff =
+    (f.state === 'knockdown' || f.state === 'ko') && !!f.postThrowDown && f.stateFrame <= 2;
   const blendAlpha = isSyncThrow
     ? f.stateFrame <= 1
       ? 1.0
-      : sel.overrideRootXZ
-        ? 0.55
-        : 0.85
-    : f.state === 'attack' || f.state === 'hitstun'
-      ? 0.58
-      : 0.34;
+      : sel.addRootXZ
+        ? 0.62
+        : 0.88
+    : isAtomicThrowHandoff
+      ? 1.0
+      : f.state === 'attack'
+        ? f.moveFrame <= 2
+          ? 0.65
+          : 0.94
+        : f.state === 'hitstun'
+          ? 0.65
+          : 0.36;
 
   applyRomChannelsToRig(rig, _romSample, timeSec, tgpSinLut, {
     applyRootXZ: isSyncThrow,
