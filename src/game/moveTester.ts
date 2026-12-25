@@ -174,8 +174,8 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
     });
   }
 
-  // 6. P-P-P-↓+K (Pai, Lau, Sarah)
-  if (key === 'pai' || key === 'lau' || key === 'sarah') {
+  // 6. P-P-P-↓+K (Pai, Lau, Sarah, Dural)
+  if (key === 'pai' || key === 'lau' || key === 'sarah' || key === 'dural') {
     cases.push({
       id: 'pppkLow',
       name: '4連下段派生 (P-P-P-↓+K)',
@@ -263,8 +263,39 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
     });
   }
 
-  // 10. Signature Directional & 2-Button Specials
+  // 10. Complete 1993 VF1 Signature Directional, Diagonal, Dash & 2-Button Specials
   cases.push(
+    {
+      id: 'dfP',
+      name: key === 'akira' ? '猛虎硬爬山 (↘+P / ↓→+P)' : '斜め下打撃 (↘+P)',
+      command: key === 'akira' ? '↘ + P (or ↓→+P)' : '↘ + P',
+      expectedSeq: ['dfP'],
+      setup: 'mid',
+      buildSteps: () => [
+        { frames: 2, dir: 'DF', p: true, pTap: true },
+        { frames: 34, dir: 'N' },
+      ],
+    },
+    {
+      id: 'dfK',
+      name:
+        key === 'pai'
+          ? '旋裁腿 (↘+K)'
+          : key === 'lau'
+            ? '地掃腿 (↘+K)'
+            : key === 'kage'
+              ? '影すくい (↘+K)'
+              : key === 'akira'
+                ? '側腿 (↘+K)'
+                : '斜め下蹴り (↘+K)',
+      command: '↘ + K',
+      expectedSeq: ['dfK'],
+      setup: 'mid',
+      buildSteps: () => [
+        { frames: 2, dir: 'DF', k: true, kTap: true },
+        { frames: 42, dir: 'N' },
+      ],
+    },
     {
       id: 'bp',
       name: '固有打撃 (←+P)',
@@ -285,6 +316,37 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
       buildSteps: () => [
         { frames: 2, dir: 'B', k: true, kTap: true },
         { frames: 38, dir: 'N' },
+      ],
+    },
+    {
+      id: 'dashP',
+      name: 'ダッシュ打撃 (→→+P)',
+      command: '→→ + P',
+      expectedSeq: ['dashP'],
+      setup: 'mid',
+      buildSteps: () => [
+        { frames: 2, dir: 'F', dashFwd: true },
+        { frames: 2, dir: 'F', p: true, pTap: true },
+        { frames: 42, dir: 'N' },
+      ],
+    },
+    {
+      id: 'dashK',
+      name:
+        key === 'wolf'
+          ? 'ドロップキック (→→+K)'
+          : key === 'pai'
+            ? '旋風脚 (→→+K)'
+            : key === 'kage'
+              ? '龍尾閃 (→→+K)'
+              : 'ダッシュ蹴り (→→+K)',
+      command: '→→ + K',
+      expectedSeq: ['dashK'],
+      setup: 'mid',
+      buildSteps: () => [
+        { frames: 2, dir: 'F', dashFwd: true },
+        { frames: 2, dir: 'F', k: true, kTap: true },
+        { frames: 48, dir: 'N' },
       ],
     },
     {

@@ -113,7 +113,13 @@ export interface FighterV60MotionTable {
   ck: MotionRef;
   bp: MotionRef;
   bk: MotionRef;
+  /** Authentic 1993 VF1 ↘+P (Down-Forward + P: Akira 猛虎硬爬山, Lau 虎砲, Wolf/Jeffry Upper, etc.) */
+  dfP: MotionRef;
+  /** Authentic 1993 VF1 ↘+K (Down-Forward + K: Pai 旋裁腿, Lau 地掃腿, Kage 影すくい, Akira 側腿, etc.) */
+  dfK: MotionRef;
   dashP: MotionRef;
+  /** Authentic 1993 VF1 →→+K (Dash Kick: Wolf Dropkick, Pai 旋風脚, Kage 龍尾閃, Sarah Mirage Kick, etc.) */
+  dashK: MotionRef;
   sigPK: MotionRef;
   sigKG: MotionRef;
   /** Authentic VF1 ↖+K (Back-Up + K) Somersault Kick */
@@ -163,10 +169,13 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     cp: { bank: 1, id: 6 },          // k=26  (14f) Low Punch
     ck: { bank: 1, id: 7 },          // k=28  (25f) Low Sweep
     bp: { bank: 2, id: 4 },          // Cmd[28] (30f) 鉄山靠 Tetsuzanko!
-    bk: { bank: 2, id: 454 },        // Cmd[31] (41f) 連環腿 Renkantai Kick!
-    dashP: { bank: 1, id: 240 },     // Cmd[9]  (18f) 躍歩頂肘 Yakuho Chochu!
-    sigPK: { bank: 2, id: 37 },      // Cmd[6]  (35f) 崩撃雲身双虎掌 Soukosho!
-    sigKG: { bank: 1, id: 86 },      // k=94    (28f) 提膝弾腿 Teishitsu Dantai!
+    bk: { bank: 2, id: 454 },        // Cmd[31] (43f) 連環腿 Renkantai Kick!
+    dfP: { bank: 2, id: 1 },         // k=88    (21f) 猛虎硬爬山 Mouko Kouhazan (↘+P / ↓→+P)!
+    dfK: { bank: 1, id: 52 },        // k=50    (28f) 側腿 Sokutai (↘+K)!
+    dashP: { bank: 1, id: 240 },     // Cmd[9]  (18f) 裡門頂肘 Rimon Chochu (→→+P)!
+    dashK: { bank: 1, id: 57 },      // k=110   (35f) 躍歩飛び蹴り Yakuho Flying Kick (→→+K)!
+    sigPK: { bank: 2, id: 168 },     // k=5     (16f) 崩撃雲身双虎掌 Soukosho (P+K, true palm strike)!
+    sigKG: { bank: 1, id: 86 },      // k=94    (28f) 提膝弾腿 Teishitsu Dantai (K+G)!
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Kick Finisher
     kk: { bank: 1, id: 3 },          // k=109   (25f) Kick
     throwAtk: { bank: 2, id: 572 },  // Cmd[34] (32f) 倒身捜腿 Akira Normal P+G Throw + ROM Downward Ground Punch (B2#503)!
@@ -215,14 +224,17 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     ppk: { bank: 2, id: 132 },       // V60 chain (28f) Pai P-P-K!
     cp: { bank: 2, id: 355 },        // k=26  (13f) Pai Low Punch
     ck: { bank: 2, id: 374 },        // k=28  (24f) Pai Low Sweep
-    bp: { bank: 2, id: 595 },        // Cmd[22] (25f) 燕青裏掌 Ensei Palm!
-    bk: { bank: 2, id: 523 },        // Cmd[2]  (33f) 旋風脚 Senpukyaku!
-    dashP: { bank: 2, id: 524 },     // Cmd[4]  (33f) 翻身掌 Hanshinsho!
-    sigPK: { bank: 1, id: 8 },       // k=134   (33f) 燕青連掌 Ensei Rensho!
-    sigKG: { bank: 1, id: 193 },     // k=94    (30f) バック宙蹴り Somersault!
-    somersault: { bank: 1, id: 193 }, // ↖+K    (30f) バック宙蹴り Somersault!
+    bp: { bank: 1, id: 4 },          // k=23    (20f) 燕青裏掌 Ensei Back Palm (true strike, distinct from lowDown B2#595)!
+    bk: { bank: 1, id: 198 },        // k=97    (30f) 高蹴腿 High Crescent Kick (footY=1.45m)!
+    dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) 燕青崩拳 Ensei Upper Palm (↘+P)!
+    dfK: { bank: 2, id: 524 },       // Cmd[4]  (34f) 旋裁腿 Deep Crouching 410° Low Spin Sweep (↘+K)!
+    dashP: { bank: 2, id: 449 },     // k=44    (40f) 翻身掌 Hanshinsho Palm Strike (→→+P)!
+    dashK: { bank: 2, id: 523 },     // Cmd[2]  (35f) 旋風脚 Senpukyaku High Spin Kick (→→+K)!
+    sigPK: { bank: 1, id: 8 },       // k=134   (33f) 燕青連脚 Ensei Spin Kick (P+K)!
+    sigKG: { bank: 1, id: 193 },     // k=94    (30f) 燕青脚 Ensei Rising Kick (K+G)!
+    somersault: { bank: 2, id: 538 }, // ↖+K   (30f) バック宙蹴り True Backflip Somersault (footY=2.44m)!
     pppk: { bank: 2, id: 525 },      // V60 chain (37f) Pai P-P-P-K Finisher!
-    pppkLow: { bank: 2, id: 131 },   // V60 chain (38f) Pai P-P-P-↓+K Low Finisher!
+    pppkLow: { bank: 2, id: 136 },   // V60 @0x50aa (35f) Pai P-P-P-↓+K TRUE Deep Crouching 410° Low Spin Sweep (pelY=0.57m, footY=0.44m)!
     kk: { bank: 2, id: 449 },        // k=44    (37f) Pai Spin Kick
     throwAtk: { bank: 2, id: 6 },    // Cmd[39] (60f) 背負い投げ Pai Standing Throw!
     throwDef: { bank: 2, id: 7 },    // Paired victim motion (V60 u16@13 = vid 249)
@@ -266,12 +278,15 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     cp: { bank: 1, id: 6 },          // k=26  (14f) Lau Low Punch
     ck: { bank: 1, id: 7 },          // k=28  (25f) Lau Low Sweep
     bp: { bank: 2, id: 229 },        // k=100   (25f) 斜上掌 Shajousho!
-    bk: { bank: 2, id: 180 },        // Cmd[4]  (34f) 虎燕旋風脚 Spin Kick!
-    dashP: { bank: 2, id: 587 },     // k=48    (25f) 虎燕突き Koen Thrust!
-    sigPK: { bank: 2, id: 230 },     // k=101   (25f) 虎燕双掌 Koen Twin Palm!
-    sigKG: { bank: 2, id: 582 },     // Cmd[2]  (34f) 虎燕脚 Koen Crescent Kick!
+    bk: { bank: 2, id: 582 },        // Cmd[2]  (36f) 虎燕旋風脚 High Spin Kick!
+    dfP: { bank: 2, id: 230 },       // k=101   (25f) 虎砲 Kohou Upper Palm (↘+P)!
+    dfK: { bank: 2, id: 180 },       // Cmd[4]  (36f) 地掃腿 Deep Crouching 410° Low Spin Sweep (↘+K)!
+    dashP: { bank: 2, id: 601 },     // k=136   (24f) 虎燕突き Koen Thrust Palm (→→+P, true strike)!
+    dashK: { bank: 2, id: 587 },     // k=48    (25f) 虎燕飛び蹴り Koen Jumping Kick (→→+K)!
+    sigPK: { bank: 2, id: 449 },     // k=44    (40f) 虎燕双掌 Koen Twin Palm (P+K, true strike)!
+    sigKG: { bank: 1, id: 193 },     // k=94    (30f) 虎燕脚 Koen Crescent Kick (K+G)!
     pppk: { bank: 2, id: 98 },       // V60 chain (38f) Lau P-P-P-K Finisher!
-    pppkLow: { bank: 2, id: 131 },   // V60 chain (38f) Lau P-P-P-↓+K Low Finisher!
+    pppkLow: { bank: 1, id: 9 },     // k=135   (35f) Lau P-P-P-↓+K TRUE Deep Crouching 411° Low Spin Sweep (pelY=0.57m, footY=0.43m)!
     kk: { bank: 2, id: 449 },        // k=44    (37f) Lau Spin Kick
     throwAtk: { bank: 2, id: 247 },  // Cmd[39] (58f) 虎燕投げ Lau Standing Throw!
     throwDef: { bank: 2, id: 248 },  // Paired victim motion (V60 u16@13 = vid 490)
@@ -309,10 +324,13 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     cp: { bank: 2, id: 357 },        // k=26  (15f) Wolf Low Punch
     ck: { bank: 2, id: 384 },        // k=28  (26f) Wolf Low Kick
     bp: { bank: 2, id: 446 },        // Cmd[10] (35f) ショートラリアット Lariat!
-    bk: { bank: 1, id: 123 },        // k=44    (40f) ドロップキック Dropkick!
-    dashP: { bank: 2, id: 31 },      // Cmd[9]  (44f) ボディプレス Charging Body Press!
-    sigPK: { bank: 2, id: 164 },     // k=100   (25f) トマホークチョップ Chop!
-    sigKG: { bank: 2, id: 386 },     // k=94    (28f) フライングニールキック!
+    bk: { bank: 2, id: 522 },        // k=24    (25f) ローリングソバット Spin Kick (true kick, footY=1.34m)!
+    dfP: { bank: 2, id: 164 },       // k=100   (25f) ボディブロー / アッパー (↘+P)!
+    dfK: { bank: 2, id: 517 },       // k=48    (18f) ローニー / ミドルキック (↘+K)!
+    dashP: { bank: 2, id: 31 },      // Cmd[9]  (44f) ボディプレス Charging Body Press (→→+P)!
+    dashK: { bank: 2, id: 144 },     // k=41    (30f) ドロップキック True Flying Dropkick (→→+K, pelY=1.85m)!
+    sigPK: { bank: 1, id: 123 },     // k=44    (40f) トマホークチョップ Diving Chop (P+K)!
+    sigKG: { bank: 2, id: 386 },     // k=94    (29f) フライングニールキック (K+G)!
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Wolf Power Combo
     kk: { bank: 2, id: 388 },        // k=109   (26f) Wolf Boot
     throwAtk: { bank: 2, id: 207 },  // Cmd[39] (70f) フロントスープレックス / ボディスラム Wolf Normal P+G Throw!
@@ -355,11 +373,14 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     ppk: { bank: 1, id: 103 },       // fallback (Jeffry has no P-P-K in VF1 ROM)
     cp: { bank: 2, id: 358 },        // k=26  (15f) Jeffry Low Punch
     ck: { bank: 2, id: 379 },        // k=28  (26f) Jeffry Low Kick
-    bp: { bank: 2, id: 160 },        // k=100   (25f) ハンマーパンチ Hammer!
-    bk: { bank: 1, id: 123 },        // k=44    (40f) ヒールキック Heel Kick!
-    dashP: { bank: 2, id: 433 },     // Cmd[9]  (23f) ヘッドバット / Charge!
-    sigPK: { bank: 2, id: 161 },     // k=101   (25f) ダブルハンマー Double!
-    sigKG: { bank: 2, id: 541 },     // Cmd[36] (27f) ケンカキック Power Kick!
+    bp: { bank: 2, id: 161 },        // k=101   (25f) ハンマーパンチ Hammer!
+    bk: { bank: 2, id: 522 },        // k=24    (25f) ヒールキック Heel Kick (true kick, footY=1.34m)!
+    dfP: { bank: 2, id: 160 },       // k=100   (25f) アッパーカット Uppercut (↘+P)!
+    dfK: { bank: 2, id: 517 },       // k=48    (18f) トーキック Toe Kick (↘+K)!
+    dashP: { bank: 2, id: 433 },     // Cmd[9]  (23f) ヘッドバット / Charge (→→+P)!
+    dashK: { bank: 2, id: 144 },     // k=41    (30f) ヒップアタック / フライングキック (→→+K)!
+    sigPK: { bank: 1, id: 123 },     // k=44    (40f) ダブルハンマー Double Hammer (P+K)!
+    sigKG: { bank: 2, id: 541 },     // Cmd[36] (27f) ケンカキック Power Spin Kick (K+G)!
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Jeffry Finisher
     kk: { bank: 2, id: 383 },        // k=109   (26f) Jeffry Kick
     throwAtk: { bank: 2, id: 48 },   // Cmd[39] (89f) バックドロップ / スープレックス Jeffry Normal P+G Throw!
@@ -402,12 +423,15 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     ppk: { bank: 1, id: 103 },       // V60 chain (28f) Kage P-P-K!
     cp: { bank: 2, id: 356 },        // k=26  (13f) Kage Low Punch
     ck: { bank: 2, id: 364 },        // k=28  (24f) Kage Low Sweep
-    bp: { bank: 2, id: 415 },        // Cmd[24] (25f) 裏拳 / 葉隠打 Uraken!
-    bk: { bank: 2, id: 528 },        // Cmd[35] (30f) 弧月蹴り Kogetsu Kick!
-    dashP: { bank: 2, id: 393 },     // Cmd[23] (23f) 十文字突進 Jumonji!
-    sigPK: { bank: 2, id: 270 },     // Cmd[14] (60f) 葉隠疾風連撃 Shippu!
-    sigKG: { bank: 2, id: 258 },     // k=94    (39f) 踵落とし Heel Drop!
-    somersault: { bank: 2, id: 506 }, // Cmd[32] (58f) バック宙蹴り Somersault!
+    bp: { bank: 2, id: 268 },        // k=44    (40f) 裏拳 / 霞掌打 Uraken Strike (true hand strike, replacing back-roll B2#415)!
+    bk: { bank: 2, id: 580 },        // Cmd[18] (30f) 弧月蹴り Kogetsu High Kick!
+    dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) 水月掌 Suigetsu Palm (↘+P)!
+    dfK: { bank: 2, id: 276 },       // Cmd[31] (39f) 影すくい Deep Crouching 361° Low Sweep (↘+K, pelY=0.48m, footY=0.32m)!
+    dashP: { bank: 2, id: 393 },     // Cmd[23] (23f) 影滑り・前転突進 Forward Ninja Roll (→→+P)!
+    dashK: { bank: 2, id: 270 },     // Cmd[14] (60f) 龍尾閃 720° Flying Dragon Roll Kick (→→+K)!
+    sigPK: { bank: 2, id: 506 },     // Cmd[32] (58f) 葉隠疾風連撃 Shippu Multi-Spin (P+K)!
+    sigKG: { bank: 2, id: 258 },     // k=94    (40f) 踵落とし Heel Drop (K+G)!
+    somersault: { bank: 2, id: 528 }, // Cmd[35] (30f) バック宙蹴り True Kage Backflip Somersault (footY=1.97m, spin=360°)!
     pppk: { bank: 1, id: 101 },      // V60 chain (33f) Kage P-P-P-K Finisher!
     kk: { bank: 2, id: 276 },        // Cmd[31] (39f) Kage Double Kick
     throwAtk: { bank: 1, id: 36 },   // Cmd[39] (40f) 葉隠投げ / 肩車 Kage Standing Throw!
@@ -450,14 +474,17 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     ppk: { bank: 1, id: 103 },       // V60 chain (28f) Sarah P-P-K!
     cp: { bank: 2, id: 354 },        // k=26  (13f) Sarah Low Punch
     ck: { bank: 2, id: 369 },        // k=28  (24f) Sarah Low Sweep
-    bp: { bank: 2, id: 463 },        // Cmd[31] (34f) バックナックル / ライジング!
-    bk: { bank: 2, id: 625 },        // Cmd[37] (25f) フラミンゴソバット Sobat!
-    dashP: { bank: 2, id: 272 },     // Cmd[18] (30f) マーシャル突進蹴り!
-    sigPK: { bank: 2, id: 529 },     // Cmd[36] (27f) ターンキック / ナックル!
-    sigKG: { bank: 2, id: 266 },     // k=94    (40f) サマーソルトキック Somersault!
-    somersault: { bank: 2, id: 266 }, // ↖+K    (40f) サマーソルトキック Somersault!
-    pppk: { bank: 2, id: 266 },      // V60 chain (40f) Sarah P-P-P-K Somersault Finisher!
-    pppkLow: { bank: 2, id: 538 },   // V60 chain (30f) Sarah P-P-P-↓+K Low Finisher!
+    bp: { bank: 2, id: 226 },        // (24f)   スピンバックナックル Spin Backfist (true strike, replacing jump-kick B2#463)!
+    bk: { bank: 2, id: 625 },        // Cmd[37] (25f) フラミンゴソバット Sobat (footY=1.60m)!
+    dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) アッパーカット Uppercut (↘+P)!
+    dfK: { bank: 2, id: 272 },       // Cmd[18] (30f) サイドキック Side Kick (↘+K)!
+    dashP: { bank: 2, id: 35 },      // k=23    (20f) ライジングエルボー Rising Elbow (→→+P, true strike)!
+    dashK: { bank: 2, id: 463 },     // Cmd[31] (34f) ミラージュ飛び蹴り Flying Kick (→→+K, dZ:+1.96m)!
+    sigPK: { bank: 2, id: 278 },     // k=44    (40f) トルネードキック Tornado Spin (P+K)!
+    sigKG: { bank: 2, id: 529 },     // Cmd[36] (27f) スピンサイドキック Spin Side Kick (K+G)!
+    somersault: { bank: 2, id: 538 }, // ↖+K   (30f) サマーソルトキック True Backflip Somersault (footY=2.44m)!
+    pppk: { bank: 2, id: 266 },      // V60 chain (40f) Sarah P-P-P-K Rising Kick Finisher!
+    pppkLow: { bank: 2, id: 630 },   // (38f)   Sarah P-P-P-↓+K TRUE Deep Crouching Low Spin Sweep (pelY=0.62m, footY=0.40m)!
     kk: { bank: 2, id: 632 },        // V60 chain (21f) Sarah K-K / →+K-K Double Kick!
     throwAtk: { bank: 1, id: 237 },  // Cmd[39] (57f) ネックブリーカー Sarah Standing Throw!
     throwDef: { bank: 1, id: 238 },  // Paired victim motion (V60 u16@13 = vid 239)
@@ -491,12 +518,15 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     ppbpK: { bank: 2, id: 64 },      // V60 chain (30f) Jacky P-P-←+P-K Spin Kick Finisher!
     cp: { bank: 1, id: 6 },          // k=26  (14f) Jacky Low Punch
     ck: { bank: 1, id: 7 },          // k=28  (25f) Jacky Low Sweep
-    bp: { bank: 2, id: 226 },        // k=7     (22f) スピンバックナックル!
-    bk: { bank: 2, id: 628 },        // Cmd[31] (25f) スピンヒールキック!
-    dashP: { bank: 2, id: 177 },     // Cmd[2]  (36f) フラッシュピストン!
-    sigPK: { bank: 2, id: 272 },     // Cmd[18] (30f) エルボースピン!
-    sigKG: { bank: 2, id: 70 },      // Cmd[36] (27f) サマーソルトキック!
-    somersault: { bank: 2, id: 266 }, // ↖+K    (40f) サマーソルトキック Somersault!
+    bp: { bank: 2, id: 226 },        // k=7     (24f) スピンバックナックル Spin Backfist!
+    bk: { bank: 2, id: 628 },        // Cmd[31] (25f) スピンヒールキック Spin Heel Kick (footY=1.45m)!
+    dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) ライトニングアッパー Uppercut (↘+P)!
+    dfK: { bank: 2, id: 272 },       // Cmd[18] (30f) サイドキック Side Kick (↘+K)!
+    dashP: { bank: 2, id: 199 },     // (20f)   フラッシュピストン Beat Piston Punch (→→+P, true strike)!
+    dashK: { bank: 2, id: 177 },     // Cmd[2]  (36f) ハイスピンキック High Spin Kick (→→+K)!
+    sigPK: { bank: 2, id: 411 },     // k=94    (28f) ライトニングキック Lightning Side Kick (P+K)!
+    sigKG: { bank: 2, id: 70 },      // Cmd[36] (27f) スピンサイドキック Spin Side Kick (K+G)!
+    somersault: { bank: 2, id: 538 }, // ↖+K   (30f) サマーソルトキック True Backflip Somersault (footY=2.44m)!
     pppk: { bank: 2, id: 64 },       // Spin Kick
     kk: { bank: 2, id: 225 },        // V60 chain (32f) Jacky K-K Spinning Back Kick!
     throwAtk: { bank: 2, id: 33 },   // Cmd[39] (78f) ブレーンバスター Jacky Normal P+G Throw!
@@ -529,13 +559,17 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     ppk: { bank: 1, id: 103 },       // V60 chain (28f) Dural P-P-K!
     cp: { bank: 1, id: 6 },          // k=26  (14f) Dural Low Punch
     ck: { bank: 1, id: 7 },          // k=28  (25f) Dural Low Sweep
-    bp: { bank: 2, id: 595 },        // Cmd[22] (25f) Chrome Palm Bash
-    bk: { bank: 2, id: 454 },        // Cmd[31] (41f) Chrome Spin Kick
-    dashP: { bank: 2, id: 31 },      // Cmd[9]  (44f) Chrome Body Charge
-    sigPK: { bank: 2, id: 4 },       // Cmd[28] (27f) Chrome Soukosho
-    sigKG: { bank: 2, id: 70 },      // Cmd[36] (27f) Chrome Somersault
-    somersault: { bank: 2, id: 266 }, // ↖+K    (40f) Chrome Somersault Kick!
+    bp: { bank: 2, id: 229 },        // k=100   (25f) クローム斜上掌 Chrome Shajousho!
+    bk: { bank: 2, id: 454 },        // Cmd[31] (43f) クローム連環腿 Chrome Spin Kick!
+    dfP: { bank: 2, id: 1 },         // k=88    (21f) クローム猛虎硬爬山 Chrome Mouko (↘+P)!
+    dfK: { bank: 2, id: 276 },       // Cmd[31] (39f) クローム影すくい Chrome Low Spin Sweep (↘+K)!
+    dashP: { bank: 2, id: 31 },      // Cmd[9]  (44f) クロームボディプレス Chrome Body Charge (→→+P)!
+    dashK: { bank: 2, id: 523 },     // Cmd[2]  (35f) クローム旋風脚 Chrome High Spin Kick (→→+K)!
+    sigPK: { bank: 2, id: 4 },       // Cmd[28] (30f) クローム鉄山靠 Chrome Tetsuzanko (P+K)!
+    sigKG: { bank: 2, id: 70 },      // Cmd[36] (27f) クロームスピンキック Chrome Spin Kick (K+G)!
+    somersault: { bank: 2, id: 538 }, // ↖+K   (30f) クロームサマーソルト True Backflip Somersault!
     pppk: { bank: 1, id: 101 },      // V60 chain (33f) Dural P-P-P-K Finisher!
+    pppkLow: { bank: 1, id: 9 },     // k=135   (35f) Dural P-P-P-↓+K Deep Crouching Low Spin Sweep!
     kk: { bank: 1, id: 3 },          // k=109   (25f) Dural Kick
     throwAtk: { bank: 2, id: 207 },  // Cmd[39] (70f) Chrome Front Suplex Normal P+G Throw!
     throwDef: { bank: 2, id: 208 },  // Paired victim motion (V60 u16@13 = vid 450)
@@ -699,7 +733,10 @@ function selectRomClip(
       else if (moveId === 'ck') clip = getMotion(catalog, tbl.ck);
       else if (moveId === 'bp') clip = getMotion(catalog, tbl.bp);
       else if (moveId === 'bk') clip = getMotion(catalog, tbl.bk);
+      else if (moveId === 'dfP') clip = getMotion(catalog, tbl.dfP);
+      else if (moveId === 'dfK') clip = getMotion(catalog, tbl.dfK);
       else if (moveId === 'dashP') clip = getMotion(catalog, tbl.dashP);
+      else if (moveId === 'dashK') clip = getMotion(catalog, tbl.dashK);
       else if (moveId === 'sigPK') clip = getMotion(catalog, tbl.sigPK);
       else if (moveId === 'sigKG') clip = getMotion(catalog, tbl.sigKG);
       else if (moveId === 'somersault') clip = getMotion(catalog, tbl.somersault ?? tbl.sigKG);
@@ -709,10 +746,16 @@ function selectRomClip(
       else if (moveId === 'ppbpK') clip = getMotion(catalog, tbl.ppbpK ?? tbl.ppk);
       else if (moveId === 'kk') clip = getMotion(catalog, tbl.kk);
       else if (moveId === 'throw' || moveId === 'throwF' || moveId === 'throwB' || moveId === 'throwBF') {
-        // Throw grab-attempt / whiff reach (only enters full ROM throw_exec once grab connects!)
-        const grabClip = catalog.bank2.get(572) ?? getMotion(catalog, tbl.throwAtk);
+        // Authentic 1993 VF1 V60 k=76 (ALL = Bank 1 #35, 10f universal two-hand grab reach & recoil) for all non-Akira fighters,
+        // and Akira's signature short reach (B2#572 frames 0..9) on his directional command throws!
+        const isAkira = !f.fighterId || f.fighterId.startsWith('akira');
+        const grabClip = isAkira
+          ? (catalog.bank2.get(572) ?? b1.get(35) ?? getMotion(catalog, tbl.throwAtk))
+          : (b1.get(35) ?? getMotion(catalog, tbl.throwAtk));
         const reachFrac = Math.min(1, f.moveFrame / totalSimFrames);
-        const reachFrame = reachFrac < 0.5 ? reachFrac * 2 * 9 : (1 - reachFrac) * 2 * 9;
+        const reachFrame = isAkira
+          ? (reachFrac < 0.5 ? reachFrac * 2 * 9 : (1 - reachFrac) * 2 * 9)
+          : reachFrac * ((grabClip?.frameCount ?? 10) - 1);
         return {
           clip: grabClip,
           frameFloat: grabClip ? Math.min(grabClip.frameCount - 1, Math.max(0, reachFrame)) : 0,

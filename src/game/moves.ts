@@ -14,12 +14,15 @@ export type MoveId =
   | 'fp'
   | 'bp'
   | 'cp'
+  | 'dfP'
   | 'dashP'
   | 'k'
   | 'kk'
   | 'fk'
   | 'bk'
   | 'ck'
+  | 'dfK'
+  | 'dashK'
   | 'sigPK'
   | 'sigKG'
   | 'somersault'
@@ -324,6 +327,67 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     reachOffset: 0.15,
     hitRadius: 0.19,
     lungeSpeed: 4.2,
+    sfxHeavy: true,
+  },
+  dfP: {
+    id: 'dfP',
+    label: 'Diagonal Strike (↘+P)',
+    startup: 10,
+    active: 5,
+    recovery: 16,
+    damage: 21,
+    hitLevel: 'mid',
+    knockback: 3.1,
+    blockPush: 2.0,
+    launchY: 3.4,
+    hitstun: 24,
+    blockstun: 13,
+    hitstop: 7,
+    activeLimb: 'wristR',
+    reachOffset: 0.14,
+    hitRadius: 0.18,
+    lungeSpeed: 3.2,
+    sfxHeavy: true,
+  },
+  dfK: {
+    id: 'dfK',
+    label: 'Diagonal Kick (↘+K)',
+    startup: 10,
+    active: 6,
+    recovery: 19,
+    damage: 20,
+    hitLevel: 'low',
+    knockback: 2.4,
+    blockPush: 1.8,
+    launchY: 2.8,
+    hitstun: 26,
+    blockstun: 14,
+    hitstop: 7,
+    activeLimb: 'ankleL',
+    reachOffset: 0.16,
+    hitRadius: 0.18,
+    lungeSpeed: 2.4,
+    isSweep: true,
+    sfxHeavy: true,
+  },
+  dashK: {
+    id: 'dashK',
+    label: 'Dash Special Kick (→→+K)',
+    startup: 11,
+    active: 6,
+    recovery: 21,
+    damage: 26,
+    hitLevel: 'mid',
+    knockback: 4.2,
+    blockPush: 2.4,
+    launchY: 4.4,
+    hitstun: 28,
+    blockstun: 15,
+    hitstop: 8,
+    activeLimb: 'ankleR',
+    reachOffset: 0.17,
+    hitRadius: 0.19,
+    lungeSpeed: 4.0,
     sfxHeavy: true,
   },
   cp: {
@@ -681,7 +745,10 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
 export interface FighterMoveFlavor {
   bp: string;
   bk: string;
+  dfP: string;
+  dfK: string;
   dashP: string;
+  dashK: string;
   sigPK: string;
   sigKG: string;
   pppk: string;
@@ -691,21 +758,27 @@ export interface FighterMoveFlavor {
 
 const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
   akira: {
-    bp: '鉄山靠 Tetsuzanko (←+P)',
+    bp: '鉄山靠 Tetsuzanko (←+P / ←→+P+K)',
     bk: '連環腿 Renkantai (←+K)',
-    dashP: '躍歩頂肘 Yakuho Chochu (→→+P)',
+    dfP: '猛虎硬爬山 Mouko Kouhazan (↘+P / ↓→+P)',
+    dfK: '側腿 Sokutai (↘+K)',
+    dashP: '裡門頂肘 Rimon Chochu (→→+P)',
+    dashK: '躍歩飛び蹴り Yakuho Kick (→→+K)',
     sigPK: '崩撃雲身双虎掌 Soukosho (P+K)',
     sigKG: '提膝弾腿 Teishitsu Dantai (K+G)',
     pppk: '八極連撃 (P-P-P-K)',
-    throwLabel: '倒身捜腿 Toushin Soutai (←+P+G / →+P+G)',
-    pounce: '震脚追い討ち (↑+P)',
+    throwLabel: '倒身捜腿 Toushin Soutai (→+P+G)',
+    pounce: '震脚2連追い討ち (↑+P)',
   },
   pai: {
-    bp: '燕青裏掌 Ensei Palm (←+P)',
-    bk: '旋風脚 Senpukyaku (←+K)',
+    bp: '燕青裏掌 Ensei Back Palm (←+P)',
+    bk: '高蹴腿 High Crescent Kick (←+K)',
+    dfP: '燕青崩拳 Ensei Upper (↘+P)',
+    dfK: '旋裁腿 Low Spin Sweep (↘+K)',
     dashP: '翻身掌 Hanshinsho (→→+P)',
-    sigPK: '燕青連掌 Ensei Rensho (P+K)',
-    sigKG: 'バック宙蹴り Somersault (K+G)',
+    dashK: '旋風脚 Senpukyaku (→→+K)',
+    sigPK: '燕青連脚 Ensei Spin Kick (P+K)',
+    sigKG: '燕青脚 Ensei Rising Kick (K+G)',
     pppk: '燕青拳四連撃 (P-P-P-K)',
     throwLabel: '背負い投げ (P+G)',
     pounce: '燕青追い討ち (↑+P)',
@@ -713,7 +786,10 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
   lau: {
     bp: '斜上掌 Shajousho (←+P)',
     bk: '虎燕旋風脚 Spin Kick (←+K)',
+    dfP: '虎砲 Kohou Upper Palm (↘+P)',
+    dfK: '地掃腿 Low Spin Sweep (↘+K)',
     dashP: '虎燕突き Koen Thrust (→→+P)',
+    dashK: '虎燕飛び蹴り Koen Jump Kick (→→+K)',
     sigPK: '虎燕双掌 Koen Twin Palm (P+K)',
     sigKG: '虎燕脚 Koen Crescent (K+G)',
     pppk: '虎燕四連撃 (P-P-P-K)',
@@ -722,8 +798,11 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
   },
   wolf: {
     bp: 'ショートラリアット Lariat (←+P)',
-    bk: 'ドロップキック Dropkick (←+K)',
+    bk: 'ローリングソバット Sobat (←+K)',
+    dfP: 'ボディブロー / アッパー (↘+P)',
+    dfK: 'ローニー / ミドルキック (↘+K)',
     dashP: 'ボディプレス Body Press (→→+P)',
+    dashK: 'ドロップキック Dropkick (→→+K)',
     sigPK: 'トマホークチョップ Chop (P+K)',
     sigKG: 'フライングニールキック (K+G)',
     pppk: 'パワーコンビネーション (P-P-P-K)',
@@ -733,7 +812,10 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
   jeffry: {
     bp: 'ハンマーパンチ Hammer (←+P)',
     bk: 'ヒールキック Heel Kick (←+K)',
+    dfP: 'アッパーカット Uppercut (↘+P)',
+    dfK: 'トーキック Toe Kick (↘+K)',
     dashP: 'ヘッドバット Headbutt (→→+P)',
+    dashK: 'ヒップアタック / 飛び蹴り (→→+K)',
     sigPK: 'ダブルハンマー Double (P+K)',
     sigKG: 'ケンカキック Power Kick (K+G)',
     pppk: 'パンクラチオン連撃 (P-P-P-K)',
@@ -741,21 +823,27 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     pounce: 'ボディスタンプ追い討ち (↑+P)',
   },
   kage: {
-    bp: '裏拳 Uraken (←+P)',
+    bp: '霞掌打 / 裏拳 Uraken (←+P)',
     bk: '弧月蹴り Kogetsu Kick (←+K)',
-    dashP: '十文字 Jumonji (→→+P)',
-    sigPK: '疾風肘打 Shippu Strike (P+K)',
+    dfP: '水月掌 Suigetsu Palm (↘+P)',
+    dfK: '影すくい Low Spin Sweep (↘+K)',
+    dashP: '影滑り・前転突進 Roll (→→+P)',
+    dashK: '龍尾閃 Dragon Roll Kick (→→+K)',
+    sigPK: '葉隠疾風連撃 Shippu (P+K)',
     sigKG: '踵落とし Heel Drop (K+G)',
     pppk: '葉隠四連撃 (P-P-P-K)',
     throwLabel: '肩車 / 葉隠投げ (P+G)',
     pounce: '忍法追い討ち (↑+P)',
   },
   sarah: {
-    bp: 'バックナックル Backfist (←+P)',
+    bp: 'スピンバックナックル Backfist (←+P)',
     bk: 'フラミンゴソバット Sobat (←+K)',
+    dfP: 'アッパーカット Uppercut (↘+P)',
+    dfK: 'サイドキック Side Kick (↘+K)',
     dashP: 'ライジングエルボー Elbow (→→+P)',
-    sigPK: 'ターンナックル Turn Fist (P+K)',
-    sigKG: 'サマーソルトキック Somersault (K+G)',
+    dashK: 'ミラージュ飛び蹴り Mirage (→→+K)',
+    sigPK: 'トルネードキック Tornado (P+K)',
+    sigKG: 'スピンサイドキック Spin (K+G)',
     pppk: 'マーシャル四連撃 (P-P-P-K)',
     throwLabel: 'ネックブリーカー (P+G)',
     pounce: 'ジャンピングスタンプ (↑+P)',
@@ -763,19 +851,25 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
   jacky: {
     bp: 'スピンバックナックル (←+P)',
     bk: 'スピンヒールキック Spin (←+K)',
+    dfP: 'ライトニングアッパー (↘+P)',
+    dfK: 'サイドキック Side Kick (↘+K)',
     dashP: 'フラッシュピストン (→→+P)',
-    sigPK: 'エルボースピン Elbow (P+K)',
-    sigKG: 'サマーソルトキック Somersault (K+G)',
+    dashK: 'ハイスピンキック Spin (→→+K)',
+    sigPK: 'ライトニングキック (P+K)',
+    sigKG: 'スピンサイドキック (K+G)',
     pppk: '截拳道四連撃 (P-P-P-K)',
     throwLabel: 'ブレーンバスター (P+G)',
     pounce: 'ジャンピングスタンプ (↑+P)',
   },
   dural: {
-    bp: 'クローム鉄山靠 Chrome Bash (←+P)',
-    bk: 'クロームサマーソルト (←+K)',
-    dashP: 'クロームエルボー (→→+P)',
-    sigPK: 'クローム双虎掌 (P+K)',
-    sigKG: 'クローム旋風脚 (K+G)',
+    bp: 'クローム斜上掌 Chrome Bash (←+P)',
+    bk: 'クローム連環腿 Spin Kick (←+K)',
+    dfP: 'クローム猛虎硬爬山 (↘+P)',
+    dfK: 'クローム影すくい Sweep (↘+K)',
+    dashP: 'クロームボディプレス (→→+P)',
+    dashK: 'クローム旋風脚 High Spin (→→+K)',
+    sigPK: 'クローム鉄山靠 Tetsuzanko (P+K)',
+    sigKG: 'クロームスピンキック (K+G)',
     pppk: 'デュラル四連撃 (P-P-P-K)',
     throwLabel: 'クロームスープレックス (P+G)',
     pounce: 'クローム追い討ち (↑+P)',
@@ -857,7 +951,10 @@ export function getFighterMoveLabel(fighterId: string, moveId: MoveId): string {
   if (fl) {
     if (moveId === 'bp') return fl.bp;
     if (moveId === 'bk') return fl.bk;
+    if (moveId === 'dfP') return fl.dfP;
+    if (moveId === 'dfK') return fl.dfK;
     if (moveId === 'dashP') return fl.dashP;
+    if (moveId === 'dashK') return fl.dashK;
     if (moveId === 'sigPK') return fl.sigPK;
     if (moveId === 'sigKG') return fl.sigKG;
     if (moveId === 'pppk') return fl.pppk;
@@ -905,10 +1002,10 @@ export function getFighterComboNext(
 
   if (curMove === 'p3') {
     if (press === 'k') {
-      if (key === 'pai' || key === 'lau' || key === 'sarah') {
+      if (key === 'pai' || key === 'lau' || key === 'sarah' || key === 'dural') {
         return dir.down ? 'pppkLow' : 'pppk';
       }
-      if (key === 'kage' || key === 'dural') {
+      if (key === 'kage') {
         return 'pppk';
       }
     }
@@ -954,9 +1051,12 @@ export function getFighterCommandList(fighterId: string): Array<[string, string]
   const rows: Array<[string, string]> = [
     ['Move / Jump', 'A D W S (or ← → ↑ ↓) · Double-tap Dash'],
     ['ROM Combos', combos],
+    ['↘ + P', fl.dfP],
+    ['↘ + K', fl.dfK],
     ['← + P', fl.bp],
     ['← + K', fl.bk],
     ['→→ + P', fl.dashP],
+    ['→→ + K', fl.dashK],
     ['P + K (or I)', fl.sigPK],
     ['K + G (or O)', fl.sigKG],
   ];
@@ -1019,11 +1119,13 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     pk: [30, 8, 9, 0],
     ppk: [28, 8, 9, 0],
     pppk: [37, 9, 12, 0],
-    pppkLow: [38, 10, 11, 0],
+    pppkLow: [35, 10, 12, 0],
+    dfK: [34, 9, 12, 0],
+    dashK: [35, 10, 12, 0],
     k: [24, 7, 9, 0],
     fk: [24, 7, 9, 0],
     lowDown: [25, 9, 12, 0],
-    somersault: [30, 8, 13, 0],
+    somersault: [30, 5, 11, 0],
   },
   lau: {
     p1: [16, 5, 6, 6],
@@ -1032,7 +1134,9 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     pk: [30, 8, 9, 0],
     ppk: [30, 8, 9, 0],
     pppk: [38, 10, 13, 0],
-    pppkLow: [38, 10, 11, 0],
+    pppkLow: [35, 10, 12, 0],
+    dfK: [36, 10, 13, 0],
+    dashK: [25, 9, 13, 0],
     k: [25, 8, 10, 0],
     fk: [25, 8, 10, 0],
   },
@@ -1047,7 +1151,9 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     k: [24, 8, 9, 9],
     fk: [25, 8, 10, 0],
     kk: [32, 10, 11, 0],
-    somersault: [40, 8, 13, 0],
+    dfK: [30, 7, 10, 0],
+    dashK: [36, 10, 13, 0],
+    somersault: [30, 5, 11, 0],
   },
   sarah: {
     p1: [11, 4, 5, 5],
@@ -1056,11 +1162,13 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     pk: [23, 7, 8, 0],
     ppk: [28, 8, 9, 0],
     pppk: [40, 8, 10, 0],
-    pppkLow: [30, 5, 7, 0],
+    pppkLow: [38, 12, 16, 0],
+    dfK: [30, 7, 10, 0],
+    dashK: [34, 8, 12, 0],
     k: [24, 7, 8, 8],
     fk: [24, 7, 8, 8],
     kk: [21, 11, 12, 0],
-    somersault: [40, 8, 13, 0],
+    somersault: [30, 5, 11, 0],
   },
   kage: {
     p1: [11, 4, 5, 5],
@@ -1069,9 +1177,11 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     pk: [23, 7, 8, 0],
     ppk: [28, 8, 9, 0],
     pppk: [33, 9, 10, 0],
+    dfK: [39, 11, 15, 0],
+    dashK: [60, 11, 18, 0],
     k: [24, 7, 9, 0],
     fk: [24, 7, 9, 0],
-    somersault: [58, 10, 15, 0],
+    somersault: [30, 7, 12, 0],
   },
   wolf: {
     p1: [13, 6, 7, 8],
@@ -1096,10 +1206,13 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     pk: [23, 7, 8, 0],
     ppk: [28, 8, 9, 0],
     pppk: [33, 9, 10, 0],
+    pppkLow: [35, 10, 12, 0],
+    dfK: [39, 11, 15, 0],
+    dashK: [35, 10, 12, 0],
     k: [25, 8, 10, 0],
     fk: [25, 8, 10, 0],
     lowDown: [25, 9, 12, 0],
-    somersault: [40, 8, 13, 0],
+    somersault: [30, 5, 11, 0],
   },
 };
 

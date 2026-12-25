@@ -87,6 +87,8 @@ export class Model1Viewer {
   private p2Material: THREE.ShaderMaterial;
   private stageMaterial: THREE.ShaderMaterial;
   private shadowMaterial: THREE.ShaderMaterial;
+  /** Directional light-projected planar shadow onto the outer ground (-0.505m) during Ring Out! */
+  private ringOutShadowMaterial: THREE.ShaderMaterial;
   private wireframeMaterial: THREE.MeshBasicMaterial;
   private normalLineMaterial: THREE.LineBasicMaterial;
   private gridHelper: THREE.GridHelper;
@@ -198,6 +200,8 @@ export class Model1Viewer {
     this.syncMaterialSide();
 
     this.shadowMaterial = createPlanarShadowMaterial();
+    this.ringOutShadowMaterial = createPlanarShadowMaterial();
+    this.ringOutShadowMaterial.uniforms.uPlaneY.value = -0.505;
 
     this.wireframeMaterial = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
@@ -313,8 +317,8 @@ export class Model1Viewer {
       this.rotAngle = 0;
       this.modelGroup.rotation.y = 0;
       this.simAccumSec = 0;
-      this.camCurrentPos.set(0.25, 1.65, 4.6);
-      this.camCurrentLook.set(0, 0.95, 0);
+      this.camCurrentPos.set(0.25, 1.34, 4.6);
+      this.camCurrentLook.set(0, 1.03, 0);
       this.camera.position.copy(this.camCurrentPos);
       this.camera.lookAt(this.camCurrentLook);
     } else {
@@ -403,7 +407,13 @@ export class Model1Viewer {
     const lx = cosEl * tgpSin(this.tgpSinLut, az);
     const ly = tgpSin(this.tgpSinLut, el);
     const lz = cosEl * tgpCos(this.tgpSinLut, az);
-    for (const mat of [this.mainMaterial, this.p2Material, this.stageMaterial, this.shadowMaterial]) {
+    for (const mat of [
+      this.mainMaterial,
+      this.p2Material,
+      this.stageMaterial,
+      this.shadowMaterial,
+      this.ringOutShadowMaterial,
+    ]) {
       mat.uniforms.uLightDir.value.set(lx, ly, lz).normalize();
     }
   }
@@ -832,10 +842,16 @@ export class Model1Viewer {
           const showDisc = this.options.showShadow && this.options.qualityPreset === 'low';
           if (this.p1Rig) {
             const p1RingOut = p1.state === 'ringout';
-            // Hide stage-deck planar shadow (Y=+0.018m) while ringed-out off the 50cm pedestal,
-            // and place the ground contact shadow disc right on the lower outer ground (Y=-0.50m)!
-            for (const sm of this.p1Rig.shadowMeshes) sm.visible = usePlanar && !p1RingOut;
-            if (this.options.showShadow && (showDisc || p1RingOut)) {
+            // Authentic Sega Model 1 directional light-projected polygonal shadow on BOTH the ring deck (+0.018m)
+            // and the lower outer arena ground (-0.505m) during Ring Out — never a flat unlit round blob!
+            const p1ShadowMat = p1RingOut ? this.ringOutShadowMaterial : this.shadowMaterial;
+            for (const sm of this.p1Rig.shadowMeshes) {
+              sm.visible = usePlanar;
+              if (usePlanar && sm.material !== p1ShadowMat) {
+                sm.material = p1ShadowMat;
+              }
+            }
+            if (showDisc) {
               const p1Ground = p1RingOut ? -0.505 : 0.019;
               const s1 = Math.max(0.45, 1.0 - Math.max(0, p1.y - p1Ground) * 0.22);
               this.p1DiscShadow.position.set(p1.x, p1Ground, p1.z);
@@ -849,8 +865,14 @@ export class Model1Viewer {
           }
           if (this.p2Rig) {
             const p2RingOut = p2.state === 'ringout';
-            for (const sm of this.p2Rig.shadowMeshes) sm.visible = usePlanar && !p2RingOut;
-            if (this.options.showShadow && (showDisc || p2RingOut)) {
+            const p2ShadowMat = p2RingOut ? this.ringOutShadowMaterial : this.shadowMaterial;
+            for (const sm of this.p2Rig.shadowMeshes) {
+              sm.visible = usePlanar;
+              if (usePlanar && sm.material !== p2ShadowMat) {
+                sm.material = p2ShadowMat;
+              }
+            }
+            if (showDisc) {
               const p2Ground = p2RingOut ? -0.505 : 0.019;
               const s2 = Math.max(0.45, 1.0 - Math.max(0, p2.y - p2Ground) * 0.22);
               this.p2DiscShadow.position.set(p2.x, p2Ground, p2.z);
@@ -961,7 +983,7 @@ export class Model1Viewer {
     const midZ = (p1z + p2z) * 0.5;
     const maxY = Math.max(Math.max(0, p1.y), Math.max(0, p2.y));
     const clampedMinY = Math.max(-2.2, Math.min(p1.y, p2.y));
-    const midY = 0.95 + maxY * 0.42 + (clampedMinY < 0 ? clampedMinY * 0.35 : 0);
+    const midY = 1.03 + maxY * 0.42 + (clampedMinY < 0 ? clampedMinY * 0.35 : 0);
 
     const dx = p2x - p1x;
     const dz = p2z - p1z;
@@ -983,7 +1005,8 @@ export class Model1Viewer {
     // Compensate for narrower viewport aspect ratios (sidebar open / portrait mobile) so both fighters stay framed
     const aspectBoost = Math.max(1.0, 1.48 / Math.max(0.65, this.camera.aspect));
     const camDist = Math.min(9.2, Math.max(4.1, (3.45 + dist * 0.85 + maxY * 0.6) * aspectBoost));
-    const camHeight = 1.55 + maxY * 0.36 + (dist > 3.5 ? 0.25 : 0);
+    // Authentic 1993 Model 1 low-horizon broadcast camera height (matches arcade Stage 1 clouds framing!)
+    const camHeight = 1.32 + maxY * 0.36 + (dist > 3.5 ? 0.20 : 0);
 
     if (phase === 'match_end') {
       // Dramatic victory orbit around winner!

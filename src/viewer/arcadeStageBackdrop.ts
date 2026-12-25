@@ -115,23 +115,23 @@ export function buildArcadeStageBackdrop(
     tex.needsUpdate = true;
     textures.push(tex);
 
-    // Calibrated from pixel-row scans of mpr-16086+87 so each pack's true horizon meets the outer ground
-    // (Y = -0.52m) cleanly at R = 92m, placing Stage 1 Jacky's ocean & white clouds (v=0.42..0.63),
-    // Stage 3 Sarah's neon skyline (v=0.38..0.52), Mt. Fuji, Canyon, Sunset, Lake, Desert & Dawn prominently in sky view!
+    // Calibrated from pixel-row & horizontal scans of all 8 decoded mpr-16086+87 packs so each pack's
+    // true horizon meets the outer ground (Y = -0.52m) cleanly at R = 92m, placing Stage 1 Jacky's
+    // ocean strip & giant fluffy white clouds right behind the fighters' torsos just like 1993 Model 1!
     const R = 92;
     const horizonVByPack: Record<number, number> = {
-      0: 0.40, // Pack 0 Jacky Beach (384px: sand 0..0.40, ocean & white clouds 0.42..0.63, sky 0.65..1.0)
-      1: 0.08, // Pack 1 Jeffry Canyon (256px)
-      2: 0.10, // Pack 2 Wolf Sunset (256px)
-      3: 0.34, // Pack 3 Sarah Night City (384px: dark 0..0.34, city lights 0.38..0.52, night sky 0.55..1.0)
-      4: 0.06, // Pack 4 Kage Mt. Fuji (256px)
-      5: 0.05, // Pack 5 Lau Desert (256px)
-      6: 0.08, // Pack 6 Pai Lake (256px)
-      7: 0.10, // Pack 7 Akira / Dural Dawn (256px)
+      0: 0.38, // Pack 0 Jacky Beach (384px: sand 0..0.38, ocean & bright white clouds 0.40..0.64, deep blue sky 0.65..1.0)
+      1: 0.08, // Pack 1 Jeffry Canyon (256px: Monument Valley red mesas & twin spires)
+      2: 0.08, // Pack 2 Wolf Sunset (256px: crimson-gold sunset horizon)
+      3: 0.35, // Pack 3 Sarah Night City (384px: neon downtown skyscrapers & night sky)
+      4: 0.06, // Pack 4 Kage Mt. Fuji (256px: snow-capped Mt. Fuji & lake reflection)
+      5: 0.05, // Pack 5 Lau Desert (256px: golden desert dunes)
+      6: 0.06, // Pack 6 Pai Lake (256px: misty lake & pine islets)
+      7: 0.07, // Pack 7 Akira / Dural Dawn (256px: golden sunrise clouds)
     };
     const horizonV = horizonVByPack[bgPack] ?? 0.08;
-    const cylTop = height >= 320 ? 28.0 : 29.0;
-    const cylH = (cylTop - -0.8) / Math.max(0.25, 1.0 - horizonV);
+    const cylTop = height >= 320 ? 22.0 : 23.0;
+    const cylH = (cylTop - -0.55) / Math.max(0.25, 1.0 - horizonV);
     const cylBottom = cylTop - cylH;
     const cylCenterY = (cylTop + cylBottom) * 0.5;
 
@@ -151,17 +151,19 @@ export function buildArcadeStageBackdrop(
     });
     const cylMesh = new THREE.Mesh(cylGeo, cylMat);
     cylMesh.position.y = cylCenterY;
-    // Align hero landmark (e.g. Mt. Fuji peak, Canyon mesas, Sunset glow, Night City core) squarely behind the -Z arena view!
+    // Exact center-of-screen alignment formula for flipped inner cylinder at -Z:
+    //   uCenter = ((0.5 - yaw / (2*PI)) % 1 + 1) % 1  =>  yaw = (0.5 - uTarget) * 2*PI
+    // Visually verified against all 8 decoded mpr-16086+87 panoramas so ZERO stages face an empty gap!
     const yawOffsets: Record<Exclude<ArcadeStageThemeId, 'none'>, number> = {
-      jacky: 0.4,
-      jeffry: 0.6,
-      sarah: -0.9,
-      kage: -2.15, // Places iconic snow-capped Mount Fuji cleanly behind the fighters!
-      pai: 0.2,
-      wolf: 1.85,  // Places bright crimson sunset core behind the fighters!
-      lau: 0.0,
-      akira: 1.5,  // Places golden dawn sky gleam behind the fighters!
-      dural: 1.5,
+      jacky: 1.70,   // Pack 0 uTarget=0.23 -> giant fluffy white cumulus clouds + ocean strip across full screen!
+      jeffry: -1.76, // Pack 1 uTarget=0.78 -> Monument Valley twin spires & red canyon mesas!
+      sarah: 1.07,   // Pack 3 uTarget=0.33 -> brightest golden downtown skyscraper cluster!
+      kage: -2.20,   // Pack 4 uTarget=0.85 -> iconic snow-capped Mount Fuji & lake reflection!
+      pai: -0.75,    // Pack 6 uTarget=0.62 -> misty lake, pine islets & bright sky break!
+      wolf: 1.38,    // Pack 2 uTarget=0.28 -> blazing crimson-gold sunset glow!
+      lau: 1.76,     // Pack 5 uTarget=0.22 -> golden sand dunes & horizon!
+      akira: 1.76,   // Pack 7 uTarget=0.22 -> golden dawn clouds & sunrise!
+      dural: 1.76,   // Pack 7 uTarget=0.22 -> golden dawn clouds & sunrise!
     };
     cylMesh.rotation.y = yawOffsets[themeId] ?? 0;
     cylMesh.frustumCulled = false;

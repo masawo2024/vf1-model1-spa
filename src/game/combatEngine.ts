@@ -672,8 +672,13 @@ export class Vf1CombatEngine {
           f.vx *= 0.35;
           f.vz *= 0.35;
           f.juggleCount = 0;
-          this.cameraShake = Math.max(this.cameraShake, 0.06);
-          this.sfxQueue.push({ kind: 'hitLight' });
+          const isOutsideRing =
+            this.ringOutEnabled &&
+            (Math.abs(f.x) > this.ringHalfExtent || Math.abs(f.z) > this.ringHalfExtent);
+          if (!isOutsideRing) {
+            this.cameraShake = Math.max(this.cameraShake, 0.06);
+            this.sfxQueue.push({ kind: 'hitLight' });
+          }
         } else if (f.state === 'attack' && f.moveId === 'pounce') {
           // Keep pounce attack alive through its grounded landing / 2nd hit / recovery frames!
           f.vx = 0;
@@ -754,7 +759,7 @@ export class Vf1CombatEngine {
         return;
       }
       if (inp.kPressed) {
-        this.startAttack(f, 'fk');
+        this.startAttack(f, 'dashK');
         return;
       }
       if (f.stateFrame >= 14) {
@@ -792,10 +797,12 @@ export class Vf1CombatEngine {
         f.moveId === 'fp' ||
         f.moveId === 'bp' ||
         f.moveId === 'cp' ||
+        f.moveId === 'dfP' ||
         f.moveId === 'k' ||
         f.moveId === 'fk' ||
         f.moveId === 'bk' ||
-        f.moveId === 'ck';
+        f.moveId === 'ck' ||
+        f.moveId === 'dfK';
       if (isBasicChordCancelable) {
         const cancelThrow =
           f.moveFrame <= 6 ? this.resolveThrowMove(f.fighterId, f.slot, inp, true) : null;
@@ -873,6 +880,13 @@ export class Vf1CombatEngine {
 
     // 1b. Check VF1 Signature 2-Button Specials (P+K / K+G) — support simultaneous press regardless of button order!
     if (inp.pkPressed || (inp.pPressed && inp.k) || (inp.kPressed && inp.p)) {
+      const fKey = f.fighterId.startsWith('akira') ? 'akira' : f.fighterId;
+      // Classic 1993 VF1 Akira ←→+P+K Tetsuzanko alias!
+      if (fKey === 'akira' && inp.forward && this.recentBackFrames[f.slot] > 0) {
+        this.recentBackFrames[f.slot] = 0;
+        this.startAttack(f, 'bp');
+        return;
+      }
       this.startAttack(f, 'sigPK');
       return;
     }
@@ -881,17 +895,30 @@ export class Vf1CombatEngine {
       return;
     }
 
-    // 2. Check Attacks (P / K + Directional Signature Moves)
+    // 2. Check Attacks (P / K + Complete 1993 VF1 Directional Signature Moves)
     if (inp.pPressed) {
-      if (inp.down) this.startAttack(f, 'cp');
-      else if (inp.forward) this.startAttack(f, 'fp');
-      else if (inp.back) this.startAttack(f, 'bp');
-      else this.startAttack(f, 'p1');
+      const fKey = f.fighterId.startsWith('akira') ? 'akira' : f.fighterId;
+      if (inp.down && inp.forward) {
+        this.startAttack(f, 'dfP');
+      } else if (fKey === 'akira' && inp.forward && this.recentDownFrames[f.slot] > 0) {
+        // Classic 1993 VF1 Akira ↓→+P 猛虎硬爬山 (Mouko Kouhazan)!
+        this.recentDownFrames[f.slot] = 0;
+        this.startAttack(f, 'dfP');
+      } else if (inp.down) {
+        this.startAttack(f, 'cp');
+      } else if (inp.forward) {
+        this.startAttack(f, 'fp');
+      } else if (inp.back) {
+        this.startAttack(f, 'bp');
+      } else {
+        this.startAttack(f, 'p1');
+      }
       return;
     }
 
     if (inp.kPressed) {
       if (inp.up && inp.back && hasFighterSomersault(f.fighterId)) this.startAttack(f, 'somersault');
+      else if (inp.down && inp.forward) this.startAttack(f, 'dfK');
       else if (inp.down) this.startAttack(f, 'ck');
       else if (inp.forward) this.startAttack(f, 'fk');
       else if (inp.back) this.startAttack(f, 'bk');
@@ -1092,6 +1119,18 @@ export class Vf1CombatEngine {
       return 'throwBF';
     }
 
+    // Classic 1993 VF1 Jeffry Splash Mountain command alias: ↘ + P+K!
+    if (
+      !allowHeldChord &&
+      (key === 'jeffry' || key === 'dural') &&
+      inp.down &&
+      inp.forward &&
+      (inp.pkPressed || (inp.pPressed && inp.k) || (inp.kPressed && inp.p)) &&
+      hasFighterCmdThrow(key, 'throwBF')
+    ) {
+      return 'throwBF';
+    }
+
     const chord = allowHeldChord
       ? inp.throwPressed || (inp.p && inp.g)
       : inp.throwPressed || (inp.pPressed && inp.g) || (inp.gPressed && inp.p);
@@ -1131,7 +1170,10 @@ export class Vf1CombatEngine {
       case 'kk':
       case 'bk':
       case 'bp':
+      case 'dfP':
+      case 'dfK':
       case 'dashP':
+      case 'dashK':
       case 'sigPK':
       case 'sigKG':
       case 'somersault':
@@ -1227,12 +1269,15 @@ export class Vf1CombatEngine {
       if (Math.abs(loser.x) > lim || Math.abs(loser.z) > lim) {
         loser.state = 'ringout';
         loser.stateFrame = 0;
-        // Propel outward off the stone platform edge
-        const outX = Math.abs(loser.x) > lim ? Math.sign(loser.x) * 2.4 : loser.vx * 0.6;
-        const outZ = Math.abs(loser.z) > lim ? Math.sign(loser.z) * 2.4 : loser.vz * 0.6;
+        // Authentic 1993 VF1 Ring Out: ZERO HP damage, ZERO strike sound, ZERO phantom uppercut launch!
+        // Stepping/falling off the stone ledge simply drops cleanly off the edge onto the outer ground.
+        const outX = Math.abs(loser.x) > lim ? Math.sign(loser.x) * 2.1 : loser.vx * 0.6;
+        const outZ = Math.abs(loser.z) > lim ? Math.sign(loser.z) * 2.1 : loser.vz * 0.6;
         loser.vx = outX;
         loser.vz = outZ;
-        loser.vy = Math.max(loser.vy, 2.2);
+        if (loser.y <= 0.05 && loser.vy <= 0.1) {
+          loser.vy = 0.25;
+        }
 
         winner.wins++;
         this.roundWinnerSlot = winner.slot;
@@ -1241,7 +1286,7 @@ export class Vf1CombatEngine {
         this.phaseFrame = 0;
         this.bannerTitle = 'RING OUT!';
         this.bannerSub = `${winner.name} TAKES ROUND ${this.roundNumber}`;
-        this.cameraShake = 0.14;
+        this.cameraShake = 0;
         this.sfxQueue.push({ kind: 'ringOut' });
         return;
       }
@@ -1396,7 +1441,7 @@ export class Vf1CombatEngine {
     if (attRig) {
       // Include knee/shoulder/torso capsules on elbow, knee, shoulder-ram & hybrid moves so physical body contact registers accurately
       const pairs: Array<[keyof FighterRig['joints'], keyof FighterRig['joints']]> =
-        att.moveId === 'bp' || att.moveId === 'fp' || att.moveId === 'sigPK'
+        att.moveId === 'bp' || att.moveId === 'fp' || att.moveId === 'dfP' || att.moveId === 'dashP' || att.moveId === 'sigPK'
           ? [
               ['elbowL', 'wristL'],
               ['elbowR', 'wristR'],
@@ -1404,7 +1449,12 @@ export class Vf1CombatEngine {
               ['shoulderR', 'elbowR'],
               ['pelvis', 'torso'],
             ]
-          : att.moveId === 'fk' || att.moveId === 'pppk' || att.moveId === 'bk' || att.moveId === 'somersault'
+          : att.moveId === 'fk' ||
+              att.moveId === 'pppk' ||
+              att.moveId === 'bk' ||
+              att.moveId === 'dfK' ||
+              att.moveId === 'dashK' ||
+              att.moveId === 'somersault'
             ? [
                 ['kneeL', 'ankleL'],
                 ['kneeR', 'ankleR'],
@@ -1716,12 +1766,22 @@ export class Vf1CombatEngine {
     def.facingYaw = t.yaw;
 
     // Exact ROM slam frame: deal throw damage, mat slam SFX, shake, and pop headgear off!
+    // If the throw flings the opponent OFF the ring deck (Ring Out), skip the ring-floor slam damage/sound!
     if (!t.slamDone && t.frame >= t.slam60) {
       t.slamDone = true;
-      const slamDmg = t.extraHit60 > 0 ? Math.round(t.damage * 0.55) : t.damage;
-      def.hp = Math.max(0, def.hp - slamDmg);
-      this.cameraShake = 0.14;
-      this.sfxQueue.push({ kind: 'throwSlam' });
+      const cosSlam = Math.cos(t.yaw);
+      const sinSlam = Math.sin(t.yaw);
+      const endDefX = t.originX + -t.defEnd[0] * cosSlam + t.defEnd[1] * sinSlam;
+      const endDefZ = t.originZ + t.defEnd[0] * sinSlam + t.defEnd[1] * cosSlam;
+      const thrownOffRing =
+        this.ringOutEnabled &&
+        (Math.abs(endDefX) > this.ringHalfExtent || Math.abs(endDefZ) > this.ringHalfExtent);
+      if (!thrownOffRing) {
+        const slamDmg = t.extraHit60 > 0 ? Math.round(t.damage * 0.55) : t.damage;
+        def.hp = Math.max(0, def.hp - slamDmg);
+        this.cameraShake = 0.14;
+        this.sfxQueue.push({ kind: 'throwSlam' });
+      }
       const pushDirX = Math.sin(t.yaw);
       const pushDirZ = Math.cos(t.yaw);
       this.dropHeadgearOnKnockdown(def, pushDirX * 2.4, 4.4, pushDirZ * 2.4);

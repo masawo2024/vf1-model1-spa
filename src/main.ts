@@ -2027,8 +2027,7 @@ class Vf1ViewerApp {
         }
         break;
       case 'ringOut':
-        // Authentic Chip 1 Ring Out impact (#20) + real mpr-16125.5 Announcer "RING OUT!" (#178, Reg3=0xF6)
-        triggerChip1(20, 32000, 0.9, 0);
+        // Authentic 1993 VF1 Ring Out: Announcer "RING OUT!" (#178, Reg3=0xF6) ONLY — ZERO strike hit SFX!
         triggerChip1(178, RATE_REG3_F6, 0.98, 0);
         break;
       case 'timeOver':

@@ -124,7 +124,7 @@ export function createPlanarShadowMaterial(): THREE.ShaderMaterial {
         vec4 worldPos = modelMatrix * vec4(position, 1.0);
         vec3 l = normalize(uLightDir);
         float denom = max(l.y, 0.22);
-        float t = (worldPos.y - uPlaneY) / denom;
+        float t = max(0.0, (worldPos.y - uPlaneY) / denom);
         vec3 projected = vec3(
           worldPos.x - l.x * t,
           uPlaneY + 0.0005,
