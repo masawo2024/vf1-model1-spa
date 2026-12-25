@@ -115,14 +115,18 @@ export function buildArcadeStageBackdrop(
     tex.needsUpdate = true;
     textures.push(tex);
 
-    // Calibrated to VF1 broadcast camera (Y=1.55 looking at Y=0.92 from Z=4.55 -> far ring edge projects to Y≈-15.6 at R=92):
-    //   - 256px packs (Canyon, Sunset, Mt. Fuji, Desert, Lake, Dawn): horizon sits at ~20% from bottom -> Y=[-28..+26]
-    //   - 384px packs (Jacky Beach, Sarah Night City): horizon sits at ~50% from bottom -> Y=[-50..+26]
+    // Calibrated so each ROM 2D pack's exact horizon row meets the outer ground plane (Y = -0.52m) cleanly at R = 92m,
+    // raising Mount Fuji, Canyon mesas, Sunset, Desert dunes, Lake mist, Beach clouds, and Night City
+    // skyline prominently into the visible sky window (Y = -0.5m .. +24m) right behind the fighters!
     const R = 92;
-    const isTallPack = height >= 320;
-    const cylBottom = isTallPack ? -50 : -28;
-    const cylTop = 26;
-    const cylH = cylTop - cylBottom;
+    const horizonVByPack: Record<number, number> = {
+      0: 0.57, // Pack 0 Jacky Beach (384px: sand 0..0.57, ocean/clouds 0.57..0.78, sky 0.78..1.0)
+      3: 0.43, // Pack 3 Sarah Night City (384px: dark 0..0.43, city skyline 0.43..0.64, night sky 0.64..1.0)
+    };
+    const horizonV = horizonVByPack[bgPack] ?? 0.02;
+    const cylTop = height >= 320 ? 26.0 : 29.0;
+    const cylH = (cylTop - -0.8) / Math.max(0.25, 1.0 - horizonV);
+    const cylBottom = cylTop - cylH;
     const cylCenterY = (cylTop + cylBottom) * 0.5;
 
     const cylGeo = new THREE.CylinderGeometry(R, R, cylH, 48, 1, true);
@@ -181,34 +185,70 @@ export function buildArcadeStageBackdrop(
     geometries.push(topGeo);
     materials.push(topMat);
 
-    // Seamless lower ground/ocean/night skirt below cylinder bottom (exact bottom-row ROM color)
-    const botCylGeo = new THREE.CylinderGeometry(R + 0.5, R + 0.5, 42, 32, 1, true);
-    const botMat = new THREE.MeshBasicMaterial({
-      color: bottomGroundColor,
-      side: THREE.BackSide,
+    // Authentic outer arena ground plane flush with the bottom of Bank 0's 0.50m raised ring pedestal (Y = -0.52m)!
+    // Catches Ring-Out fighters cleanly so they visibly land & rest on the ground outside the ring
+    // instead of falling into an empty void, blending seamlessly into the ROM horizon color at R = 92m!
+    const OUTER_FLOOR_Y = -0.52;
+    const groundGeo = new THREE.RingGeometry(0.1, R + 0.5, 48, 4);
+    groundGeo.rotateX(-Math.PI * 0.5);
+    const gPos = groundGeo.getAttribute('position');
+    const gCols = new Float32Array(gPos.count * 3);
+    const cFar = new THREE.Color(bottomGroundColor);
+    // Ensure dark stages (Sarah Night City / Akira Dawn) still show subtle visible ground contrast around the ring
+    const cNear = cFar.clone().lerp(new THREE.Color(0x283244), cFar.r + cFar.g + cFar.b < 0.25 ? 0.35 : 0.14);
+    // Subtle dark pedestal apron shadow immediately underneath the 8m×8m ring
+    const cUnder = cNear.clone().multiplyScalar(0.55);
+    const tmpC = new THREE.Color();
+    for (let i = 0; i < gPos.count; i++) {
+      const gx = gPos.getX(i);
+      const gz = gPos.getZ(i);
+      const dist = Math.hypot(gx, gz);
+      if (dist < 4.5) {
+        tmpC.copy(cUnder);
+      } else {
+        const t = Math.min(1, (dist - 4.5) / (R - 4.5));
+        tmpC.copy(cNear).lerp(cFar, Math.pow(t, 0.7));
+      }
+      gCols[i * 3] = tmpC.r;
+      gCols[i * 3 + 1] = tmpC.g;
+      gCols[i * 3 + 2] = tmpC.b;
+    }
+    groundGeo.setAttribute('color', new THREE.BufferAttribute(gCols, 3));
+    const groundMat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      side: THREE.DoubleSide,
+      fog: false,
+    });
+    const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+    groundMesh.position.y = OUTER_FLOOR_Y;
+    groundMesh.frustumCulled = false;
+    groundMesh.renderOrder = -6;
+    groundMesh.matrixAutoUpdate = false;
+    groundMesh.updateMatrix();
+    group.add(groundMesh);
+    geometries.push(groundGeo);
+    materials.push(groundMat);
+
+    // Subtle matte border apron outline around the outer floor (6m ring-out landing zone visual cue)
+    const apronGeo = new THREE.RingGeometry(4.02, 6.2, 4, 1);
+    apronGeo.rotateX(-Math.PI * 0.5);
+    apronGeo.rotateY(Math.PI * 0.25);
+    const apronMat = new THREE.MeshBasicMaterial({
+      color: cNear.clone().multiplyScalar(0.84),
+      transparent: true,
+      opacity: 0.45,
       depthWrite: false,
       fog: false,
     });
-    const botSkirt = new THREE.Mesh(botCylGeo, botMat);
-    botSkirt.position.y = cylBottom - 20.5;
-    botSkirt.frustumCulled = false;
-    botSkirt.renderOrder = -11;
-    botSkirt.matrixAutoUpdate = false;
-    botSkirt.updateMatrix();
-    group.add(botSkirt);
-    geometries.push(botCylGeo);
-    materials.push(botMat);
-
-    const botCapGeo = new THREE.CircleGeometry(R + 1, 32);
-    botCapGeo.rotateX(-Math.PI * 0.5);
-    const botCap = new THREE.Mesh(botCapGeo, botMat);
-    botCap.position.y = cylBottom - 41.0;
-    botCap.frustumCulled = false;
-    botCap.renderOrder = -11;
-    botCap.matrixAutoUpdate = false;
-    botCap.updateMatrix();
-    group.add(botCap);
-    geometries.push(botCapGeo);
+    const apronMesh = new THREE.Mesh(apronGeo, apronMat);
+    apronMesh.position.y = OUTER_FLOOR_Y + 0.008;
+    apronMesh.frustumCulled = false;
+    apronMesh.renderOrder = -5;
+    apronMesh.matrixAutoUpdate = false;
+    apronMesh.updateMatrix();
+    group.add(apronMesh);
+    geometries.push(apronGeo);
+    materials.push(apronMat);
 
     return { group, geometries, materials, textures, fogColor: bottomGroundColor };
   }

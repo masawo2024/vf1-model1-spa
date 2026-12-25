@@ -251,13 +251,15 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     baseObjectIndex: 73,
     defaultPaletteId: 'vf1-arcade',
     description: 'Bank 0 #73–#88 + ドレッド房(#89×3) — 褐色肌・髭・パンクラチオン',
-    // Exact V60 ROM 0x1b262 / 0x1b288 / 0x1b2ae 3-tuft dynamic dreadlock crest (Bank 0 #89 x 3)!
+    // Exact V60 ROM 0x1b262 / 0x1b288 / 0x1b2ae 3-tuft dynamic dreadlock crest (Bank 0 #89 x 3),
+    // with static baked hair tufts stripped from B0#78 so hair is NOT doubled!
     hairChains: [
       {
         attachTo: 'head',
         anchor: [0, 0.152, -0.075],
         basePitchX: 2.05,
         objectIds: [89],
+        meshScale: 0.8,
         springUp: true,
         stiffness: 42,
         damping: 0.84,
@@ -268,6 +270,7 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
         anchor: [0, 0.207, -0.04],
         basePitchX: 2.48,
         objectIds: [89],
+        meshScale: 0.8,
         springUp: true,
         stiffness: 44,
         damping: 0.84,
@@ -278,6 +281,7 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
         anchor: [0, 0.242, -0.005],
         basePitchX: 2.86,
         objectIds: [89],
+        meshScale: 0.8,
         springUp: true,
         stiffness: 46,
         damping: 0.84,
@@ -338,16 +342,15 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     bankIndex: 0,
     baseObjectIndex: 121,
     defaultPaletteId: 'vf1-arcade',
-    description: 'Bank 0 #121–#136 + ポニーテール(#137–#141×6節) — マーシャルアーツ',
+    description: 'Bank 0 #121–#136 + ポニーテール(#137–#141×5節) — マーシャルアーツ',
     hairChains: [
       {
         attachTo: 'head',
-        // Exact V60 ROM 0x1b350 6-link ponytail (#137,#138,#139,#140,#140,#141) anchored at Sarah Head #126's
+        // Authentic 5-link ponytail (#137,#138,#139,#140,#141) anchored at Sarah Head #126's
         // blue hair-tie ([0, 0.194, -0.112]) with static fallback tail tris stripped from #126!
-        // Restores full authentic 1993 arcade mid-to-lower back ponytail length (~0.45m)!
         anchor: [0, 0.194, -0.112],
         basePitchX: 0.62,
-        objectIds: [137, 138, 139, 140, 140, 141],
+        objectIds: [137, 138, 139, 140, 141],
         segSpacingScale: 0.85,
         meshScale: 0.96,
         stiffness: 11.0,
@@ -629,14 +632,16 @@ export function buildFighterRig(
       }
     }
     // Strip static/immobile fallback rear hair stubs baked into Bank 0 heads so articulated Verlet
-    // chains swing cleanly from the hairline root with zero rigid upper half:
-    //   - Sarah Head #126: blonde rear stub (cx < -0.115 && !isBlueTie)
-    //   - Lau   Head #56 : 3-ball rigid black braid stub (cx < -0.108)
-    //   - Wolf  Head #163: rigid brown ponytail stub behind red tie (cx < -0.108 && !isRedTie)
+    // chains swing cleanly from the hairline root with zero rigid upper half or doubled hair:
+    //   - Sarah  Head #126: blonde rear stub (cx < -0.115 && !isBlueTie)
+    //   - Lau    Head #56 : 3-ball rigid black braid stub (cx < -0.108)
+    //   - Wolf   Head #163: rigid brown ponytail stub behind red tie (cx < -0.112)
+    //   - Jeffry Head #78 : 2 static baked hair tufts (tris[380..727] & tris[1099..1834]), replaced by 3x dynamic B0#89!
     const isSarahStub = def.id === 'sarah' && bankIdx === 0 && meta.objectIndex === 126;
     const isLauStub = def.id === 'lau' && bankIdx === 0 && meta.objectIndex === 56;
     const isWolfStub = def.id === 'wolf' && bankIdx === 0 && meta.objectIndex === 163;
-    if (isSarahStub || isLauStub || isWolfStub) {
+    const isJeffryStub = def.id === 'jeffry' && bankIdx === 0 && meta.objectIndex === 78;
+    if (isSarahStub || isLauStub || isWolfStub || isJeffryStub) {
       const geo = decoded.geometry;
       const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
       const normAttr = geo.getAttribute('normal') as THREE.BufferAttribute | undefined;
@@ -661,6 +666,9 @@ export function buildFighterRig(
             // Wolf's reddish-brown hair shares high R with his red hair-tie; his red tie sits at cx >= -0.112
             // while the entire rigid brown ponytail stub sits strictly behind cx < -0.112!
             if (cx < -0.112) continue;
+          } else if (isJeffryStub) {
+            // Exact contiguous static tuft triangle blocks in Jeffry B0#78 (preserves smooth closed skull dome!)
+            if ((t >= 380 && t <= 727) || t >= 1099) continue;
           }
           keepTris.push(t);
         }
@@ -1278,9 +1286,9 @@ export function stepHeadPropPhysics(rig: FighterRig, dtSec: number): void {
   _tmpDeltaQ.setFromEuler(_tmpDeltaE);
   hp.mesh.quaternion.premultiply(_tmpDeltaQ).normalize();
 
-  // Ring deck bounce (top of ring is Y=0; if flying outside 3.9m ring edge, let it fall off the stage!)
+  // Ring deck bounce (top of ring is Y=0; outside 4.05m edge, bounce cleanly on the outer arena ground at Y=-0.48m!)
   const onRing = Math.abs(hp.worldPos.x) < 4.05 && Math.abs(hp.worldPos.z) < 4.05;
-  const floorY = onRing ? 0.05 : -6.0;
+  const floorY = onRing ? 0.05 : -0.48;
 
   if (hp.worldPos.y <= floorY) {
     hp.worldPos.y = floorY;

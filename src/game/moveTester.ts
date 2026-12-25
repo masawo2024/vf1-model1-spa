@@ -27,6 +27,8 @@ export interface MoveTestCase {
   expectThrowExec?: boolean;
   /** If true, verify that this input must NOT trigger a throw (e.g. Akira neutral P+G!) */
   expectNoThrow?: boolean;
+  /** If true, verify that the down attack physically CONNECTS against the 4-second downed opponent! */
+  expectDownHit?: boolean;
   /** Arena setup before running auto test */
   setup: 'close' | 'mid' | 'downed';
   /** Real lever+button frame script fed into combatEngine.step() */
@@ -344,17 +346,18 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
     });
   }
 
-  // 12. Down Attacks (↓+P & ↑+P)
+  // 12. Down Attacks (↓+P & ↑+P — verified against 4-second downed opponent!)
   cases.push(
     {
       id: 'lowDown',
       name: key === 'akira' ? '2連ダウン攻撃 (↓+P)' : 'ダウン攻撃 (↓+P)',
       command: '↓ + P (相手ダウン中)',
       expectedSeq: ['lowDown'],
+      expectDownHit: true,
       setup: 'downed',
       buildSteps: () => [
         { frames: 2, dir: 'D', p: true, pTap: true },
-        { frames: 54, dir: 'N' },
+        { frames: 62, dir: 'N' },
       ],
     },
     {
@@ -362,10 +365,11 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
       name: key === 'akira' ? '2連飛び込みダウン (↑+P)' : '飛び込みダウン (↑+P)',
       command: '↑ + P (相手ダウン中)',
       expectedSeq: ['pounce'],
+      expectDownHit: true,
       setup: 'downed',
       buildSteps: () => [
         { frames: 2, dir: 'U', p: true, pTap: true },
-        { frames: 78, dir: 'N' },
+        { frames: 84, dir: 'N' },
       ],
     }
   );
@@ -389,8 +393,10 @@ export class MoveTestController {
   private steps: AutoInputStep[] = [];
   private stepIdx = 0;
   private stepFrame = 0;
+  private activeEngine: Vf1CombatEngine | null = null;
   private observedSeq: MoveId[] = [];
   private observedThrowExec = false;
+  private observedDownHit = false;
   private lastTrackedMove: MoveId | null = null;
   private lastTrackedState = '';
   private settleFrames = 0;
@@ -422,6 +428,10 @@ export class MoveTestController {
   }
 
   public stopAuto(): void {
+    if (this.activeEngine) {
+      this.activeEngine.autoTestLongDown = false;
+      this.activeEngine = null;
+    }
     this.queue = [];
     this.activeCase = null;
     this.isAutoRunning = false;
@@ -436,6 +446,8 @@ export class MoveTestController {
     const tc = this.cases.find((c) => c.id === caseId);
     if (!tc) return;
     this.stopAuto();
+    this.activeEngine = engine;
+    engine.autoTestLongDown = true;
     this.loopAll = false;
     this.queue = [tc];
     this.startNextCase(engine);
@@ -450,6 +462,8 @@ export class MoveTestController {
         r.detail = '';
       }
     }
+    this.activeEngine = engine;
+    engine.autoTestLongDown = true;
     this.loopAll = true;
     this.loopCount = 1;
     this.queue = [...this.cases];
@@ -464,6 +478,8 @@ export class MoveTestController {
       next = this.queue.shift() ?? null;
     }
     if (!next) {
+      engine.autoTestLongDown = false;
+      this.activeEngine = null;
       this.activeCase = null;
       this.isAutoRunning = false;
       this.loopAll = false;
@@ -475,6 +491,7 @@ export class MoveTestController {
 
     this.activeCase = next;
     this.isAutoRunning = true;
+    engine.autoTestLongDown = true;
     this.activeAutoLabel = this.loopAll
       ? `[∞ #${this.loopCount}] ${next.name} [${next.command}]`
       : `${next.name} [${next.command}]`;
@@ -483,6 +500,7 @@ export class MoveTestController {
     this.stepFrame = 0;
     this.observedSeq = [];
     this.observedThrowExec = false;
+    this.observedDownHit = false;
     this.lastTrackedMove = null;
     this.lastTrackedState = '';
     this.settleFrames = 8;
@@ -511,7 +529,8 @@ export class MoveTestController {
     p2.y = 0; p2.vx = 0; p2.vy = 0; p2.vz = 0; p2.invulnFrames = 0; p2.downHitTaken = false;
     p2.moveId = null; p2.moveFrame = 0; p2.bufferedChain = null;
 
-    const halfDist = next.setup === 'close' ? 0.48 : next.setup === 'downed' ? 0.52 : 0.72;
+    // Authentic tight VF1 spacing (close=0.86m, downed=1.00m, mid=1.08m) so every ROM hitbox contacts naturally
+    const halfDist = next.setup === 'close' ? 0.43 : next.setup === 'downed' ? 0.50 : 0.54;
     p1.x = -halfDist; p1.z = 0; p1.facingYaw = Math.PI * 0.5;
     p2.x = halfDist;  p2.z = 0; p2.facingYaw = -Math.PI * 0.5;
 
@@ -587,7 +606,7 @@ export class MoveTestController {
   /**
    * Observe P1's actual resulting FighterState AFTER combatEngine.step() — works for BOTH auto & manual play!
    */
-  public observeAfterStep(p1: FighterState, rawManualInput: FighterInput | null): void {
+  public observeAfterStep(p1: FighterState, rawManualInput: FighterInput | null, p2?: FighterState): void {
     if (this.activeCase) {
       if (p1.state === 'attack' && p1.moveId && (p1.moveId !== this.lastTrackedMove || p1.moveFrame <= 1 && this.lastTrackedState !== 'attack')) {
         if (this.observedSeq[this.observedSeq.length - 1] !== p1.moveId) {
@@ -596,6 +615,9 @@ export class MoveTestController {
       }
       if (p1.state === 'throw_exec') {
         this.observedThrowExec = true;
+      }
+      if (p2?.downHitTaken || (this.activeCase.expectDownHit && p1.moveHitCount > 0)) {
+        this.observedDownHit = true;
       }
       this.lastTrackedMove = p1.moveId;
       this.lastTrackedState = p1.state;
@@ -672,6 +694,11 @@ export class MoveTestController {
       } else if (tc.expectThrowExec) {
         pass = this.observedThrowExec;
         r.detail = pass ? '投げ成立 OK' : `未成立 (${this.observedSeq.join('→') || 'なし'})`;
+      } else if (tc.expectDownHit) {
+        pass = this.seqContainsSubsequence(this.observedSeq, tc.expectedSeq) && this.observedDownHit;
+        r.detail = pass
+          ? `ダウン命中 OK (${this.observedSeq.join('→')})`
+          : `NG (技:${this.observedSeq.join('→') || 'なし'} / 命中:${this.observedDownHit ? '済' : '未'})`;
       } else {
         pass = this.seqContainsSubsequence(this.observedSeq, tc.expectedSeq);
         r.detail = pass

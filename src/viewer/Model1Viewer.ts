@@ -802,18 +802,20 @@ export class Model1Viewer {
           }
           const showDisc = this.options.showShadow && this.options.qualityPreset === 'low';
           if (showDisc && this.p1Rig) {
-            const s1 = Math.max(0.45, 1.0 - Math.max(0, p1.y) * 0.22);
-            this.p1DiscShadow.position.set(p1.x, 0.019, p1.z);
+            const p1Ground = p1.state === 'ringout' ? -0.50 : 0.019;
+            const s1 = Math.max(0.45, 1.0 - Math.max(0, p1.y - p1Ground) * 0.22);
+            this.p1DiscShadow.position.set(p1.x, p1Ground, p1.z);
             this.p1DiscShadow.scale.setScalar(s1);
-            this.p1DiscShadow.visible = p1.y > -0.4;
+            this.p1DiscShadow.visible = true;
           } else {
             this.p1DiscShadow.visible = false;
           }
           if (showDisc && this.p2Rig) {
-            const s2 = Math.max(0.45, 1.0 - Math.max(0, p2.y) * 0.22);
-            this.p2DiscShadow.position.set(p2.x, 0.019, p2.z);
+            const p2Ground = p2.state === 'ringout' ? -0.50 : 0.019;
+            const s2 = Math.max(0.45, 1.0 - Math.max(0, p2.y - p2Ground) * 0.22);
+            this.p2DiscShadow.position.set(p2.x, p2Ground, p2.z);
             this.p2DiscShadow.scale.setScalar(s2);
-            this.p2DiscShadow.visible = p2.y > -0.4;
+            this.p2DiscShadow.visible = true;
           } else {
             this.p2DiscShadow.visible = false;
           }

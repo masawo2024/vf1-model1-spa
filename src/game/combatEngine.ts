@@ -179,7 +179,10 @@ const WALK_FWD_SPEED = 2.65;
 const WALK_BACK_SPEED = 2.05;
 const DASH_FWD_SPEED = 5.4;
 const BACKSTEP_SPEED = 4.6;
-const MIN_SEPARATION = 0.72;
+// Authentic 1993 VF1 chest-to-chest body pushbox separation (meters)
+const MIN_SEPARATION = 0.62;
+// Exact outer ground level flush with the bottom of Bank 0's 0.50m raised ring pedestal!
+const OUTER_GROUND_Y = -0.52;
 const MAX_HP = 160;
 const ROUND_TIME_FRAMES = 30 * 60; // Classic VF1 30-second arcade timer!
 const ROUNDS_TO_WIN = 2;
@@ -243,6 +246,8 @@ export class Vf1CombatEngine {
   public ringHalfExtent = 3.72;
   public ringOutEnabled = true;
   public difficulty: CpuDifficulty = 'normal';
+  /** When true (during Run-All Auto-Test), keep knocked-down 2P lying on the floor for ~4 seconds so down attacks can be clearly verified! */
+  public autoTestLongDown = false;
 
   public bannerTitle = 'ROUND 1';
   public bannerSub = 'READY...';
@@ -688,7 +693,8 @@ export class Vf1CombatEngine {
       f.z += f.vz * DT;
       f.vx *= 0.82;
       f.vz *= 0.82;
-      const kdDuration = f.postThrowDown ? 42 : 56;
+      const kdDuration =
+        this.autoTestLongDown && f.slot === 1 ? 240 : f.postThrowDown ? 42 : 56;
       if (f.stateFrame >= kdDuration) {
         f.state = 'getup';
         f.stateFrame = 0;
@@ -832,11 +838,11 @@ export class Vf1CombatEngine {
     // 1. Check VF1 Down Attacks (追い討ち) when opponent is knocked down on the ring!
     if (opp.state === 'knockdown' && !opp.downHitTaken) {
       const distToDown = Math.hypot(opp.x - f.x, opp.z - f.z);
-      if (inp.pPressed && inp.up && distToDown < 3.4) {
+      if (inp.pPressed && inp.up && distToDown < 3.0) {
         this.startPounceAttack(f, opp);
         return;
       }
-      if (inp.pPressed && !inp.g && (inp.down || distToDown < 1.65)) {
+      if (inp.pPressed && !inp.g && (inp.down || distToDown < 1.38)) {
         this.startAttack(f, 'lowDown');
         return;
       }
@@ -979,16 +985,23 @@ export class Vf1CombatEngine {
 
     if (f.state === 'ringout') {
       f.vy += VF1_GRAVITY * 1.15 * DT;
-      f.vx *= 0.985;
-      f.vz *= 0.985;
+      f.vx *= 0.975;
+      f.vz *= 0.975;
       f.x += f.vx * DT;
       f.y += f.vy * DT;
       f.z += f.vz * DT;
-      if (f.y < -6.5) {
-        f.y = -6.5;
-        f.vy = 0;
-        f.vx *= 0.85;
-        f.vz *= 0.85;
+      // Land cleanly on the outer arena ground flush with the bottom of the 50cm ring pedestal!
+      if (f.y <= OUTER_GROUND_Y) {
+        f.y = OUTER_GROUND_Y;
+        if (f.vy < -1.8) {
+          f.vy = -f.vy * 0.28;
+          f.vx *= 0.55;
+          f.vz *= 0.55;
+        } else {
+          f.vy = 0;
+          f.vx *= 0.78;
+          f.vz *= 0.78;
+        }
       }
       return;
     }
@@ -1206,15 +1219,16 @@ export class Vf1CombatEngine {
       }
 
       const distDown = Math.hypot(def.x - att.x, def.z - att.z);
-      const maxDownReach = spec.isPounce ? 1.35 : 1.7;
-      if (distDown > maxDownReach || (spec.isPounce && att.y > 0.78)) return;
+      const maxDownReach = spec.isPounce ? 1.18 : 1.38;
+      if (distDown > maxDownReach || (spec.isPounce && att.y > 0.72)) return;
 
       att.moveHitCount++;
       if (att.moveHitCount >= maxDownHits) {
         att.moveHasHit = true;
       } else if (isAkira2Hit) {
         // Keep downed opponent pinned on the ring floor so Akira's 2nd follow-up ground punch connects cleanly!
-        const kdDuration = def.postThrowDown ? 42 : 56;
+        const kdDuration =
+          this.autoTestLongDown && def.slot === 1 ? 240 : def.postThrowDown ? 42 : 56;
         def.stateFrame = Math.min(def.stateFrame, kdDuration - 22);
       }
       def.downHitTaken = true;
@@ -1249,12 +1263,12 @@ export class Vf1CombatEngine {
       return;
     }
 
-    // Throws connect against any grounded standing/crouching/guarding opponent at close range (P+G!)
+    // Throws connect against any grounded standing/crouching/guarding opponent at authentic close VF1 grapple range!
     if (spec.isThrow) {
       if (this.activeThrow) return;
       if (def.y > 0.25 || def.state === 'thrown' || def.state === 'throw_exec') return;
       const dist = Math.hypot(def.x - att.x, def.z - att.z);
-      if (dist > 1.62) return;
+      if (dist > 1.2) return;
 
       att.moveHasHit = true;
       this.startSynchronizedThrow(att, def);
@@ -1302,27 +1316,57 @@ export class Vf1CombatEngine {
     };
 
     const rHit = spec.hitRadius;
+    // Authentic 1993 Model 1 defender hurtbox sphere radii (Head=15cm, Torso=21cm, Pelvis=20cm)
+    const HURT_HEAD_R = 0.15;
+    const HURT_TORSO_R = 0.21;
+    const HURT_PELVIS_R = 0.2;
     let hitConnected = false;
 
     if (attRig) {
+      // Include knee/shoulder/torso capsules on elbow, knee, shoulder-ram & hybrid moves so physical body contact registers accurately
       const pairs: Array<[keyof FighterRig['joints'], keyof FighterRig['joints']]> =
-        spec.activeLimb === 'wristL' || spec.activeLimb === 'wristR'
+        att.moveId === 'bp' || att.moveId === 'fp' || att.moveId === 'sigPK'
           ? [
               ['elbowL', 'wristL'],
               ['elbowR', 'wristR'],
+              ['shoulderL', 'elbowL'],
+              ['shoulderR', 'elbowR'],
+              ['pelvis', 'torso'],
             ]
-          : spec.activeLimb === 'ankleL' || spec.activeLimb === 'ankleR'
+          : att.moveId === 'fk' || att.moveId === 'pppk' || att.moveId === 'bk' || att.moveId === 'somersault'
             ? [
                 ['kneeL', 'ankleL'],
                 ['kneeR', 'ankleR'],
+                ['hipL', 'kneeL'],
+                ['hipR', 'kneeR'],
               ]
-            : [['pelvis', 'torso']];
+            : spec.activeLimb === 'wristL' || spec.activeLimb === 'wristR'
+              ? [
+                  ['elbowL', 'wristL'],
+                  ['elbowR', 'wristR'],
+                ]
+              : spec.activeLimb === 'ankleL' || spec.activeLimb === 'ankleR'
+                ? [
+                    ['kneeL', 'ankleL'],
+                    ['kneeR', 'ankleR'],
+                  ]
+                : [['pelvis', 'torso']];
 
       let bestDist = Infinity;
 
       for (const [bKey, tKey] of pairs) {
         attRig.joints[bKey].getWorldPosition(_capBase);
-        getRigLimbWorldPos(attRig, tKey as 'wristL' | 'wristR' | 'ankleL' | 'ankleR' | 'torso', spec.reachOffset, att.facingYaw, _capTip);
+        const limbQuery =
+          tKey === 'wristL' || tKey === 'wristR' || tKey === 'ankleL' || tKey === 'ankleR' || tKey === 'torso'
+            ? tKey
+            : 'torso';
+        if (limbQuery === tKey) {
+          getRigLimbWorldPos(attRig, limbQuery, spec.reachOffset, att.facingYaw, _capTip);
+        } else {
+          attRig.joints[tKey].getWorldPosition(_capTip);
+          _capTip.x += Math.sin(att.facingYaw) * (spec.reachOffset * 0.65);
+          _capTip.z += Math.cos(att.facingYaw) * (spec.reachOffset * 0.65);
+        }
 
         const dH = distPtSeg(_hurtHead, _capBase, _capTip);
         const dT = distPtSeg(_hurtTorso, _capBase, _capTip);
@@ -1333,11 +1377,11 @@ export class Vf1CombatEngine {
           _limbPos.copy(_capTip);
         }
 
-        const hitH = dH < rHit + 0.24;
-        const hitT = dT < rHit + 0.32;
-        const hitP = dP < rHit + 0.32;
+        const hitH = dH < rHit + HURT_HEAD_R;
+        const hitT = dT < rHit + HURT_TORSO_R;
+        const hitP = dP < rHit + HURT_PELVIS_R;
         const horizDist = Math.hypot(_capTip.x - def.x, _capTip.z - def.z);
-        const hitLow = spec.hitLevel === 'low' && def.y < 0.35 && horizDist < rHit + 0.42;
+        const hitLow = spec.hitLevel === 'low' && def.y < 0.3 && horizDist < rHit + 0.24;
         if (hitH || hitT || hitP || hitLow) {
           hitConnected = true;
           _limbPos.copy(_capTip);
@@ -1347,13 +1391,15 @@ export class Vf1CombatEngine {
     } else {
       const fx = Math.sin(att.facingYaw);
       const fz = Math.cos(att.facingYaw);
-      const limbY = spec.hitLevel === 'low' ? 0.35 : spec.hitLevel === 'high' ? 1.4 : 1.0;
-      _limbPos.set(att.x + fx * 0.9, att.y + limbY, att.z + fz * 0.9);
-      const hitHead = _limbPos.distanceTo(_hurtHead) < rHit + 0.24;
-      const hitTorso = _limbPos.distanceTo(_hurtTorso) < rHit + 0.32;
-      const hitPelvis = _limbPos.distanceTo(_hurtPelvis) < rHit + 0.32;
+      const isKick = spec.activeLimb === 'ankleL' || spec.activeLimb === 'ankleR';
+      const fwdReach = (isKick ? 0.92 : 0.78) + spec.reachOffset;
+      const limbY = spec.hitLevel === 'low' ? 0.35 : spec.hitLevel === 'high' ? 1.38 : 1.05;
+      _limbPos.set(att.x + fx * fwdReach, att.y + limbY, att.z + fz * fwdReach);
+      const hitHead = _limbPos.distanceTo(_hurtHead) < rHit + HURT_HEAD_R;
+      const hitTorso = _limbPos.distanceTo(_hurtTorso) < rHit + HURT_TORSO_R;
+      const hitPelvis = _limbPos.distanceTo(_hurtPelvis) < rHit + HURT_PELVIS_R;
       const horizDist = Math.hypot(_limbPos.x - def.x, _limbPos.z - def.z);
-      const hitLowSweep = spec.hitLevel === 'low' && def.y < 0.35 && horizDist < rHit + 0.42;
+      const hitLowSweep = spec.hitLevel === 'low' && def.y < 0.3 && horizDist < rHit + 0.24;
       hitConnected = hitHead || hitTorso || hitPelvis || hitLowSweep;
     }
 

@@ -1121,7 +1121,7 @@ class Vf1ViewerApp {
       }
 
       this.combat.step(p1In, p2In, rigs.p1, rigs.p2);
-      this.moveTester.observeAfterStep(this.combat.p1, manualIn);
+      this.moveTester.observeAfterStep(this.combat.p1, manualIn, this.combat.p2);
 
       // Authentic 1993 VF1 has NO 3D starburst hit sparks — drain queue without rendering sparks
       this.combat.consumeSparks();
