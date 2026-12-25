@@ -1578,9 +1578,14 @@ class Vf1ViewerApp {
         triggerChip1(32, 32000, 0.88, 0);
         break;
       case 'throw':
-        // Authentic per-fighter ROM throw kiai + heavy mat slam (#29)
+        // Authentic per-fighter ROM grab kiai + cloth grab click (#32)
         triggerFighterKiai(ev.fighterId ?? 'akira', 0.88);
-        triggerChip1(29, 32000, 0.95, 0);
+        triggerChip1(32, 32000, 0.55, 0);
+        break;
+      case 'throwSlam':
+        // Authentic heavy mat-slam impact on the exact ROM slam frame (#29 + #30)
+        triggerChip1(29, 32000, 0.98, 0);
+        triggerChip1(30, 32000, 0.65, 0);
         break;
       case 'ko':
         // Authentic Chip 1 heavy KO impact (#30) + real mpr-16125.5 Announcer "K.O.!" (#165, Reg3=0x00)

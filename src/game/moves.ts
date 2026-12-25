@@ -462,9 +462,9 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
   throw: {
     id: 'throw',
     label: 'Shoulder Throw (P+G)',
-    startup: 5,
-    active: 6,
-    recovery: 34,
+    startup: 4,
+    active: 5,
+    recovery: 15,
     damage: 34,
     hitLevel: 'throw',
     knockback: 8.2,

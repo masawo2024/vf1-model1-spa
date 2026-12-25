@@ -766,14 +766,36 @@ export class Model1Viewer {
     cameraShake: number,
     dtSec: number
   ): void {
-    const midX = (p1.x + p2.x) * 0.5;
-    const midZ = (p1.z + p2.z) * 0.5;
+    // During synchronized ROM throws, track actual 3D pelvis world positions (since both share throwOrigin!)
+    let p1x = p1.x;
+    let p1z = p1.z;
+    let p2x = p2.x;
+    let p2z = p2.z;
+    if (
+      (p1.state === 'throw_exec' || p1.state === 'thrown' || p2.state === 'throw_exec' || p2.state === 'thrown') &&
+      this.p1Rig &&
+      this.p2Rig
+    ) {
+      this.p1Rig.root.updateMatrixWorld(true);
+      this.p2Rig.root.updateMatrixWorld(true);
+      const wp1 = new THREE.Vector3();
+      const wp2 = new THREE.Vector3();
+      this.p1Rig.joints.pelvis.getWorldPosition(wp1);
+      this.p2Rig.joints.pelvis.getWorldPosition(wp2);
+      p1x = wp1.x;
+      p1z = wp1.z;
+      p2x = wp2.x;
+      p2z = wp2.z;
+    }
+
+    const midX = (p1x + p2x) * 0.5;
+    const midZ = (p1z + p2z) * 0.5;
     const maxY = Math.max(Math.max(0, p1.y), Math.max(0, p2.y));
     const clampedMinY = Math.max(-2.2, Math.min(p1.y, p2.y));
     const midY = 0.95 + maxY * 0.42 + (clampedMinY < 0 ? clampedMinY * 0.35 : 0);
 
-    const dx = p2.x - p1.x;
-    const dz = p2.z - p1.z;
+    const dx = p2x - p1x;
+    const dz = p2z - p1z;
     const dist = Math.hypot(dx, dz);
 
     // Axis perpendicular to combat line (+Z broadcast side by default)

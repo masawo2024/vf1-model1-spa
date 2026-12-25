@@ -25,6 +25,8 @@ export type FighterActionState =
   | 'guard_low'
   | 'jump'
   | 'attack'
+  | 'throw_exec'
+  | 'thrown'
   | 'hitstun'
   | 'juggle'
   | 'knockdown'
@@ -41,6 +43,8 @@ export interface PoseInputState {
   moveFrame: number;
   hitstunLow: boolean;
   victoryVariant?: 0 | 1;
+  /** Attacker fighterId when this fighter is in the synchronized ROM 'thrown' state */
+  throwAttackerId?: string;
   vx: number;
   vy: number;
   vz: number;
@@ -52,6 +56,21 @@ const _romSample = new Float32Array(VF1_MOTION_CHANNELS);
 interface MotionRef {
   bank: 1 | 2;
   id: number;
+}
+
+export interface PairedThrowMeta {
+  /** Native 30Hz total throw duration max(atk.frameCount, def.frameCount) */
+  total30: number;
+  /** Native 30Hz frame when victim slams onto the ring floor */
+  slam30: number;
+  /** Final attacker root (X, Z) in ROM throw coordinates */
+  atkEnd: [number, number];
+  /** Final defender root (X, Z) in ROM throw coordinates */
+  defEnd: [number, number];
+  /** True for suplex/brainbuster throws where attacker ends lying on the mat */
+  atkEndsGrounded: boolean;
+  /** Throw damage dealt on the exact slam frame */
+  damage: number;
 }
 
 export interface FighterV60MotionTable {
@@ -75,6 +94,9 @@ export interface FighterV60MotionTable {
   pppk: MotionRef;
   kk: MotionRef;
   throwAtk: MotionRef;
+  /** Exact V60 paired victim thrown motion (u16@+13 in attacker's 0x11 move script!) */
+  throwDef: MotionRef;
+  throwMeta: PairedThrowMeta;
   pounce: MotionRef;
   victoryA: MotionRef;
   victoryB: MotionRef;
@@ -112,6 +134,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     pppk: { bank: 1, id: 57 },       // k=110   (35f) 4-Hit Finisher Kick
     kk: { bank: 1, id: 3 },          // k=109   (25f) Double Kick
     throwAtk: { bank: 2, id: 572 },  // Cmd[34] (32f, 04 20 40 0a) 開門投げ / 崩撃投げ Akira Normal P+G Throw! (NOT Cmd[46] B2#243 鉄山靠!)
+    throwDef: { bank: 2, id: 573 },  // Paired victim motion (V60 u16@13 = vid 815)
+    throwMeta: { total30: 32, slam30: 16, atkEnd: [0.21, -0.02], defEnd: [-0.25, 0.85], atkEndsGrounded: false, damage: 34 },
     pounce: { bank: 2, id: 196 },    // k=130   (33f) 震脚追い討ち Down Attack!
     victoryA: { bank: 1, id: 90 },   // k=118   (89f) Akira Victory A ("十年早いんだよ！")
     victoryB: { bank: 2, id: 56 },   // k=119   (97f) Akira Victory B
@@ -138,6 +162,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     pppk: { bank: 2, id: 376 },      // k=95    (27f) Pai 4-Hit Kick Finisher
     kk: { bank: 2, id: 449 },        // k=44    (37f) Pai Double Spin Kick
     throwAtk: { bank: 2, id: 6 },    // Cmd[39] (57f) 背負い投げ Pai Standing Throw!
+    throwDef: { bank: 2, id: 7 },    // Paired victim motion (V60 u16@13 = vid 249)
+    throwMeta: { total30: 60, slam30: 37, atkEnd: [0.10, 0.00], defEnd: [-1.00, 0.20], atkEndsGrounded: false, damage: 34 },
     pounce: { bank: 2, id: 246 },    // k=130   (41f) 燕青追い討ち Down Attack!
     victoryA: { bank: 2, id: 60 },   // k=118   (73f) Pai Victory A ("ヤッホー！")
     victoryB: { bank: 2, id: 109 },  // k=119   (65f) Pai Victory B
@@ -164,6 +190,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     pppk: { bank: 1, id: 8 },        // k=134   (33f) Lau 4-Hit Finisher
     kk: { bank: 2, id: 449 },        // k=44    (37f) Lau Double Spin Kick
     throwAtk: { bank: 2, id: 247 },  // Cmd[39] (57f) 虎燕投げ Lau Standing Throw!
+    throwDef: { bank: 2, id: 248 },  // Paired victim motion (V60 u16@13 = vid 490)
+    throwMeta: { total30: 64, slam30: 45, atkEnd: [-0.08, 0.86], defEnd: [-0.16, -0.41], atkEndsGrounded: false, damage: 32 },
     pounce: { bank: 2, id: 139 },    // k=130   (33f) 虎燕追い討ち Down Attack!
     victoryA: { bank: 2, id: 59 },   // k=118   (81f) Lau Victory A ("修行が足りん！")
     victoryB: { bank: 2, id: 58 },   // k=119   (89f) Lau Victory B
@@ -190,6 +218,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Wolf Power Combo
     kk: { bank: 2, id: 388 },        // k=109   (26f) Wolf Double Boot
     throwAtk: { bank: 2, id: 207 },  // Cmd[39] (70f) フロントスープレックス / ボディスラム Wolf Normal P+G Throw!
+    throwDef: { bank: 2, id: 208 },  // Paired victim motion (V60 u16@13 = vid 450)
+    throwMeta: { total30: 70, slam30: 57, atkEnd: [0.25, 1.00], defEnd: [0.00, -0.20], atkEndsGrounded: true, damage: 42 },
     pounce: { bank: 2, id: 227 },    // k=130   (37f) エルボードロップ追い討ち Down Attack!
     victoryA: { bank: 2, id: 54 },   // k=118   (105f) Wolf Victory A ("AWOOOO!")
     victoryB: { bank: 2, id: 53 },   // k=119   (65f)  Wolf Victory B
@@ -216,6 +246,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Jeffry Pankration Finisher
     kk: { bank: 2, id: 383 },        // k=109   (26f) Jeffry Double Kick
     throwAtk: { bank: 2, id: 48 },   // Cmd[39] (89f) バックドロップ / スープレックス Jeffry Normal P+G Throw!
+    throwDef: { bank: 2, id: 49 },   // Paired victim motion (V60 u16@13 = vid 291)
+    throwMeta: { total30: 89, slam30: 58, atkEnd: [0.00, 1.19], defEnd: [0.00, 0.00], atkEndsGrounded: true, damage: 40 },
     pounce: { bank: 2, id: 504 },    // k=130   (53f) ボディスタンプ追い討ち Down Attack!
     victoryA: { bank: 2, id: 105 },  // k=118   (73f) Jeffry Victory A ("GAAHAHAHA!")
     victoryB: { bank: 2, id: 55 },   // k=119   (81f) Jeffry Victory B
@@ -242,6 +274,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     pppk: { bank: 2, id: 366 },      // k=104   (27f) Kage 4-Hit Finisher
     kk: { bank: 2, id: 276 },        // Cmd[31] (38f) Kage Double Kick
     throwAtk: { bank: 1, id: 36 },   // Cmd[39] (40f) 葉隠投げ / 肩車 Kage Standing Throw!
+    throwDef: { bank: 1, id: 37 },   // Paired victim motion (V60 u16@13 = vid 38)
+    throwMeta: { total30: 40, slam30: 29, atkEnd: [-0.11, 0.96], defEnd: [0.55, 0.49], atkEndsGrounded: false, damage: 38 },
     pounce: { bank: 2, id: 508 },    // k=130   (43f) 忍法追い討ち Down Attack!
     victoryA: { bank: 2, id: 112 },  // k=118   (65f) Kage Victory A ("南無ーー！")
     victoryB: { bank: 2, id: 110 },  // k=119   (97f) Kage Victory B
@@ -268,6 +302,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     pppk: { bank: 2, id: 371 },      // k=104   (27f) Sarah 4-Hit Finisher
     kk: { bank: 2, id: 278 },        // k=44    (37f) Sarah Double Kick
     throwAtk: { bank: 1, id: 237 },  // Cmd[39] (57f) ネックブリーカー Sarah Standing Throw!
+    throwDef: { bank: 1, id: 238 },  // Paired victim motion (V60 u16@13 = vid 239)
+    throwMeta: { total30: 57, slam30: 26, atkEnd: [-0.10, 0.90], defEnd: [0.75, 0.39], atkEndsGrounded: false, damage: 34 },
     pounce: { bank: 2, id: 228 },    // k=130   (42f) ジャンピングスタンプ Down Attack!
     victoryA: { bank: 2, id: 108 },  // k=118   (73f) Sarah Victory A ("YEAH!")
     victoryB: { bank: 2, id: 107 },  // k=119   (65f) Sarah Victory B
@@ -294,6 +330,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     pppk: { bank: 2, id: 278 },      // k=44    (37f) Jacky 4-Hit Finisher
     kk: { bank: 2, id: 628 },        // Cmd[31] (25f) Jacky Double Kick
     throwAtk: { bank: 2, id: 33 },   // Cmd[39] (78f) ブレーンバスター Jacky Normal P+G Throw!
+    throwDef: { bank: 2, id: 34 },   // Paired victim motion (V60 u16@13 = vid 276)
+    throwMeta: { total30: 80, slam30: 61, atkEnd: [-0.45, 0.92], defEnd: [-0.63, 2.00], atkEndsGrounded: true, damage: 38 },
     pounce: { bank: 2, id: 228 },    // k=130   (42f) ジャンピングスタンプ Down Attack!
     victoryA: { bank: 2, id: 57 },   // k=118   (65f) Jacky Victory A ("I WIN!")
     victoryB: { bank: 2, id: 111 },  // k=119   (73f) Jacky Victory B
@@ -320,6 +358,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Dural 4-Hit Finisher
     kk: { bank: 1, id: 3 },          // k=109   (25f) Dural Double Kick
     throwAtk: { bank: 2, id: 207 },  // Cmd[39] (70f) Chrome Front Suplex Normal P+G Throw!
+    throwDef: { bank: 2, id: 208 },  // Paired victim motion (V60 u16@13 = vid 450)
+    throwMeta: { total30: 70, slam30: 57, atkEnd: [0.25, 1.00], defEnd: [0.00, -0.20], atkEndsGrounded: true, damage: 42 },
     pounce: { bank: 2, id: 197 },    // k=130   (65f) Chrome Down Attack!
     victoryA: { bank: 1, id: 90 },   // k=118   (89f) Dural Victory A
     victoryB: { bank: 1, id: 90 },   // k=119   (89f) Dural Victory B
@@ -449,7 +489,18 @@ function selectRomClip(
       else if (moveId === 'sigKG') clip = getMotion(catalog, tbl.sigKG);
       else if (moveId === 'pppk') clip = getMotion(catalog, tbl.pppk);
       else if (moveId === 'kk') clip = getMotion(catalog, tbl.kk);
-      else if (moveId === 'throw') clip = getMotion(catalog, tbl.throwAtk);
+      else if (moveId === 'throw') {
+        // Throw grab-attempt / whiff reach (only enters full ROM throw_exec once grab connects!)
+        const grabClip = catalog.bank2.get(572) ?? getMotion(catalog, tbl.throwAtk);
+        const reachFrac = Math.min(1, f.moveFrame / totalSimFrames);
+        const reachFrame = reachFrac < 0.5 ? reachFrac * 2 * 9 : (1 - reachFrac) * 2 * 9;
+        return {
+          clip: grabClip,
+          frameFloat: grabClip ? Math.min(grabClip.frameCount - 1, Math.max(0, reachFrame)) : 0,
+          loop: false,
+          useRomY: true,
+        };
+      }
       else if (moveId === 'pounce') clip = getMotion(catalog, tbl.pounce) ?? b1.get(15);
       else if (moveId === 'lowDown') clip = getMotion(catalog, tbl.cp);
       else if (moveId === 'jp') clip = b1.get(VF1_BANK1_MOTIONS.jp);
@@ -462,6 +513,29 @@ function selectRomClip(
         frameFloat: clip ? frac * (clip.frameCount - 1) : 0,
         loop: false,
         useRomY: !spec.isAir && !spec.isPounce,
+      };
+    }
+
+    case 'throw_exec': {
+      // Full synchronized Sega AM2 ROM attacker throw animation (30 Hz native)
+      const clip = getMotion(catalog, tbl.throwAtk);
+      return {
+        clip,
+        frameFloat: f.stateFrame * 0.5,
+        loop: false,
+        useRomY: true,
+      };
+    }
+
+    case 'thrown': {
+      // Exact V60 paired victim thrown animation (u16@+13) locked to attacker's shared ROM origin!
+      const attTbl = getFighterMotionTable(f.throwAttackerId);
+      const clip = getMotion(catalog, attTbl.throwDef) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
+      return {
+        clip,
+        frameFloat: f.stateFrame * 0.5,
+        loop: false,
+        useRomY: true,
       };
     }
 
@@ -591,6 +665,10 @@ function computeCombatHandOpenness(
       return [0.95, 0.95, 0.4];
     }
 
+    case 'throw_exec':
+      return [0.05, 0.05, 0.55];
+
+    case 'thrown':
     case 'hitstun':
     case 'juggle':
     case 'knockdown':
@@ -626,13 +704,21 @@ export function applyCombatRigPose(
 
   sampleRomMotionFrame(clip, sel.frameFloat, sel.loop, _romSample);
 
-  const blendAlpha = f.state === 'attack' || f.state === 'hitstun' ? 0.58 : 0.34;
+  const isSyncThrow = f.state === 'throw_exec' || f.state === 'thrown';
+  const blendAlpha = isSyncThrow
+    ? f.stateFrame <= 1
+      ? 1.0
+      : 0.85
+    : f.state === 'attack' || f.state === 'hitstun'
+      ? 0.58
+      : 0.34;
 
   applyRomChannelsToRig(rig, _romSample, timeSec, tgpSinLut, {
-    applyRootXZ: false,
+    applyRootXZ: isSyncThrow,
     applyRootY: sel.useRomY,
     blendAlpha,
     groundFeet:
+      !isSyncThrow &&
       sel.useRomY &&
       f.state !== 'knockdown' &&
       f.state !== 'ko' &&

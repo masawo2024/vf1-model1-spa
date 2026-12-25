@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { FighterRig } from '../model1/fighterAssembler';
 import {
+  getFighterMotionTable,
   getRigLimbWorldPos,
   type FighterActionState,
   type PoseInputState,
@@ -15,6 +16,7 @@ export type CombatSfxKind =
   | 'hitHeavy'
   | 'guard'
   | 'throw'
+  | 'throwSlam'
   | 'ko'
   | 'ringOut'
   | 'timeOver'
@@ -118,6 +120,8 @@ export interface FighterState extends PoseInputState {
   hatKnockImpulse: [number, number, number] | null;
   /** Alternating authentic ROM Victory pose variant (0 = V60 k=118 WinA, 1 = V60 k=119 WinB) */
   victoryVariant: 0 | 1;
+  /** Attacker fighterId when locked in a synchronized ROM throw ('thrown' state) */
+  throwAttackerId?: string;
   lastMoveLabel: string;
 }
 
@@ -228,6 +232,23 @@ export class Vf1CombatEngine {
   public calloutTimerP1 = 0;
   public calloutTimerP2 = 0;
   public winnerSlot: 0 | 1 | -1 = -1;
+  /** Active synchronized Sega AM2 paired ROM throw (attacker throw_exec + defender thrown) */
+  private activeThrow: {
+    attackerSlot: 0 | 1;
+    defenderSlot: 0 | 1;
+    attackerId: string;
+    originX: number;
+    originZ: number;
+    yaw: number;
+    frame: number;
+    duration60: number;
+    slam60: number;
+    slamDone: boolean;
+    atkEnd: [number, number];
+    defEnd: [number, number];
+    atkEndsGrounded: boolean;
+    damage: number;
+  } | null = null;
   public cameraShake = 0;
 
   public sfxQueue: CombatSfxEvent[] = [];
@@ -307,6 +328,9 @@ export class Vf1CombatEngine {
     this.timerFrames = ROUND_TIME_FRAMES;
     this.hitstopFrames = 0;
     this.slowMoCounter = 0;
+    this.activeThrow = null;
+    this.p1.throwAttackerId = undefined;
+    this.p2.throwAttackerId = undefined;
     this.bannerTitle = `ROUND ${this.roundNumber}`;
     this.bannerSub = 'READY...';
     this.calloutP1 = '';
@@ -445,6 +469,12 @@ export class Vf1CombatEngine {
         this.resolveTimeOver();
         return;
       }
+    }
+
+    // === SYNCHRONIZED ROM PAIRED THROW SEQUENCE (att: throw_exec, def: thrown) ===
+    if (this.activeThrow) {
+      this.stepActiveThrow();
+      return;
     }
 
     // Generate CPU AI input if not 2P Human
@@ -886,7 +916,8 @@ export class Vf1CombatEngine {
   }
 
   private resolveBodyCollision(): void {
-    // Allow jumping over opponent cleanly
+    // Allow jumping over opponent cleanly and never separate during a synchronized throw
+    if (this.activeThrow) return;
     if (Math.abs(this.p1.y - this.p2.y) > 0.95) return;
 
     const dx = this.p2.x - this.p1.x;
@@ -994,12 +1025,13 @@ export class Vf1CombatEngine {
 
     // Throws connect against any grounded standing/crouching/guarding opponent at close range (P+G!)
     if (spec.isThrow) {
-      if (def.y > 0.25) return;
+      if (this.activeThrow) return;
+      if (def.y > 0.25 || def.state === 'thrown' || def.state === 'throw_exec') return;
       const dist = Math.hypot(def.x - att.x, def.z - att.z);
-      if (dist > 1.55) return;
+      if (dist > 1.62) return;
 
       att.moveHasHit = true;
-      this.applyThrowImpact(att, def);
+      this.startSynchronizedThrow(att, def);
       return;
     }
 
@@ -1155,56 +1187,157 @@ export class Vf1CombatEngine {
     }
   }
 
-  private applyThrowImpact(att: FighterState, def: FighterState): void {
-    const spec = VF1_MOVES.throw;
-    const pushDirX = Math.sin(att.facingYaw);
-    const pushDirZ = Math.cos(att.facingYaw);
+  /**
+   * Lock both fighters into Sega AM2's synchronized paired ROM throw animation
+   * (attacker throwAtk + defender paired throwDef in the shared ROM origin space!)
+   * instead of knocking the opponent back like a strike!
+   */
+  private startSynchronizedThrow(att: FighterState, def: FighterState): void {
+    const tbl = getFighterMotionTable(att.fighterId);
+    const meta = tbl.throwMeta;
+    const dx = def.x - att.x;
+    const dz = def.z - att.z;
+    const yaw = dx * dx + dz * dz > 0.0004 ? Math.atan2(dx, dz) : att.facingYaw;
 
-    def.hp = Math.max(0, def.hp - spec.damage);
+    att.state = 'throw_exec';
+    att.stateFrame = 0;
+    att.moveId = null;
+    att.moveFrame = 0;
+    att.bufferedChain = null;
+    att.y = 0;
+    att.vx = 0;
+    att.vy = 0;
+    att.vz = 0;
+    att.facingYaw = yaw;
     att.comboCount = 1;
-    att.comboTimer = 50;
+    att.comboTimer = meta.total30 * 2 + 20;
+
+    // Share the exact ROM throw origin & yaw so throwAtk and throwDef align 1:1 in 3D!
+    def.state = 'thrown';
+    def.stateFrame = 0;
+    def.moveId = null;
+    def.moveFrame = 0;
+    def.bufferedChain = null;
+    def.throwAttackerId = att.fighterId;
+    def.x = att.x;
+    def.z = att.z;
+    def.y = 0;
+    def.vx = 0;
+    def.vy = 0;
+    def.vz = 0;
+    def.facingYaw = yaw;
+    def.juggleCount = 0;
 
     if (att.slot === 0) {
       this.calloutP1 = 'THROW!';
-      this.calloutTimerP1 = 55;
+      this.calloutTimerP1 = 60;
     } else {
       this.calloutP2 = 'THROW!';
-      this.calloutTimerP2 = 55;
+      this.calloutTimerP2 = 60;
     }
 
-    this.hitstopFrames = spec.hitstop;
-    this.cameraShake = 0.12;
-    this.sparkQueue.push({
-      x: (att.x + def.x) * 0.5,
-      y: 1.15,
-      z: (att.z + def.z) * 0.5,
-      kind: 'throw',
-    });
+    this.activeThrow = {
+      attackerSlot: att.slot,
+      defenderSlot: def.slot,
+      attackerId: att.fighterId,
+      originX: att.x,
+      originZ: att.z,
+      yaw,
+      frame: 0,
+      duration60: Math.max(30, meta.total30 * 2),
+      slam60: Math.max(10, Math.min(meta.total30 * 2 - 4, meta.slam30 * 2)),
+      slamDone: false,
+      atkEnd: meta.atkEnd,
+      defEnd: meta.defEnd,
+      atkEndsGrounded: meta.atkEndsGrounded,
+      damage: meta.damage,
+    };
 
-    // Hurl opponent across the ring (great for Ring Out!)
-    def.state = 'juggle';
-    def.stateFrame = 0;
-    def.juggleCount = 1;
-    def.y = 0.15;
-    def.vx = pushDirX * spec.knockback;
-    def.vz = pushDirZ * spec.knockback;
-    def.vy = spec.launchY;
+    // Play attacker's grab kiai right when the throw locks in!
+    this.sfxQueue.push({ kind: 'throw', fighterId: att.fighterId });
+  }
 
-    // Subtle 3D ring axis twist on throw for authentic VF1 3D ring rotation!
-    const perpX = -pushDirZ;
-    const perpZ = pushDirX;
-    def.vx += perpX * 1.4;
-    def.vz += perpZ * 1.4;
+  private stepActiveThrow(): void {
+    const t = this.activeThrow;
+    if (!t) return;
 
-    // Throwing Pai or Kage knocks them down and sends their hat / headband flying off!
-    this.dropHeadgearOnKnockdown(def, pushDirX * 3.2, 5.2, pushDirZ * 3.2);
+    const att = t.attackerSlot === 0 ? this.p1 : this.p2;
+    const def = t.defenderSlot === 0 ? this.p1 : this.p2;
 
+    t.frame++;
+    att.stateFrame = t.frame;
+    def.stateFrame = t.frame;
+
+    // Keep both locked to the shared ROM throw origin throughout the animation
+    att.x = t.originX;
+    att.z = t.originZ;
+    att.facingYaw = t.yaw;
+    def.x = t.originX;
+    def.z = t.originZ;
+    def.facingYaw = t.yaw;
+
+    // Exact ROM slam frame: deal throw damage, mat slam SFX, shake, and pop headgear off!
+    if (!t.slamDone && t.frame >= t.slam60) {
+      t.slamDone = true;
+      def.hp = Math.max(0, def.hp - t.damage);
+      this.cameraShake = 0.14;
+      this.sfxQueue.push({ kind: 'throwSlam' });
+      const pushDirX = Math.sin(t.yaw);
+      const pushDirZ = Math.cos(t.yaw);
+      this.dropHeadgearOnKnockdown(def, pushDirX * 2.4, 4.4, pushDirZ * 2.4);
+    }
+
+    if (t.frame < t.duration60) return;
+
+    // Bake exact final ROM (X, Z) coordinates into world space on throw completion!
+    const cosY = Math.cos(t.yaw);
+    const sinY = Math.sin(t.yaw);
+    const bakeWorld = (rx: number, rz: number): [number, number] => [
+      t.originX + -rx * cosY + rz * sinY,
+      t.originZ + rx * sinY + rz * cosY,
+    ];
+
+    const [ax, az] = bakeWorld(t.atkEnd[0], t.atkEnd[1]);
+    const [dxPos, dzPos] = bakeWorld(t.defEnd[0], t.defEnd[1]);
+
+    // Keep attacker inside ring edge if they landed right on the boundary, unless ringout disabled
+    const attClamp = this.ringHalfExtent - 0.18;
+    att.x = Math.max(-attClamp, Math.min(attClamp, ax));
+    att.z = Math.max(-attClamp, Math.min(attClamp, az));
+    def.x = dxPos;
+    def.z = dzPos;
+
+    // Face fighters back toward each other cleanly
+    const fdx = def.x - att.x;
+    const fdz = def.z - att.z;
+    if (fdx * fdx + fdz * fdz > 0.002) {
+      att.facingYaw = Math.atan2(fdx, fdz);
+      def.facingYaw = Math.atan2(-fdx, -fdz);
+    }
+
+    this.activeThrow = null;
+    def.throwAttackerId = undefined;
+
+    // Attacker returns to idle (or smoothly springs up via getup after a suplex/brainbuster!)
+    att.state = t.atkEndsGrounded ? 'getup' : 'idle';
+    att.stateFrame = 0;
+
+    // Check KO first (no hitstop freeze!)
     if (def.hp <= 0) {
-      this.hitstopFrames = 0;
+      def.state = 'ko';
+      def.stateFrame = 28;
       this.triggerKo(att, def);
-    } else {
-      this.sfxQueue.push({ kind: 'throw', fighterId: att.fighterId });
+      return;
     }
+
+    // Check Ring Out if opponent was thrown off the ring edge!
+    this.checkRingOut();
+    if (this.phase !== 'fighting') return;
+
+    // Opponent remains briefly knocked down on the mat (vulnerable to VF1 Down Attacks!)
+    def.state = 'knockdown';
+    def.stateFrame = 24;
+    def.downHitTaken = false;
   }
 
   /** Detach Pai's hat (#210) or Kage's headband (#107) cleanly on Knockdown / Throw / KO */
