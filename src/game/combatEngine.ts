@@ -27,6 +27,7 @@ export interface CombatSfxEvent {
   fighterId?: string;
   roundNumber?: number;
   isExcellent?: boolean;
+  victoryVariant?: 0 | 1;
 }
 
 export interface HitSparkEvent {
@@ -397,7 +398,11 @@ export class Vf1CombatEngine {
         roundWinner.victoryVariant = ((this.roundNumber - 1) & 1) as 0 | 1;
         roundWinner.vx = 0;
         roundWinner.vz = 0;
-        this.sfxQueue.push({ kind: 'victory', fighterId: roundWinner.fighterId });
+        this.sfxQueue.push({
+          kind: 'victory',
+          fighterId: roundWinner.fighterId,
+          victoryVariant: roundWinner.victoryVariant,
+        });
       }
 
       if (this.phaseFrame >= 175) {
@@ -411,7 +416,11 @@ export class Vf1CombatEngine {
           if (winner.state !== 'victory') {
             winner.state = 'victory';
             winner.stateFrame = 0;
-            this.sfxQueue.push({ kind: 'victory', fighterId: winner.fighterId });
+            this.sfxQueue.push({
+              kind: 'victory',
+              fighterId: winner.fighterId,
+              victoryVariant: winner.victoryVariant,
+            });
           }
         } else {
           this.roundNumber++;
@@ -1238,7 +1247,11 @@ export class Vf1CombatEngine {
     this.bannerTitle = 'TIME OVER';
     this.bannerSub = `${winner.name} WINS ON LIFE`;
     this.sfxQueue.push({ kind: 'timeOver' });
-    this.sfxQueue.push({ kind: 'victory', fighterId: winner.fighterId });
+    this.sfxQueue.push({
+      kind: 'victory',
+      fighterId: winner.fighterId,
+      victoryVariant: winner.victoryVariant,
+    });
   }
 
   /**

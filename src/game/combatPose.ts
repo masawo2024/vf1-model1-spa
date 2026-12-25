@@ -111,7 +111,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     sigKG: { bank: 1, id: 86 },      // k=94    (28f) 提膝弾腿 Teishitsu Dantai!
     pppk: { bank: 1, id: 57 },       // k=110   (35f) 4-Hit Finisher Kick
     kk: { bank: 1, id: 3 },          // k=109   (25f) Double Kick
-    throwAtk: { bank: 2, id: 243 },  // Cmd[46] (41f) 開門投げ Akira Standing Throw!
+    throwAtk: { bank: 2, id: 572 },  // Cmd[34] (32f, 04 20 40 0a) 開門投げ / 崩撃投げ Akira Normal P+G Throw! (NOT Cmd[46] B2#243 鉄山靠!)
     pounce: { bank: 2, id: 196 },    // k=130   (33f) 震脚追い討ち Down Attack!
     victoryA: { bank: 1, id: 90 },   // k=118   (89f) Akira Victory A ("十年早いんだよ！")
     victoryB: { bank: 2, id: 56 },   // k=119   (97f) Akira Victory B
@@ -189,7 +189,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     sigKG: { bank: 2, id: 386 },     // k=94    (28f) フライングニールキック!
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Wolf Power Combo
     kk: { bank: 2, id: 388 },        // k=109   (26f) Wolf Double Boot
-    throwAtk: { bank: 2, id: 237 },  // Cmd[16] (113f) ジャイアントスイング Wolf Throw!
+    throwAtk: { bank: 2, id: 207 },  // Cmd[39] (70f) フロントスープレックス / ボディスラム Wolf Normal P+G Throw!
     pounce: { bank: 2, id: 227 },    // k=130   (37f) エルボードロップ追い討ち Down Attack!
     victoryA: { bank: 2, id: 54 },   // k=118   (105f) Wolf Victory A ("AWOOOO!")
     victoryB: { bank: 2, id: 53 },   // k=119   (65f)  Wolf Victory B
@@ -215,7 +215,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     sigKG: { bank: 2, id: 541 },     // Cmd[36] (27f) ケンカキック Power Kick!
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Jeffry Pankration Finisher
     kk: { bank: 2, id: 383 },        // k=109   (26f) Jeffry Double Kick
-    throwAtk: { bank: 2, id: 511 },  // Cmd[8]  (65f) パワーボム / バックブリーカー Throw!
+    throwAtk: { bank: 2, id: 48 },   // Cmd[39] (89f) バックドロップ / スープレックス Jeffry Normal P+G Throw!
     pounce: { bank: 2, id: 504 },    // k=130   (53f) ボディスタンプ追い討ち Down Attack!
     victoryA: { bank: 2, id: 105 },  // k=118   (73f) Jeffry Victory A ("GAAHAHAHA!")
     victoryB: { bank: 2, id: 55 },   // k=119   (81f) Jeffry Victory B
@@ -293,7 +293,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     sigKG: { bank: 2, id: 70 },      // Cmd[36] (27f) サマーソルトキック!
     pppk: { bank: 2, id: 278 },      // k=44    (37f) Jacky 4-Hit Finisher
     kk: { bank: 2, id: 628 },        // Cmd[31] (25f) Jacky Double Kick
-    throwAtk: { bank: 2, id: 21 },   // Cmd[40] (89f) フェイスクラッシャー Jacky Throw!
+    throwAtk: { bank: 2, id: 33 },   // Cmd[39] (78f) ブレーンバスター Jacky Normal P+G Throw!
     pounce: { bank: 2, id: 228 },    // k=130   (42f) ジャンピングスタンプ Down Attack!
     victoryA: { bank: 2, id: 57 },   // k=118   (65f) Jacky Victory A ("I WIN!")
     victoryB: { bank: 2, id: 111 },  // k=119   (73f) Jacky Victory B
@@ -319,7 +319,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     sigKG: { bank: 2, id: 70 },      // Cmd[36] (27f) Chrome Somersault
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Dural 4-Hit Finisher
     kk: { bank: 1, id: 3 },          // k=109   (25f) Dural Double Kick
-    throwAtk: { bank: 2, id: 511 },  // Cmd[8]  (65f) Chrome Power Throw!
+    throwAtk: { bank: 2, id: 207 },  // Cmd[39] (70f) Chrome Front Suplex Normal P+G Throw!
     pounce: { bank: 2, id: 197 },    // k=130   (65f) Chrome Down Attack!
     victoryA: { bank: 1, id: 90 },   // k=118   (89f) Dural Victory A
     victoryB: { bank: 1, id: 90 },   // k=119   (89f) Dural Victory B
@@ -636,6 +636,7 @@ export function applyCombatRigPose(
       sel.useRomY &&
       f.state !== 'knockdown' &&
       f.state !== 'ko' &&
+      _romSample[1] >= 0.35 &&
       (f.state !== 'victory' || _romSample[1] < 1.15),
   });
 

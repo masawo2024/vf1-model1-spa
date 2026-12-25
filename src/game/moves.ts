@@ -464,7 +464,7 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     label: 'Shoulder Throw (P+G)',
     startup: 5,
     active: 6,
-    recovery: 20,
+    recovery: 34,
     damage: 34,
     hitLevel: 'throw',
     knockback: 8.2,
@@ -574,7 +574,7 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     sigPK: 'トマホークチョップ Chop (P+K)',
     sigKG: 'フライングニールキック (K+G)',
     pppk: 'パワーコンビネーション (P-P-P-K)',
-    throwLabel: 'ジャイアントスイング (P+G)',
+    throwLabel: 'ボディスラム / スープレックス (P+G)',
     pounce: 'エルボードロップ追い討ち (↑+P)',
   },
   jeffry: {
@@ -584,7 +584,7 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     sigPK: 'ダブルハンマー Double (P+K)',
     sigKG: 'ケンカキック Power Kick (K+G)',
     pppk: 'パンクラチオン連撃 (P-P-P-K)',
-    throwLabel: 'パワーボム Powerbomb (P+G)',
+    throwLabel: 'バックドロップ / スープレックス (P+G)',
     pounce: 'ボディスタンプ追い討ち (↑+P)',
   },
   kage: {
@@ -594,7 +594,7 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     sigPK: '疾風肘打 Shippu Strike (P+K)',
     sigKG: '踵落とし Heel Drop (K+G)',
     pppk: '葉隠四連撃 (P-P-P-K)',
-    throwLabel: '巴投げ Tomoe Nage (P+G)',
+    throwLabel: '肩車 / 葉隠投げ (P+G)',
     pounce: '忍法追い討ち (↑+P)',
   },
   sarah: {
@@ -614,7 +614,7 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     sigPK: 'エルボースピン Elbow (P+K)',
     sigKG: 'サマーソルトキック Somersault (K+G)',
     pppk: '截拳道四連撃 (P-P-P-K)',
-    throwLabel: 'フェイスクラッシャー (P+G)',
+    throwLabel: 'ブレーンバスター (P+G)',
     pounce: 'ジャンピングスタンプ (↑+P)',
   },
   dural: {
@@ -624,7 +624,7 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     sigPK: 'クローム双虎掌 (P+K)',
     sigKG: 'クローム旋風脚 (K+G)',
     pppk: 'デュラル四連撃 (P-P-P-K)',
-    throwLabel: 'クロームスロー (P+G)',
+    throwLabel: 'クロームスープレックス (P+G)',
     pounce: 'クローム追い討ち (↑+P)',
   },
 };

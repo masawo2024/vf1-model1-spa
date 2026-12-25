@@ -1490,12 +1490,14 @@ class Vf1ViewerApp {
 
   /**
    * Trigger 100% authentic MultiPCM Chip 1 (mpr-16124.4 + mpr-16125.5, 4 MB banked) ROM combat SFX & voices!
-   * Ear-verified exact sample indices from mpr-16125.5 Bank 2 & Bank 3:
+   * Exact NEC V60 hardware voice table proved from epr-16080.4 + epr-16081.5 @ 0x00fda6d7 (0x1a6f3..0x1a843)
+   * indexed directly by [fighter + 0x0cb0] (0=LAU, 1=JACKY, 2=KAGE, 4=WOLF, 5=DURAL, 6=SARAH, 7=PAI, 8=JEFFRY, 11=AKIRA):
    *   Announcer: #205 "ROUND", #185..189 "1..5", #183 "READY", #206 "GO!", #165 "K.O.!",
    *              #178 "RING OUT!", #168 "TIME OVER!", #181 "EXCELLENT!", #176 "YOU WIN!"
-   *   Victory Voices: Akira #217 ("十年早いんだよ！"), Pai #236 ("ヤッホー！"), Lau #253 ("修行が足りん！"),
-   *                   Wolf #209 ("AWOOOO！"), Jeffry #240 ("GAAHAHAHA！"), Kage #254 ("南無ー！"),
-   *                   Sarah #220 ("YEAH！"), Jacky #245 ("I WIN！"), Dural #162
+   *   Victory Voices (V60 0x1a7b3 / 0x1a7e3):
+   *     Akira #217 ("十年早いんだよ！"), Lau #223 ("ハッハッハッハッハ！"), Jacky #220 ("YEAH!!"),
+   *     Kage #253 ("南無ーー！") / #252 ("修行が足りん！"), Wolf #209 ("アォーーーウ！"),
+   *     Sarah #236 ("ヤッホー！"), Pai #229 ("キャハハハ！"), Jeffry #245 ("I WIN!!"), Dural silent (0x00)
    */
   private playCombatSfx(ev: CombatSfxEvent): void {
     if (!this.playSfxEnabled || !this.romSet || !this.pcmCatalog) return;
@@ -1510,32 +1512,32 @@ class Vf1ViewerApp {
       }
     };
 
-    // 100% Ear- & Timeline-Verified MultiPCM Chip 1 Bank 3 Fighter Victory Voices (mpr-16125.5):
-    const VICTORY_VOICE_BY_FIGHTER: Record<string, number> = {
-      akira: 217,      // 「十年早いんだよ！」
-      'akira-2p': 217,
-      pai: 236,        // 「ヤッホー！」
-      lau: 252,        // 「修行が足りん！」 (fixed from #253 which is Kage's 南無!)
-      wolf: 209,       // 「アォーーーウ！」
-      jeffry: 240,     // 「ギャーッハッハッハ！」
-      kage: 253,       // 「南無ーー！」 (fixed from #254 which is Kage's kiai そりゃー!)
-      sarah: 220,      // 「YEAH!!」
-      jacky: 245,      // 「I WIN!!」
-      dural: 162,      // Boss laugh (Bank 2 #162)
+    // 100% NEC V60 Hardware-Exact Per-Fighter Victory Voices (V60 @ 0x1a7b3 slot[5] & 0x1a7e3 slot[3]):
+    const VICTORY_VOICE_BY_FIGHTER: Record<string, [number | null, number | null]> = {
+      akira: [217, 217],      // col 11: 「十年早いんだよ！」
+      'akira-2p': [217, 217],
+      lau: [223, 223],        // col  0: 「ハッハッハッハッハ！」 (V60 0x1a7b3[0])
+      jacky: [220, 220],      // col  1: 「YEAH!!」 (V60 0x1a7b3[1])
+      kage: [253, 252],       // col  2: 「南無ーー！」(0x1a7e3[2]) / 「修行が足りん！」(0x1a7b3[2])
+      wolf: [209, 209],       // col  4: 「アォーーーウ！」 (V60 0x1a7b3[4])
+      dural: [null, null],    // col  5: Silent in VF1 ROM (0x00000000 -> Announcer "YOU WIN!" only)
+      sarah: [236, 236],      // col  6: 「ヤッホー！」 (V60 0x1a7b3[6])
+      pai: [229, 229],        // col  7: 「キャハハハ！」 (V60 0x1a7b3[7])
+      jeffry: [245, 245],     // col  8: 「I WIN!!」 (V60 0x1a7b3[8])
     };
 
-    // Authentic Per-Fighter MultiPCM Chip 1 Bank 3 Kiai Voices (mpr-16125.5, Reg3=0xF5 -> 15750 Hz)!
+    // 100% NEC V60 Hardware-Exact Per-Fighter Kiai Voices (V60 @ 0x1a6f3, 0x1a723, 0x1a753, 0x1a783):
     const KIAI_VOICES_BY_FIGHTER: Record<string, number[]> = {
-      akira: [213, 214, 215, 216],
-      'akira-2p': [213, 214, 215, 216],
-      pai: [230, 231, 232, 235],
-      lau: [247, 248, 249, 251],
-      wolf: [207, 208, 210, 212],
-      jeffry: [237, 238, 239],
-      kage: [254, 255],
-      sarah: [218, 219, 221, 222],
-      jacky: [241, 242, 243, 244],
-      dural: [215, 216],
+      akira: [213, 214, 216, 215],     // col 11
+      'akira-2p': [213, 214, 216, 215],
+      lau: [226, 225, 222, 224],       // col  0
+      jacky: [221, 218, 219],          // col  1
+      kage: [247, 249, 255, 254],      // col  2
+      wolf: [210, 207, 208, 211],      // col  4
+      dural: [],                       // col  5 (Silent in VF1 ROM)
+      sarah: [235, 233, 232, 234],     // col  6
+      pai: [227, 230, 231],            // col  7
+      jeffry: [246, 242, 244, 243],    // col  8
     };
 
     // EXACT Yamaha YMW-258-F Register 3 (b1) playback rates proved from epr-16120.7 DrumBank 2/3 (@0x5910/@0x5ad4):
@@ -1610,12 +1612,18 @@ class Vf1ViewerApp {
         triggerChip1(206, RATE_REG3_00, 0.98, 0);
         break;
       case 'victory': {
-        // Authentic Per-Fighter ROM Victory Voice (mpr-16125.5 Bank 3, Reg3=0xF5 -> 15750 Hz!)
+        // Authentic Per-Fighter ROM Victory Voice (V60 @ 0x1a7b3 / 0x1a7e3, Reg3=0xF5 -> 15750 Hz!)
         // followed by Announcer "YOU WIN!" (#176, Reg3=0xF6 -> 16500 Hz)!
         const fid = ev.fighterId ?? 'akira';
-        const voiceIdx = VICTORY_VOICE_BY_FIGHTER[fid] ?? 217;
-        triggerChip1(voiceIdx, RATE_REG3_F5, 0.98, 0);
-        window.setTimeout(() => triggerChip1(176, RATE_REG3_F6, 0.92, 0), 1550);
+        const pair = VICTORY_VOICE_BY_FIGHTER[fid] ?? [217, 217];
+        const voiceIdx = pair[ev.victoryVariant === 1 ? 1 : 0];
+        if (voiceIdx !== null) {
+          triggerChip1(voiceIdx, RATE_REG3_F5, 0.98, 0);
+          window.setTimeout(() => triggerChip1(176, RATE_REG3_F6, 0.92, 0), 1550);
+        } else {
+          // Dural is silent in VF1 ROM -> play Announcer "YOU WIN!" promptly
+          triggerChip1(176, RATE_REG3_F6, 0.95, 0);
+        }
         break;
       }
     }
