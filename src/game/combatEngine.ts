@@ -6,7 +6,7 @@ import {
   type FighterActionState,
   type PoseInputState,
 } from './combatPose';
-import { getFighterMoveLabel, getMoveTotalFrames, VF1_MOVES, type MoveId } from './moves';
+import { getFighterComboNext, getFighterMoveLabel, getMoveTotalFrames, VF1_MOVES, type MoveId } from './moves';
 
 export type CpuDifficulty = 'easy' | 'normal' | 'hard' | 'human';
 export type MatchPhase = 'intro' | 'fighting' | 'round_end' | 'match_end';
@@ -248,6 +248,7 @@ export class Vf1CombatEngine {
     extraHitDone: boolean;
     atkEnd: [number, number];
     defEnd: [number, number];
+    defEndKdYawOffset: number;
     atkEndsGrounded: boolean;
     damage: number;
   } | null = null;
@@ -703,12 +704,14 @@ export class Vf1CombatEngine {
         }
       }
 
-      // Responsive VF1 arcade combo buffering (P-P, P-P-P, P-P-P-K, P-P-K, P-K, K-K!)
-      if (spec.chainWindowStart !== undefined && f.moveFrame >= 3) {
-        if (inp.pPressed && spec.nextChainP) {
-          f.bufferedChain = spec.nextChainP;
-        } else if (inp.kPressed && spec.nextChainK) {
-          f.bufferedChain = spec.nextChainK;
+      // Authentic V60 ROM per-fighter combo buffering (allows buffering P/K chains from frame 2 onward!)
+      if (f.moveFrame >= 2 && f.moveFrame <= spec.startup + spec.active + 6) {
+        if (inp.pPressed) {
+          const nextP = getFighterComboNext(f.fighterId, f.moveId, 'p', { down: inp.down, back: inp.back });
+          if (nextP) f.bufferedChain = nextP;
+        } else if (inp.kPressed) {
+          const nextK = getFighterComboNext(f.fighterId, f.moveId, 'k', { down: inp.down, back: inp.back });
+          if (nextK) f.bufferedChain = nextK;
         }
       }
 
@@ -1253,6 +1256,7 @@ export class Vf1CombatEngine {
       extraHitDone: false,
       atkEnd: meta.atkEnd,
       defEnd: meta.defEnd,
+      defEndKdYawOffset: meta.defEndKdYawOffset,
       atkEndsGrounded: meta.atkEndsGrounded,
       damage: meta.damage,
     };
@@ -1321,13 +1325,14 @@ export class Vf1CombatEngine {
     def.x = dxPos;
     def.z = dzPos;
 
-    // Face fighters back toward each other cleanly
+    // Face attacker toward defender, and align defender's knockdown yaw to match throwDef's EXACT final head direction!
+    // (Prevents 180° head-flip on Lau / Jacky / Wolf / Jeffry throws when transitioning thrown -> knockdown!)
     const fdx = def.x - att.x;
     const fdz = def.z - att.z;
     if (fdx * fdx + fdz * fdz > 0.002) {
       att.facingYaw = Math.atan2(fdx, fdz);
-      def.facingYaw = Math.atan2(-fdx, -fdz);
     }
+    def.facingYaw = t.yaw + t.defEndKdYawOffset;
 
     this.activeThrow = null;
     def.throwAttackerId = undefined;
@@ -1432,13 +1437,28 @@ export class Vf1CombatEngine {
     const aggroProb = this.difficulty === 'easy' ? 0.025 : this.difficulty === 'normal' ? 0.055 : 0.095;
     const comboProb = this.difficulty === 'easy' ? 0.25 : this.difficulty === 'normal' ? 0.62 : 0.88;
 
-    // 1. Continue P-P-P / P-P-K combo chain if attacking!
-    if (me.state === 'attack' && me.moveId && (me.moveId === 'p1' || me.moveId === 'p2')) {
+    // 1. Continue authentic per-fighter ROM combo chain if attacking!
+    if (
+      me.state === 'attack' &&
+      me.moveId &&
+      (me.moveId === 'p1' || me.moveId === 'p2' || me.moveId === 'p3' || me.moveId === 'k' || me.moveId === 'ppbp')
+    ) {
       const spec = VF1_MOVES[me.moveId];
       if (me.moveFrame === spec.startup + 2 && dist < 1.85 && Math.random() < comboProb) {
-        if (Math.random() < 0.55) inp.pPressed = true;
-        else inp.kPressed = true;
-        return inp;
+        const wantP = getFighterComboNext(me.fighterId, me.moveId, 'p', { down: false, back: false });
+        const wantK = getFighterComboNext(me.fighterId, me.moveId, 'k', { down: false, back: false });
+        if (wantP && wantK) {
+          if (Math.random() < 0.58) inp.pPressed = true;
+          else inp.kPressed = true;
+          return inp;
+        } else if (wantP) {
+          inp.pPressed = true;
+          return inp;
+        } else if (wantK) {
+          inp.kPressed = true;
+          if (me.moveId === 'p3' && Math.random() < 0.35) inp.down = true;
+          return inp;
+        }
       }
     }
 

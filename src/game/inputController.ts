@@ -120,7 +120,7 @@ export class Vf1InputController {
     this.stickShaftEl = container.querySelector<HTMLElement>('#vpad-stick-shaft');
     this.stickDirDots = container.querySelectorAll<HTMLElement>('[data-stick-dir]');
 
-    const actionsZone = container.querySelector<HTMLElement>('#vpad-actions-zone');
+    const btnZones = container.querySelectorAll<HTMLElement>('[data-vpad-btn-zone]');
     this.actionButtonsEl = Array.from(container.querySelectorAll<HTMLElement>('[data-vbtn]'));
 
     if (stickZone) {
@@ -138,8 +138,10 @@ export class Vf1InputController {
       );
     }
 
-    if (actionsZone) {
-      actionsZone.addEventListener(
+    // Bind every individual button widget to the shared multi-touch action pointer map
+    // so simultaneous G+P / P+K / K+G presses work seamlessly no matter how buttons are arranged!
+    btnZones.forEach((zone) => {
+      zone.addEventListener(
         'pointerdown',
         (e) => {
           if (this.editMode) return;
@@ -150,7 +152,7 @@ export class Vf1InputController {
         },
         { passive: false }
       );
-    }
+    });
   }
 
   private onGlobalPointerMove = (e: PointerEvent): void => {

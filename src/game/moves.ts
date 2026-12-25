@@ -6,6 +6,9 @@ export type MoveId =
   | 'p2'
   | 'p3'
   | 'pppk'
+  | 'pppkLow'
+  | 'ppbp'
+  | 'ppbpK'
   | 'pk'
   | 'ppk'
   | 'fp'
@@ -152,6 +155,69 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     reachOffset: 0.34,
     hitRadius: 0.5,
     lungeSpeed: 3.0,
+    sfxHeavy: true,
+  },
+  pppkLow: {
+    id: 'pppkLow',
+    label: '4-Hit Low Sweep (P-P-P-↓+K)',
+    startup: 11,
+    active: 6,
+    recovery: 22,
+    damage: 22,
+    hitLevel: 'low',
+    knockback: 4.0,
+    blockPush: 2.2,
+    launchY: 3.2,
+    hitstun: 28,
+    blockstun: 15,
+    hitstop: 7,
+    activeLimb: 'ankleR',
+    reachOffset: 0.36,
+    hitRadius: 0.52,
+    lungeSpeed: 2.6,
+    isSweep: true,
+    sfxHeavy: true,
+  },
+  ppbp: {
+    id: 'ppbp',
+    label: 'Beat Backfist (P-P-←+P)',
+    startup: 9,
+    active: 5,
+    recovery: 16,
+    damage: 16,
+    hitLevel: 'high',
+    knockback: 3.0,
+    blockPush: 1.8,
+    launchY: 0,
+    hitstun: 22,
+    blockstun: 13,
+    hitstop: 5,
+    activeLimb: 'wristR',
+    reachOffset: 0.3,
+    hitRadius: 0.45,
+    lungeSpeed: 2.6,
+    chainWindowStart: 4,
+    nextChainK: 'ppbpK',
+    sfxHeavy: true,
+  },
+  ppbpK: {
+    id: 'ppbpK',
+    label: 'Beat Spin Kick (P-P-←+P-K)',
+    startup: 10,
+    active: 6,
+    recovery: 20,
+    damage: 24,
+    hitLevel: 'high',
+    knockback: 6.6,
+    blockPush: 3.0,
+    launchY: 4.4,
+    hitstun: 28,
+    blockstun: 15,
+    hitstop: 8,
+    activeLimb: 'ankleR',
+    reachOffset: 0.34,
+    hitRadius: 0.5,
+    lungeSpeed: 2.8,
     sfxHeavy: true,
   },
   pk: {
@@ -645,12 +711,88 @@ export function getFighterMoveLabel(fighterId: string, moveId: MoveId): string {
   return VF1_MOVES[moveId].label;
 }
 
+/**
+ * 100% V60 ROM-Exact Per-Fighter Combo Chain Resolver!
+ * Extracted directly from epr-16080.4+81.5 move script chain records (offset +29..):
+ *   AKIRA  : P-P (B2#169), P-K (B1#99)
+ *   PAI    : P-P-P-K (B2#525), P-P-P-↓+K (B2#131), P-P-K (B2#132), P-K (B2#64)
+ *   LAU    : P-P-P-K (B2#98),  P-P-P-↓+K (B2#131), P-P-K (B2#391), P-K (B2#64)
+ *   JACKY  : P-P-P (B2#154), P-P-K (B1#103), P-P-←+P-K (B2#199->B2#64), P-K (B2#274), K-K (B2#225)
+ *   SARAH  : P-P-P-K (B2#266), P-P-P-↓+K (B2#538), P-P-K (B1#103), P-K (B1#95), K-K / →+K-K (B2#632)
+ *   KAGE   : P-P-P-K (B1#101), P-P-K (B1#103), P-K (B1#99)
+ *   WOLF   : P-P-P (B2#164), P-K (B1#99)
+ *   JEFFRY : P-P-P (B2#418), P-K (B1#99)
+ *   DURAL  : P-P-P-K (B1#101), P-P-K (B1#103), P-K (B1#99)
+ */
+export function getFighterComboNext(
+  fighterId: string,
+  curMove: MoveId,
+  press: 'p' | 'k',
+  dir: { down: boolean; back: boolean }
+): MoveId | null {
+  const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
+
+  if (curMove === 'p1') {
+    return press === 'p' ? 'p2' : 'pk';
+  }
+
+  if (curMove === 'p2') {
+    if (key === 'akira') return null; // Akira ends at P-P in VF1 ROM!
+    if (press === 'p') {
+      if (key === 'jacky' && dir.back) return 'ppbp'; // Jacky P-P-←+P Beat Backfist!
+      return 'p3';
+    }
+    // press === 'k'
+    if (key === 'wolf' || key === 'jeffry') return null; // Wolf & Jeffry have no P-P-K in VF1 ROM!
+    return 'ppk';
+  }
+
+  if (curMove === 'p3') {
+    if (press === 'k') {
+      if (key === 'pai' || key === 'lau' || key === 'sarah') {
+        return dir.down ? 'pppkLow' : 'pppk';
+      }
+      if (key === 'kage' || key === 'dural') {
+        return 'pppk';
+      }
+    }
+    return null;
+  }
+
+  if (curMove === 'ppbp') {
+    return press === 'k' && key === 'jacky' ? 'ppbpK' : null;
+  }
+
+  if (curMove === 'k') {
+    return press === 'k' && (key === 'jacky' || key === 'sarah') ? 'kk' : null;
+  }
+
+  if (curMove === 'fk') {
+    return press === 'k' && key === 'sarah' ? 'kk' : null;
+  }
+
+  return null;
+}
+
+const FIGHTER_COMBO_SUMMARY: Record<string, string> = {
+  akira: 'P-P (八門開打) · P-K',
+  pai: 'P-P-P-K · P-P-P-↓+K · P-P-K · P-K',
+  lau: 'P-P-P-K · P-P-P-↓+K · P-P-K · P-K',
+  jacky: 'P-P-P · P-P-K · P-P-←+P-K · P-K · K-K',
+  sarah: 'P-P-P-K · P-P-P-↓+K · P-P-K · P-K · K-K · →+K-K',
+  kage: 'P-P-P-K · P-P-K · P-K',
+  wolf: 'P-P-P (3連打) · P-K',
+  jeffry: 'P-P-P (3連打) · P-K',
+  dural: 'P-P-P-K · P-P-K · P-K',
+};
+
 export function getFighterCommandList(fighterId: string): Array<[string, string]> {
   const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
   const fl = FIGHTER_MOVE_FLAVOR[key] ?? FIGHTER_MOVE_FLAVOR.akira;
+  const combos = FIGHTER_COMBO_SUMMARY[key] ?? FIGHTER_COMBO_SUMMARY.akira;
   return [
     ['Move / Jump', 'A D W S (or ← → ↑ ↓) · Double-tap Dash'],
-    ['Combos', `P-P-P · P-P-K · P-P-P-K · P-K · K-K`],
+    ['ROM Combos', combos],
     ['← + P', fl.bp],
     ['← + K', fl.bk],
     ['→→ + P', fl.dashP],
