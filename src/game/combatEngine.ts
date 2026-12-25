@@ -18,7 +18,7 @@ import {
 } from './moves';
 
 export type CpuDifficulty = 'easy' | 'normal' | 'hard' | 'dummy' | 'human';
-export type MatchPhase = 'intro' | 'fighting' | 'round_end' | 'match_end';
+export type MatchPhase = 'intro' | 'fighting' | 'round_end' | 'replay' | 'match_end';
 export type CombatSfxKind =
   | 'whoosh'
   | 'hitLight'
@@ -146,6 +146,8 @@ export interface MatchHudSnapshot {
   roundNumber: number;
   roundsToWin: number;
   timerSec: number;
+  timerCentis: number;
+  isReplay: boolean;
   bannerTitle: string;
   bannerSub: string;
   calloutP1: string;
@@ -171,6 +173,39 @@ export interface MatchHudSnapshot {
     lastMove: string;
   };
   winnerSlot: 0 | 1 | -1;
+}
+
+interface ReplayFighterSnap {
+  x: number;
+  y: number;
+  z: number;
+  facingYaw: number;
+  state: FighterActionState;
+  stateFrame: number;
+  moveId: MoveId | null;
+  moveFrame: number;
+  hitstunLow: boolean;
+  postThrowDown: boolean;
+  ringoutKind?: 'fwd' | 'back' | 'air';
+  throwAttackerId?: string;
+  activeThrowSlot?: ThrowSlotId;
+  victoryVariant: 0 | 1 | 2;
+  hatKnockedOff: boolean;
+}
+
+interface ReplayFrame {
+  p1: ReplayFighterSnap;
+  p2: ReplayFighterSnap;
+  cameraShake: number;
+}
+
+export interface CombatRenderFrame {
+  p1: FighterState;
+  p2: FighterState;
+  phase: MatchPhase;
+  cameraShake: number;
+  replayProgress: number;
+  replayWinnerSlot: 0 | 1 | -1;
 }
 
 // Authentic 1993 Virtua Fighter 1 physics tuning (60 Hz fixed timestep)
@@ -296,10 +331,22 @@ export class Vf1CombatEngine {
 
   private roundWinnerSlot: 0 | 1 | -1 = -1;
   private roundVictoryTriggered = false;
+  private roundEndCause: 'ko' | 'ringout' | 'timeover' = 'ko';
+
+  /** Authentic 1993 VF1 Post-Round Slow-Motion Instant Replay state (zero-GC scratch render states) */
+  public replayEnabled = true;
+  private replayRing: ReplayFrame[] = [];
+  private replayClip: ReplayFrame[] = [];
+  private replaySubTick = 0;
+  private replayDone = false;
+  private replayP1: FighterState;
+  private replayP2: FighterState;
 
   constructor(p1Name = 'AKIRA', p2Name = 'DURAL') {
     this.p1 = createFighter(0, p1Name, 'akira');
     this.p2 = createFighter(1, p2Name, 'dural');
+    this.replayP1 = createFighter(0, p1Name, 'akira');
+    this.replayP2 = createFighter(1, p2Name, 'dural');
     this.resetMatch(p1Name, p2Name, 'akira', 'dural');
   }
 
@@ -369,6 +416,11 @@ export class Vf1CombatEngine {
     this.phaseFrame = 0;
     this.roundWinnerSlot = -1;
     this.roundVictoryTriggered = false;
+    this.roundEndCause = 'ko';
+    this.replayRing.length = 0;
+    this.replayClip.length = 0;
+    this.replaySubTick = 0;
+    this.replayDone = false;
     this.timerFrames = ROUND_TIME_FRAMES;
     this.hitstopFrames = 0;
     this.slowMoCounter = 0;
@@ -468,6 +520,34 @@ export class Vf1CombatEngine {
       return;
     }
 
+    if (this.phase === 'replay') {
+      // Allow player to skip Instant Replay cleanly after 22 frames (0.36s) via any action button!
+      const skipPressed =
+        this.phaseFrame >= 22 &&
+        (p1Input.pPressed ||
+          p1Input.kPressed ||
+          p1Input.gPressed ||
+          p1Input.throwPressed ||
+          (p2HumanInput !== null &&
+            (p2HumanInput.pPressed ||
+              p2HumanInput.kPressed ||
+              p2HumanInput.gPressed ||
+              p2HumanInput.throwPressed)));
+
+      const maxSubTicks = Math.max(0, (this.replayClip.length - 1) * 2) + 18;
+      if (skipPressed || this.replaySubTick >= maxSubTicks) {
+        this.replayDone = true;
+        this.phase = 'round_end';
+        this.phaseFrame = 86;
+        this.bannerTitle = '';
+        this.bannerSub = '';
+        return;
+      }
+
+      this.replaySubTick++;
+      return;
+    }
+
     if (this.phase === 'round_end') {
       // Keep physics AND active attacker/throw animations running smoothly so the winner NEVER freezes mid-strike on Ring Out / KO!
       if (this.activeThrow) {
@@ -477,8 +557,39 @@ export class Vf1CombatEngine {
         this.stepFighterPhysicsOnly(this.p2);
       }
 
-      // Wait until KO/Ring-Out tumble settles AND the winner finishes their active strike/throw before Victory Pose!
-      if (!this.roundVictoryTriggered && this.roundWinnerSlot !== -1) {
+      // Record the first 52 frames of K.O. / Ring-Out tumble so Instant Replay shows the full finishing drop!
+      if (!this.replayDone && this.roundEndCause !== 'timeover' && this.phaseFrame <= 52) {
+        this.recordReplayFrame();
+      }
+
+      // Authentic 1993 Sega Model 1 Post-Round Instant Replay cut (~1.25s after K.O. / Ring Out)
+      if (
+        !this.replayDone &&
+        this.replayEnabled &&
+        !this.autoTestLongDown &&
+        this.roundEndCause !== 'timeover' &&
+        this.phaseFrame >= 76
+      ) {
+        const clipLen = Math.min(114, this.replayRing.length);
+        if (clipLen >= 16) {
+          this.replayClip = this.replayRing.slice(this.replayRing.length - clipLen);
+          this.replaySubTick = 0;
+          this.phase = 'replay';
+          this.phaseFrame = 0;
+          this.bannerTitle = '';
+          this.bannerSub = '';
+          return;
+        }
+        this.replayDone = true;
+      }
+
+      // Trigger Winner's ROM Victory Pose & Victory Voice (after replay when replay is active, or immediately when disabled / Time Over!)
+      const allowVictoryNow =
+        this.replayDone ||
+        !this.replayEnabled ||
+        this.autoTestLongDown ||
+        this.roundEndCause === 'timeover';
+      if (allowVictoryNow && !this.roundVictoryTriggered && this.roundWinnerSlot !== -1) {
         const roundWinner = this.roundWinnerSlot === 0 ? this.p1 : this.p2;
         const winnerFinishedAction =
           roundWinner.state !== 'attack' &&
@@ -500,7 +611,7 @@ export class Vf1CombatEngine {
         }
       }
 
-      if (this.phaseFrame >= 175) {
+      if (allowVictoryNow && this.phaseFrame >= 188) {
         if (this.p1.wins >= ROUNDS_TO_WIN || this.p2.wins >= ROUNDS_TO_WIN) {
           this.phase = 'match_end';
           this.phaseFrame = 0;
@@ -545,6 +656,7 @@ export class Vf1CombatEngine {
     // === SYNCHRONIZED ROM PAIRED THROW SEQUENCE (att: throw_exec, def: thrown) ===
     if (this.activeThrow) {
       this.stepActiveThrow();
+      this.recordReplayFrame();
       return;
     }
 
@@ -563,7 +675,10 @@ export class Vf1CombatEngine {
     // Pushbox separation & ring boundaries
     this.resolveBodyCollision();
     this.checkRingOut();
-    if (this.phase !== 'fighting') return;
+    if (this.phase !== 'fighting') {
+      this.recordReplayFrame();
+      return;
+    }
 
     // Update facing toward opponent when grounded & mobile
     this.updateFacing(this.p1, this.p2);
@@ -586,6 +701,7 @@ export class Vf1CombatEngine {
     if (this.phase === 'fighting') {
       this.checkAttackHit(this.p2, this.p1, p2Rig, p1Rig);
     }
+    this.recordReplayFrame();
   }
 
   private updateFacing(me: FighterState, opp: FighterState): void {
@@ -880,7 +996,8 @@ export class Vf1CombatEngine {
 
     // 1b. Check VF1 Signature 2-Button Specials (P+K / K+G) — support simultaneous press regardless of button order!
     if (inp.pkPressed || (inp.pPressed && inp.k) || (inp.kPressed && inp.p)) {
-      const fKey = f.fighterId.startsWith('akira') ? 'akira' : f.fighterId;
+      const fBase = f.fighterId.replace(/-2p$/, '');
+      const fKey = fBase.startsWith('akira') ? 'akira' : fBase;
       // Classic 1993 VF1 Akira ←→+P+K Tetsuzanko alias!
       if (fKey === 'akira' && inp.forward && this.recentBackFrames[f.slot] > 0) {
         this.recentBackFrames[f.slot] = 0;
@@ -897,7 +1014,8 @@ export class Vf1CombatEngine {
 
     // 2. Check Attacks (P / K + Complete 1993 VF1 Directional Signature Moves)
     if (inp.pPressed) {
-      const fKey = f.fighterId.startsWith('akira') ? 'akira' : f.fighterId;
+      const fBase = f.fighterId.replace(/-2p$/, '');
+      const fKey = fBase.startsWith('akira') ? 'akira' : fBase;
       if (inp.down && inp.forward) {
         this.startAttack(f, 'dfP');
       } else if (fKey === 'akira' && inp.forward && this.recentDownFrames[f.slot] > 0) {
@@ -1034,6 +1152,17 @@ export class Vf1CombatEngine {
     }
 
     if (f.state === 'ringout') {
+      // Grounded Ring-Out edge slip (B2#590 forward / B1#72 backward) owns its own ROM vertical drop (+0.99 -> -0.41m):
+      // smoothly glide horizontally off the stone ledge while keeping f.y = 0 so it NEVER double-drops underground!
+      if (f.ringoutKind === 'fwd' || f.ringoutKind === 'back') {
+        f.x += f.vx * DT;
+        f.z += f.vz * DT;
+        f.vx *= 0.90;
+        f.vz *= 0.90;
+        f.y = 0;
+        f.vy = 0;
+        return;
+      }
       f.vy += VF1_GRAVITY * 1.15 * DT;
       f.vx *= 0.975;
       f.vz *= 0.975;
@@ -1100,7 +1229,8 @@ export class Vf1CombatEngine {
     inp: FighterInput,
     allowHeldChord: boolean
   ): ThrowSlotId | null {
-    const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
+    const base = fighterId.replace(/-2p$/, '');
+    const key = base.startsWith('akira') ? 'akira' : base;
     const recentBack = this.recentBackFrames[slot] > 0;
     const recentDown = this.recentDownFrames[slot] > 0;
 
@@ -1267,21 +1397,32 @@ export class Vf1CombatEngine {
       [this.p2, this.p1],
     ] as const) {
       if (Math.abs(loser.x) > lim || Math.abs(loser.z) > lim) {
+        const wasAirborne = loser.y > 0.08 || loser.vy > 0.5;
         loser.state = 'ringout';
         loser.stateFrame = 0;
         // Authentic 1993 VF1 Ring Out: ZERO HP damage, ZERO strike sound, ZERO phantom uppercut launch!
-        // Stepping/falling off the stone ledge simply drops cleanly off the edge onto the outer ground.
-        const outX = Math.abs(loser.x) > lim ? Math.sign(loser.x) * 2.1 : loser.vx * 0.6;
-        const outZ = Math.abs(loser.z) > lim ? Math.sign(loser.z) * 2.1 : loser.vz * 0.6;
-        loser.vx = outX;
-        loser.vz = outZ;
-        if (loser.y <= 0.05 && loser.vy <= 0.1) {
-          loser.vy = 0.25;
+        // Determine whether grounded fighter stepped off FORWARD (B2#590) or BACKWARD (B1#72) relative to facingYaw!
+        const outX = Math.abs(loser.x) > lim ? Math.sign(loser.x) : Math.sign(loser.vx);
+        const outZ = Math.abs(loser.z) > lim ? Math.sign(loser.z) : Math.sign(loser.vz);
+        const fwdDot = outX * Math.sin(loser.facingYaw) + outZ * Math.cos(loser.facingYaw);
+        if (wasAirborne) {
+          loser.ringoutKind = 'air';
+          loser.vx = Math.abs(loser.x) > lim ? Math.sign(loser.x) * 2.2 : loser.vx * 0.7;
+          loser.vz = Math.abs(loser.z) > lim ? Math.sign(loser.z) * 2.2 : loser.vz * 0.7;
+        } else {
+          loser.ringoutKind = fwdDot >= 0 ? 'fwd' : 'back';
+          // Glide cleanly ~0.95m past the stone ring edge so the body lands fully on the outer ground!
+          loser.vx = Math.abs(loser.x) > lim ? Math.sign(loser.x) * 3.1 : loser.vx * 0.65;
+          loser.vz = Math.abs(loser.z) > lim ? Math.sign(loser.z) * 3.1 : loser.vz * 0.65;
+          loser.y = 0;
+          loser.vy = 0;
         }
 
         winner.wins++;
         this.roundWinnerSlot = winner.slot;
         this.roundVictoryTriggered = false;
+        this.roundEndCause = 'ringout';
+        this.replayDone = false;
         this.phase = 'round_end';
         this.phaseFrame = 0;
         this.bannerTitle = 'RING OUT!';
@@ -1439,39 +1580,56 @@ export class Vf1CombatEngine {
     let hitConnected = false;
 
     if (attRig) {
-      // Include knee/shoulder/torso capsules on elbow, knee, shoulder-ram & hybrid moves so physical body contact registers accurately
+      // Include full-body strike capsules on hybrid/signature moves (sigPK/dashP/bp can be kicks, elbows, rolls, or
+      // shoulder-rams depending on the character's V60 ROM clip!) and hip-to-ankle capsules on sweeping kicks!
       const pairs: Array<[keyof FighterRig['joints'], keyof FighterRig['joints']]> =
-        att.moveId === 'bp' || att.moveId === 'fp' || att.moveId === 'dfP' || att.moveId === 'dashP' || att.moveId === 'sigPK'
+        att.moveId === 'sigPK' || att.moveId === 'dashP'
           ? [
               ['elbowL', 'wristL'],
               ['elbowR', 'wristR'],
               ['shoulderL', 'elbowL'],
               ['shoulderR', 'elbowR'],
+              ['kneeL', 'ankleL'],
+              ['kneeR', 'ankleR'],
               ['pelvis', 'torso'],
             ]
-          : att.moveId === 'fk' ||
-              att.moveId === 'pppk' ||
-              att.moveId === 'bk' ||
-              att.moveId === 'dfK' ||
-              att.moveId === 'dashK' ||
-              att.moveId === 'somersault'
+          : att.moveId === 'bp' || att.moveId === 'fp' || att.moveId === 'dfP'
             ? [
-                ['kneeL', 'ankleL'],
-                ['kneeR', 'ankleR'],
-                ['hipL', 'kneeL'],
-                ['hipR', 'kneeR'],
+                ['elbowL', 'wristL'],
+                ['elbowR', 'wristR'],
+                ['shoulderL', 'elbowL'],
+                ['shoulderR', 'elbowR'],
+                ['pelvis', 'torso'],
               ]
-            : spec.activeLimb === 'wristL' || spec.activeLimb === 'wristR'
+            : att.moveId === 'fk' ||
+                att.moveId === 'pppk' ||
+                att.moveId === 'pppkLow' ||
+                att.moveId === 'kk' ||
+                att.moveId === 'bk' ||
+                att.moveId === 'dfK' ||
+                att.moveId === 'dashK' ||
+                att.moveId === 'somersault'
               ? [
-                  ['elbowL', 'wristL'],
-                  ['elbowR', 'wristR'],
+                  ['kneeL', 'ankleL'],
+                  ['kneeR', 'ankleR'],
+                  ['hipL', 'kneeL'],
+                  ['hipR', 'kneeR'],
+                  ['pelvis', 'ankleL'],
+                  ['pelvis', 'ankleR'],
                 ]
-              : spec.activeLimb === 'ankleL' || spec.activeLimb === 'ankleR'
+              : spec.activeLimb === 'wristL' || spec.activeLimb === 'wristR'
                 ? [
-                    ['kneeL', 'ankleL'],
-                    ['kneeR', 'ankleR'],
+                    ['elbowL', 'wristL'],
+                    ['elbowR', 'wristR'],
+                    ['shoulderL', 'elbowL'],
+                    ['shoulderR', 'elbowR'],
                   ]
-                : [['pelvis', 'torso']];
+                : spec.activeLimb === 'ankleL' || spec.activeLimb === 'ankleR'
+                  ? [
+                      ['kneeL', 'ankleL'],
+                      ['kneeR', 'ankleR'],
+                    ]
+                  : [['pelvis', 'torso']];
 
       let bestDist = Infinity;
 
@@ -1870,6 +2028,8 @@ export class Vf1CombatEngine {
     winner.wins++;
     this.roundWinnerSlot = winner.slot;
     this.roundVictoryTriggered = false;
+    this.roundEndCause = 'ko';
+    this.replayDone = false;
     this.phase = 'round_end';
     this.phaseFrame = 0;
     this.hitstopFrames = 0;
@@ -1885,6 +2045,8 @@ export class Vf1CombatEngine {
     this.phase = 'round_end';
     this.phaseFrame = 0;
     this.roundVictoryTriggered = false;
+    this.roundEndCause = 'timeover';
+    this.replayDone = true;
     const winner = this.p1.hp >= this.p2.hp ? this.p1 : this.p2;
     winner.wins++;
     this.roundWinnerSlot = winner.slot;
@@ -2048,12 +2210,113 @@ export class Vf1CombatEngine {
     return inp;
   }
 
+  private snapFighterForReplay(f: FighterState): ReplayFighterSnap {
+    return {
+      x: f.x,
+      y: f.y,
+      z: f.z,
+      facingYaw: f.facingYaw,
+      state: f.state,
+      stateFrame: f.stateFrame,
+      moveId: f.moveId,
+      moveFrame: f.moveFrame,
+      hitstunLow: f.hitstunLow,
+      postThrowDown: f.postThrowDown,
+      ringoutKind: f.ringoutKind,
+      throwAttackerId: f.throwAttackerId,
+      activeThrowSlot: f.activeThrowSlot,
+      victoryVariant: f.victoryVariant,
+      hatKnockedOff: f.hatKnockedOff,
+    };
+  }
+
+  private recordReplayFrame(): void {
+    if (!this.replayEnabled || this.autoTestLongDown) return;
+    this.replayRing.push({
+      p1: this.snapFighterForReplay(this.p1),
+      p2: this.snapFighterForReplay(this.p2),
+      cameraShake: this.cameraShake,
+    });
+    if (this.replayRing.length > 180) {
+      this.replayRing.shift();
+    }
+  }
+
+  private applyReplaySnap(
+    dst: FighterState,
+    srcLive: FighterState,
+    a: ReplayFighterSnap,
+    b: ReplayFighterSnap,
+    frac: number
+  ): void {
+    dst.fighterId = srcLive.fighterId;
+    dst.name = srcLive.name;
+    dst.x = a.x + (b.x - a.x) * frac;
+    dst.y = a.y + (b.y - a.y) * frac;
+    dst.z = a.z + (b.z - a.z) * frac;
+    // Shortest-arc yaw interpolation so slow-mo turns never snap across ±π
+    let dyaw = b.facingYaw - a.facingYaw;
+    while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+    while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+    dst.facingYaw = a.facingYaw + dyaw * frac;
+    dst.state = a.state;
+    dst.stateFrame = a.stateFrame;
+    dst.moveId = a.moveId;
+    dst.moveFrame = a.moveFrame;
+    dst.hitstunLow = a.hitstunLow;
+    dst.postThrowDown = a.postThrowDown;
+    dst.ringoutKind = a.ringoutKind;
+    dst.throwAttackerId = a.throwAttackerId;
+    dst.activeThrowSlot = a.activeThrowSlot;
+    dst.victoryVariant = a.victoryVariant;
+    const prevHat = dst.hatKnockedOff;
+    dst.hatKnockedOff = a.hatKnockedOff;
+    dst.hatKnockImpulse = !prevHat && a.hatKnockedOff ? [0.8, 2.2, 0.7] : null;
+  }
+
+  /**
+   * Returns the active render frame for Model1Viewer — during `phase === 'replay'`
+   * streams zero-GC 0.5× interpolated slow-motion replay snapshots!
+   */
+  public getRenderFrame(): CombatRenderFrame {
+    if (this.phase === 'replay' && this.replayClip.length > 0) {
+      const last = this.replayClip.length - 1;
+      const idxA = Math.min(last, Math.floor(this.replaySubTick / 2));
+      const idxB = Math.min(last, idxA + 1);
+      const frac = idxA < last ? (this.replaySubTick & 1) * 0.5 : 0;
+      const fA = this.replayClip[idxA];
+      const fB = this.replayClip[idxB];
+      this.applyReplaySnap(this.replayP1, this.p1, fA.p1, fB.p1, frac);
+      this.applyReplaySnap(this.replayP2, this.p2, fA.p2, fB.p2, frac);
+      return {
+        p1: this.replayP1,
+        p2: this.replayP2,
+        phase: 'replay',
+        cameraShake: fA.cameraShake * 0.5,
+        replayProgress: last > 0 ? Math.min(1, (this.replaySubTick * 0.5) / last) : 1,
+        replayWinnerSlot: this.roundWinnerSlot,
+      };
+    }
+    return {
+      p1: this.p1,
+      p2: this.p2,
+      phase: this.phase,
+      cameraShake: this.cameraShake,
+      replayProgress: 0,
+      replayWinnerSlot: this.roundWinnerSlot,
+    };
+  }
+
   public getHudSnapshot(): MatchHudSnapshot {
+    const timerSec = Math.floor(this.timerFrames / 60);
+    const timerCentis = Math.floor(((this.timerFrames % 60) / 60) * 100);
     return {
       phase: this.phase,
       roundNumber: this.roundNumber,
       roundsToWin: ROUNDS_TO_WIN,
-      timerSec: Math.ceil(this.timerFrames / 60),
+      timerSec,
+      timerCentis,
+      isReplay: this.phase === 'replay',
       bannerTitle: this.bannerTitle,
       bannerSub: this.bannerSub,
       calloutP1: this.calloutP1,

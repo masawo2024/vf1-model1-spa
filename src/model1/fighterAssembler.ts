@@ -346,11 +346,11 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     hairChains: [
       {
         attachTo: 'head',
-        // Authentic 5-link ponytail (#137,#138,#139,#140,#141) anchored at Sarah Head #126's
-        // blue hair-tie ([0, 0.194, -0.112]) with static fallback tail tris stripped from #126!
+        // Authentic 4-link ponytail (#137,#138,#139,#141) anchored at Sarah Head #126's
+        // blue hair-tie ([0, 0.194, -0.112]) — shortened 1 segment to match original arcade proportion!
         anchor: [0, 0.194, -0.112],
         basePitchX: 0.62,
-        objectIds: [137, 138, 139, 140, 141],
+        objectIds: [137, 138, 139, 141],
         segSpacingScale: 0.85,
         meshScale: 0.96,
         stiffness: 11.0,
@@ -413,6 +413,244 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     ],
     handMorphBank1: { rightStart: 0, leftStart: 32, frameCount: 32 },
     stanceHandOpen: [0.75, 0.75],
+  },
+  {
+    id: 'pai-2p',
+    name: 'Pai Chan 2P (パイ・チェン 2P)',
+    bankIndex: 0,
+    baseObjectIndex: 365,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 0 #365–#382 — 2P ピンク＆イエロー衣装 + 帽子(#210) + 髪飾り房',
+    // Bank 0 2P Pai has inserted hat (#368) and bare head (#378), so map parts 3..15 cleanly!
+    partFallback: {
+      3: { bank: 0, obj: 369 },
+      4: { bank: 0, obj: 370 },
+      5: { bank: 0, obj: 371 },
+      6: { bank: 0, obj: 372 },
+      7: { bank: 0, obj: 373 },
+      8: { bank: 0, obj: 374 },
+      9: { bank: 0, obj: 375 },
+      10: { bank: 0, obj: 376 },
+      11: { bank: 0, obj: 377 },
+      12: { bank: 0, obj: 379 },
+      13: { bank: 0, obj: 380 },
+      14: { bank: 0, obj: 381 },
+      15: { bank: 0, obj: 382 },
+    },
+    headProp: {
+      objectId: 210,
+      pos: [0, 0.172, -0.006],
+      rot: [Math.PI - 0.04, 0, 0],
+      scale: 10.0,
+    },
+    hairChains: [
+      {
+        attachTo: 'head',
+        anchor: [0.082, 0.115, -0.048],
+        basePitchX: 0.22,
+        baseYawY: 0.28,
+        objectIds: [212, 214, 216, 218, 220],
+        stiffness: 13,
+        damping: 1.8,
+        inertia: 5.2,
+      },
+      {
+        attachTo: 'head',
+        anchor: [-0.082, 0.115, -0.048],
+        basePitchX: 0.22,
+        baseYawY: -0.28,
+        objectIds: [213, 215, 217, 219, 221],
+        stiffness: 13,
+        damping: 1.8,
+        inertia: 5.2,
+      },
+    ],
+    handMorphBank1: { rightStart: 598, leftStart: 614, frameCount: 16 },
+    stanceHandOpen: [0.85, 0.85],
+  },
+  {
+    id: 'lau-2p',
+    name: 'Lau Chan 2P (ラウ・チェン 2P)',
+    bankIndex: 0,
+    baseObjectIndex: 383,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 0 #383–#398 — 2P ゴールド＆ブラック衣装 + 辮髪チェーン',
+    partFallback: {
+      6: { bank: 0, obj: 390 },
+      7: { bank: 0, obj: 389 },
+    },
+    headZOffset: 0.02,
+    hairChains: [
+      {
+        attachTo: 'head',
+        anchor: [0, 0.145, -0.105],
+        basePitchX: 0.34,
+        objectIds: [67, 67, 67, 67, 67, 72],
+        segSpacingScale: 0.86,
+        stiffness: 14,
+        damping: 1.85,
+        inertia: 5.2,
+      },
+    ],
+    handMorphBank1: { rightStart: 0, leftStart: 32, frameCount: 32 },
+    stanceHandOpen: [0.9, 0.9],
+  },
+  {
+    id: 'wolf-2p',
+    name: 'Wolf Hawkfield 2P (ウルフ 2P)',
+    bankIndex: 0,
+    baseObjectIndex: 270,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 0 #270–#285 — 2P ブラック＆シルバー衣装 + 後ろ髪',
+    hairChains: [
+      {
+        attachTo: 'head',
+        anchor: [0, 0.148, -0.106],
+        basePitchX: 0.36,
+        objectIds: [176, 176, 177],
+        segSpacingScale: 0.92,
+        meshScale: 1.05,
+        stiffness: 16,
+        damping: 2.0,
+        inertia: 4.8,
+      },
+    ],
+    handMorphBank1: { rightStart: 374, leftStart: 406, frameCount: 32 },
+    stanceHandOpen: [0.75, 0.75],
+  },
+  {
+    id: 'jeffry-2p',
+    name: 'Jeffry McWild 2P (ジェフリー 2P)',
+    bankIndex: 0,
+    baseObjectIndex: 302,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 0 #302–#317 — 2P ダークグリーンパンツ衣装 + ドレッド房',
+    hairChains: [
+      {
+        attachTo: 'head',
+        anchor: [0, 0.152, -0.075],
+        basePitchX: 2.05,
+        objectIds: [89],
+        meshScale: 0.8,
+        springUp: true,
+        stiffness: 42,
+        damping: 0.84,
+        inertia: 0.4,
+      },
+      {
+        attachTo: 'head',
+        anchor: [0, 0.207, -0.04],
+        basePitchX: 2.48,
+        objectIds: [89],
+        meshScale: 0.8,
+        springUp: true,
+        stiffness: 44,
+        damping: 0.84,
+        inertia: 0.4,
+      },
+      {
+        attachTo: 'head',
+        anchor: [0, 0.242, -0.005],
+        basePitchX: 2.86,
+        objectIds: [89],
+        meshScale: 0.8,
+        springUp: true,
+        stiffness: 46,
+        damping: 0.84,
+        inertia: 0.4,
+      },
+    ],
+    handMorphBank1: { rightStart: 502, leftStart: 534, frameCount: 32 },
+    stanceHandOpen: [0.2, 0.2],
+  },
+  {
+    id: 'kage-2p',
+    name: 'Kage-Maru 2P (影丸 2P)',
+    bankIndex: 0,
+    baseObjectIndex: 334,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 0 #334–#364 — 2P 漆黒忍装束 + 素顔頭部(#347) + 着脱額当て(#337) + 垂れ(#352–#362)',
+    // Bank 0 2P Kage has inserted headband (#337) and bare head (#347)!
+    partFallback: {
+      3: { bank: 0, obj: 338 },
+      4: { bank: 0, obj: 339 },
+      5: { bank: 0, obj: 347 },
+      6: { bank: 0, obj: 341 },
+      7: { bank: 0, obj: 342 },
+      8: { bank: 0, obj: 343 },
+      9: { bank: 0, obj: 344 },
+      10: { bank: 0, obj: 345 },
+      11: { bank: 0, obj: 346 },
+      12: { bank: 0, obj: 348 },
+      13: { bank: 0, obj: 349 },
+      14: { bank: 0, obj: 350 },
+      15: { bank: 0, obj: 351 },
+    },
+    headProp: {
+      objectId: 337,
+      pos: [0, 0.16, 0.108],
+      rot: [Math.PI, 0, 0],
+      scale: 0.85,
+    },
+    hairChains: [
+      {
+        attachTo: 'head',
+        anchor: [0.022, 0.165, -0.118],
+        basePitchX: 0.42,
+        baseYawY: 0.22,
+        objectIds: [352, 353, 354, 355, 356],
+        detachWithHeadProp: true,
+        stiffness: 11,
+        damping: 1.55,
+        inertia: 6.2,
+      },
+      {
+        attachTo: 'head',
+        anchor: [-0.022, 0.165, -0.118],
+        basePitchX: 0.32,
+        baseYawY: -0.22,
+        objectIds: [358, 359, 360, 361, 362],
+        detachWithHeadProp: true,
+        stiffness: 12,
+        damping: 1.65,
+        inertia: 6.0,
+      },
+    ],
+    handMorphBank1: { rightStart: 64, leftStart: 96, frameCount: 32 },
+    stanceHandOpen: [0.8, 0.8],
+  },
+  {
+    id: 'sarah-2p',
+    name: 'Sarah Bryant 2P (サラ 2P)',
+    bankIndex: 0,
+    baseObjectIndex: 318,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 0 #318–#333 — 2P ダークネイビー＆ブラック衣装 + ポニーテール(4節)',
+    hairChains: [
+      {
+        attachTo: 'head',
+        anchor: [0, 0.194, -0.112],
+        basePitchX: 0.62,
+        objectIds: [137, 138, 139, 141],
+        segSpacingScale: 0.85,
+        meshScale: 0.96,
+        stiffness: 11.0,
+        damping: 0.89,
+        inertia: 1.0,
+      },
+    ],
+    handMorphBank1: { rightStart: 566, leftStart: 582, frameCount: 16 },
+    stanceHandOpen: [0.55, 0.55],
+  },
+  {
+    id: 'jacky-2p',
+    name: 'Jacky Bryant 2P (ジャッキー 2P)',
+    bankIndex: 0,
+    baseObjectIndex: 286,
+    defaultPaletteId: 'vf1-arcade',
+    description: 'Bank 0 #286–#301 — 2P ダーククリムゾン衣装',
+    handMorphBank1: { rightStart: 438, leftStart: 470, frameCount: 32 },
+    stanceHandOpen: [0.35, 0.35],
   },
   {
     id: 'siba-unused',
@@ -637,9 +875,15 @@ export function buildFighterRig(
     //   - Lau    Head #56 : 3-ball rigid black braid stub (cx < -0.108)
     //   - Wolf   Head #163: rigid brown ponytail stub behind red tie (cx < -0.112)
     //   - Jeffry Head #78 : 2 static baked hair tufts (tris[380..727] & tris[1099..1834]), replaced by 3x dynamic B0#89!
-    const isSarahStub = def.id === 'sarah' && bankIdx === 0 && meta.objectIndex === 126;
-    const isLauStub = def.id === 'lau' && bankIdx === 0 && meta.objectIndex === 56;
-    const isWolfStub = def.id === 'wolf' && bankIdx === 0 && meta.objectIndex === 163;
+    const isSarahStub =
+      (def.id === 'sarah' && bankIdx === 0 && meta.objectIndex === 126) ||
+      (def.id === 'sarah-2p' && bankIdx === 0 && meta.objectIndex === 323);
+    const isLauStub =
+      (def.id === 'lau' && bankIdx === 0 && meta.objectIndex === 56) ||
+      (def.id === 'lau-2p' && bankIdx === 0 && meta.objectIndex === 388);
+    const isWolfStub =
+      (def.id === 'wolf' && bankIdx === 0 && meta.objectIndex === 163) ||
+      (def.id === 'wolf-2p' && bankIdx === 0 && meta.objectIndex === 275);
     const isJeffryStub = def.id === 'jeffry' && bankIdx === 0 && meta.objectIndex === 78;
     if (isSarahStub || isLauStub || isWolfStub || isJeffryStub) {
       const geo = decoded.geometry;
@@ -1575,10 +1819,13 @@ export function applyRomChannelsToRig(
     blendAlpha?: number;
     /** Keep grounded feet flush with floor plane Y=0 (prevents foot sink/hover across differing fighter proportions) */
     groundFeet?: boolean;
+    /** Allow ROM root Y below 0 (used for authentic Ring-Out edge-drop animations B2#590 / B1#72!) */
+    allowNegativeRootY?: boolean;
   }
 ): void {
   const applyRootXZ = options?.applyRootXZ ?? false;
   const applyRootY = options?.applyRootY ?? true;
+  const allowNegY = options?.allowNegativeRootY ?? false;
   const alpha = options?.blendAlpha ?? 1.0;
   const hasInit = rig.hasBlendInit;
 
@@ -1601,7 +1848,11 @@ export function applyRomChannelsToRig(
   // Scale ROM reference hip height (1.00m) proportionally to this fighter's exact ROM leg length
   const heightScale = rig.basePelvisY / 1.15;
   const rxPos = applyRootXZ ? b[0] : 0;
-  const ryPos = applyRootY ? Math.max(0.08, b[1] * heightScale) : rig.basePelvisY * 0.84;
+  const ryPos = applyRootY
+    ? allowNegY
+      ? b[1] * heightScale
+      : Math.max(0.08, b[1] * heightScale)
+    : rig.basePelvisY * 0.84;
   // Note: ROM +Z moves fighter forward; inside motionRoot (Ry=PI), -Z is forward!
   const rzPos = applyRootXZ ? -b[2] : 0;
 

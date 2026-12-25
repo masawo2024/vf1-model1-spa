@@ -35,6 +35,8 @@ export interface PlayCameraFrame {
   p2: FighterState;
   phase: MatchPhase;
   cameraShake: number;
+  replayProgress?: number;
+  replayWinnerSlot?: 0 | 1 | -1;
 }
 
 export interface PerformanceTelemetry {
@@ -124,6 +126,9 @@ export class Model1Viewer {
   private camDesiredLook = new THREE.Vector3(0, 0.92, 0);
   private camAxisSide = 1;
   private stageVerticalOffsetPct = 0;
+  private wasReplay = false;
+  private replayBaseYaw = 0;
+  private replayOrbitDir = 1;
   private _camWp1 = new THREE.Vector3();
   private _camWp2 = new THREE.Vector3();
 
@@ -804,7 +809,14 @@ export class Model1Viewer {
         }
 
         if (this.latestPlayFrame) {
-          const { p1, p2, phase, cameraShake } = this.latestPlayFrame;
+          const {
+            p1,
+            p2,
+            phase,
+            cameraShake,
+            replayProgress = 0,
+            replayWinnerSlot = -1,
+          } = this.latestPlayFrame;
           this.renderFrameParity ^= 1;
           const hairDt =
             this.options.qualityPreset === 'low'
@@ -884,7 +896,15 @@ export class Model1Viewer {
           } else {
             this.p2DiscShadow.visible = false;
           }
-          this.updatePlayCamera(p1, p2, phase, cameraShake, dtSec);
+          this.updatePlayCamera(
+            p1,
+            p2,
+            phase,
+            cameraShake,
+            dtSec,
+            replayProgress,
+            replayWinnerSlot
+          );
         }
       } else {
         if (this.options.autoRotate) {
@@ -957,7 +977,9 @@ export class Model1Viewer {
     p2: FighterState,
     phase: MatchPhase,
     cameraShake: number,
-    dtSec: number
+    dtSec: number,
+    replayProgress = 0,
+    replayWinnerSlot: 0 | 1 | -1 = -1
   ): void {
     // During synchronized ROM throws, track actual 3D pelvis world positions (since both share throwOrigin!)
     let p1x = p1.x;
@@ -1008,30 +1030,76 @@ export class Model1Viewer {
     // Authentic 1993 Model 1 low-horizon broadcast camera height (matches arcade Stage 1 clouds framing!)
     const camHeight = 1.32 + maxY * 0.36 + (dist > 3.5 ? 0.20 : 0);
 
-    if (phase === 'match_end') {
-      // Dramatic victory orbit around winner!
-      const winner = p1.wins >= p2.wins ? p1 : p2;
-      const orbAngle = this.animTimeSec * 0.55;
-      this.camDesiredLook.set(winner.x, 1.05, winner.z);
+    let hardCut = false;
+    if (phase === 'replay') {
+      // Authentic 1993 Sega Model 1 VF1 Instant Replay Camera:
+      // Hard-cuts to a dramatic reverse/diagonal low-angle close-up sweeping smoothly around the finishing blow / Ring Out!
+      if (!this.wasReplay) {
+        this.wasReplay = true;
+        this.replayOrbitDir = -this.replayOrbitDir;
+        const broadcastYaw = Math.atan2(perpX, perpZ);
+        // Cut to the opposite/diagonal hero angle (~135 deg from broadcast camera)
+        this.replayBaseYaw = broadcastYaw + this.replayOrbitDir * 2.35;
+        hardCut = true;
+      }
+      const t = Math.max(0, Math.min(1, replayProgress));
+      // Smoothly weight focus toward the defeated/falling fighter as the K.O. or Ring-Out plays out
+      const loser = replayWinnerSlot === 0 ? p2 : replayWinnerSlot === 1 ? p1 : p2;
+      const lx = loser === p1 ? p1x : p2x;
+      const lz = loser === p1 ? p1z : p2z;
+      const loserWeight = 0.25 + 0.35 * t;
+      const focusX = midX + (lx - midX) * loserWeight;
+      const focusZ = midZ + (lz - midZ) * loserWeight;
+      const focusY =
+        0.92 +
+        maxY * 0.32 +
+        (loser.state === 'ringout' ? -0.22 * t : clampedMinY < 0 ? clampedMinY * 0.45 : 0);
+
+      const angle = this.replayBaseYaw + this.replayOrbitDir * 0.92 * t;
+      const rDist = Math.min(6.4, Math.max(2.85, (2.6 + dist * 0.68) * aspectBoost));
+      const rHeight = Math.max(0.55, 0.86 + t * 0.52 + maxY * 0.34);
+
+      this.camDesiredLook.set(focusX, focusY, focusZ);
       this.camDesiredPos.set(
-        winner.x + Math.sin(orbAngle) * 2.85,
-        1.55,
-        winner.z + Math.cos(orbAngle) * 2.85
+        focusX + Math.sin(angle) * rDist,
+        rHeight,
+        focusZ + Math.cos(angle) * rDist
       );
     } else {
-      // Slight subtle Model 1 broadcast lead angle
-      const sideBias = 0.14 * this.camAxisSide;
-      this.camDesiredLook.set(midX, midY, midZ);
-      this.camDesiredPos.set(
-        midX + perpX * camDist + (dx / Math.max(0.5, dist)) * sideBias,
-        camHeight,
-        midZ + perpZ * camDist
-      );
+      if (this.wasReplay) {
+        this.wasReplay = false;
+        hardCut = true;
+      }
+      if (phase === 'match_end') {
+        // Dramatic victory orbit around winner!
+        const winner = p1.wins >= p2.wins ? p1 : p2;
+        const orbAngle = this.animTimeSec * 0.55;
+        this.camDesiredLook.set(winner.x, 1.05, winner.z);
+        this.camDesiredPos.set(
+          winner.x + Math.sin(orbAngle) * 2.85,
+          1.55,
+          winner.z + Math.cos(orbAngle) * 2.85
+        );
+      } else {
+        // Slight subtle Model 1 broadcast lead angle
+        const sideBias = 0.14 * this.camAxisSide;
+        this.camDesiredLook.set(midX, midY, midZ);
+        this.camDesiredPos.set(
+          midX + perpX * camDist + (dx / Math.max(0.5, dist)) * sideBias,
+          camHeight,
+          midZ + perpZ * camDist
+        );
+      }
     }
 
-    const lerpRate = 1 - Math.exp(-7.5 * dtSec);
-    this.camCurrentPos.lerp(this.camDesiredPos, lerpRate);
-    this.camCurrentLook.lerp(this.camDesiredLook, lerpRate);
+    if (hardCut) {
+      this.camCurrentPos.copy(this.camDesiredPos);
+      this.camCurrentLook.copy(this.camDesiredLook);
+    } else {
+      const lerpRate = 1 - Math.exp(-(phase === 'replay' ? 6.0 : 7.5) * dtSec);
+      this.camCurrentPos.lerp(this.camDesiredPos, lerpRate);
+      this.camCurrentLook.lerp(this.camDesiredLook, lerpRate);
+    }
 
     const shakeX = cameraShake > 0 ? (Math.random() - 0.5) * cameraShake * 2.2 : 0;
     const shakeY = cameraShake > 0 ? (Math.random() - 0.5) * cameraShake * 1.8 : 0;

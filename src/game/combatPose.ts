@@ -51,6 +51,8 @@ export interface PoseInputState {
   activeThrowSlot?: ThrowSlotId;
   /** True when entering knockdown/ko directly from a synchronized ROM throw (already lying flat on the mat!) */
   postThrowDown?: boolean;
+  /** Ring-Out exit mode: grounded forward slip (B2#590), grounded backward stumble (B1#72), or airborne fall */
+  ringoutKind?: 'fwd' | 'back' | 'air';
   vx: number;
   vy: number;
   vz: number;
@@ -324,7 +326,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     cp: { bank: 2, id: 357 },        // k=26  (15f) Wolf Low Punch
     ck: { bank: 2, id: 384 },        // k=28  (26f) Wolf Low Kick
     bp: { bank: 2, id: 446 },        // Cmd[10] (35f) ショートラリアット Lariat!
-    bk: { bank: 2, id: 522 },        // k=24    (25f) ローリングソバット Spin Kick (true kick, footY=1.34m)!
+    bk: { bank: 2, id: 519 },        // k=50    (28f) ローリングソバット Spin Kick (forward AR@f6 y=0.96m)!
     dfP: { bank: 2, id: 164 },       // k=100   (25f) ボディブロー / アッパー (↘+P)!
     dfK: { bank: 2, id: 517 },       // k=48    (18f) ローニー / ミドルキック (↘+K)!
     dashP: { bank: 2, id: 31 },      // Cmd[9]  (44f) ボディプレス Charging Body Press (→→+P)!
@@ -374,7 +376,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     cp: { bank: 2, id: 358 },        // k=26  (15f) Jeffry Low Punch
     ck: { bank: 2, id: 379 },        // k=28  (26f) Jeffry Low Kick
     bp: { bank: 2, id: 161 },        // k=101   (25f) ハンマーパンチ Hammer!
-    bk: { bank: 2, id: 522 },        // k=24    (25f) ヒールキック Heel Kick (true kick, footY=1.34m)!
+    bk: { bank: 2, id: 519 },        // k=50    (28f) ヒールキック Heel Kick (forward AR@f6 y=0.96m)!
     dfP: { bank: 2, id: 160 },       // k=100   (25f) アッパーカット Uppercut (↘+P)!
     dfK: { bank: 2, id: 517 },       // k=48    (18f) トーキック Toe Kick (↘+K)!
     dashP: { bank: 2, id: 433 },     // Cmd[9]  (23f) ヘッドバット / Charge (→→+P)!
@@ -604,8 +606,14 @@ function getMotion(catalog: RomMotionCatalog, ref: MotionRef): DecodedRomMotion 
     : catalog.bank1.get(ref.id);
 }
 
+export function normalizeFighterBaseId(fighterId?: string): string {
+  if (!fighterId) return 'akira';
+  const stripped = fighterId.replace(/-2p$/, '');
+  return stripped.startsWith('akira') ? 'akira' : stripped;
+}
+
 export function getFighterMotionTable(fighterId?: string): FighterV60MotionTable {
-  const key = !fighterId ? 'akira' : fighterId.startsWith('akira') ? 'akira' : fighterId;
+  const key = normalizeFighterBaseId(fighterId);
   return V60_FIGHTER_MOTIONS[key] ?? V60_FIGHTER_MOTIONS.akira;
 }
 
@@ -629,6 +637,10 @@ function selectRomClip(
   loop: boolean;
   useRomY: boolean;
   addRootXZ?: [number, number];
+  /** Smooth upright two-hand grab reach intensity [0..1] for non-Akira throw whiff */
+  twoHandGrabBlend?: number;
+  /** Allow ROM rootY < 0 for grounded Ring-Out edge-drop animations (B2#590 / B1#72) */
+  allowNegativeRootY?: boolean;
 } {
   const b1 = catalog.bank1;
   const tbl = getFighterMotionTable(f.fighterId);
@@ -746,21 +758,33 @@ function selectRomClip(
       else if (moveId === 'ppbpK') clip = getMotion(catalog, tbl.ppbpK ?? tbl.ppk);
       else if (moveId === 'kk') clip = getMotion(catalog, tbl.kk);
       else if (moveId === 'throw' || moveId === 'throwF' || moveId === 'throwB' || moveId === 'throwBF') {
-        // Authentic 1993 VF1 V60 k=76 (ALL = Bank 1 #35, 10f universal two-hand grab reach & recoil) for all non-Akira fighters,
-        // and Akira's signature short reach (B2#572 frames 0..9) on his directional command throws!
-        const isAkira = !f.fighterId || f.fighterId.startsWith('akira');
-        const grabClip = isAkira
-          ? (catalog.bank2.get(572) ?? b1.get(35) ?? getMotion(catalog, tbl.throwAtk))
-          : (b1.get(35) ?? getMotion(catalog, tbl.throwAtk));
+        const isAkira = normalizeFighterBaseId(f.fighterId) === 'akira';
         const reachFrac = Math.min(1, f.moveFrame / totalSimFrames);
-        const reachFrame = isAkira
-          ? (reachFrac < 0.5 ? reachFrac * 2 * 9 : (1 - reachFrac) * 2 * 9)
-          : reachFrac * ((grabClip?.frameCount ?? 10) - 1);
+        if (isAkira) {
+          const grabClip = catalog.bank2.get(572) ?? getMotion(catalog, tbl.throwAtk);
+          const reachFrame = reachFrac < 0.5 ? reachFrac * 2 * 9 : (1 - reachFrac) * 2 * 9;
+          return {
+            clip: grabClip,
+            frameFloat: grabClip ? Math.min(grabClip.frameCount - 1, Math.max(0, reachFrame)) : 0,
+            loop: false,
+            useRomY: true,
+          };
+        }
+        // Upright standing two-hand grapple reach & recoil (never crouching down like B1#35!):
+        // Smooth bell curve peaking at 0.30..0.55 of whiff duration with both hands open reaching forward!
+        const idleClip = getMotion(catalog, tbl.idle) ?? b1.get(VF1_BANK1_MOTIONS.idle);
+        const grabBlend =
+          reachFrac < 0.28
+            ? reachFrac / 0.28
+            : reachFrac < 0.54
+              ? 1.0
+              : Math.max(0, 1 - (reachFrac - 0.54) / 0.46);
         return {
-          clip: grabClip,
-          frameFloat: grabClip ? Math.min(grabClip.frameCount - 1, Math.max(0, reachFrame)) : 0,
+          clip: idleClip,
+          frameFloat: 0,
           loop: false,
           useRomY: true,
+          twoHandGrabBlend: grabBlend,
         };
       }
       else if (moveId === 'pounce') clip = getMotion(catalog, tbl.pounce) ?? b1.get(15);
@@ -881,9 +905,32 @@ function selectRomClip(
     }
 
     case 'ringout': {
-      // Once the ringed-out fighter lands on the outer ground (Y = -0.52m, 50cm below the stage deck),
-      // transition cleanly into the supine flat pose with useRomY=true so their body rests flat ON the
-      // lower outer ground instead of hovering at +0.82m standing hip height (which looked level with the ring)!
+      // Authentic 1993 Sega AM2 ROM Ring-Out edge-slip animations:
+      // - Grounded forward edge slip  -> Bank 2 #590 (60f): steps off edge, drops 50cm (rY:+0.99->-0.41m),
+      //   crashes onto outer ground & rolls onto back!
+      // - Grounded backward edge slip -> Bank 1 #72  (25f): stumbles backwards off ledge (rY:+0.96->-0.40m),
+      //   flailing arms onto back on the outer ground!
+      // - Airborne launch Ring-Out    -> ballistic fall to Y=-0.52m, then B1#116 flat supine pose!
+      if (f.ringoutKind === 'fwd') {
+        const clip = catalog.bank2.get(590) ?? b1.get(VF1_BANK1_MOTIONS.ringout);
+        return {
+          clip,
+          frameFloat: clip ? Math.min(clip.frameCount - 1, f.stateFrame * 0.5) : 0,
+          loop: false,
+          useRomY: true,
+          allowNegativeRootY: true,
+        };
+      }
+      if (f.ringoutKind === 'back') {
+        const clip = b1.get(VF1_BANK1_MOTIONS.ringout); // B1#72 (25f)
+        return {
+          clip,
+          frameFloat: clip ? Math.min(clip.frameCount - 1, f.stateFrame * 0.5) : 0,
+          loop: false,
+          useRomY: true,
+          allowNegativeRootY: true,
+        };
+      }
       if (f.y <= -0.46) {
         const kdClip = b1.get(116) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
         return {
@@ -893,12 +940,12 @@ function selectRomClip(
           useRomY: true,
         };
       }
-      const clip = b1.get(VF1_BANK1_MOTIONS.ringout);
+      const clip = b1.get(VF1_BANK1_MOTIONS.juggle);
       return {
         clip,
-        frameFloat: f.stateFrame * 0.5,
+        frameFloat: clip ? Math.min(clip.frameCount - 1, 4 + f.stateFrame * 0.35) : 0,
         loop: false,
-        useRomY: true,
+        useRomY: false,
       };
     }
 
@@ -967,10 +1014,9 @@ function computeCombatHandOpenness(
       ) {
         return inStrike ? [0.0, 0.0, 0.55] : [stanceBase, stanceBase, 0.3];
       }
-      if (moveId === 'throw') {
-        if (frac < 0.35) return [1.0, 1.0, 0.6];
-        if (frac < 0.78) return [0.0, 0.0, 0.6];
-        return [0.85, 0.85, 0.35];
+      if (moveId === 'throw' || moveId === 'throwF' || moveId === 'throwB' || moveId === 'throwBF') {
+        if (frac < 0.65) return [1.0, 1.0, 0.7];
+        return [0.85, 0.85, 0.4];
       }
       return [0.95, 0.95, 0.4];
     }
@@ -1017,17 +1063,39 @@ export function applyCombatRigPose(
     _romSample[0] += sel.addRootXZ[0];
     _romSample[2] += sel.addRootXZ[1];
   }
+  if (sel.twoHandGrabBlend && sel.twoHandGrabBlend > 0.001) {
+    // Upright standing two-hand grab reach: raise & extend BOTH arms straight forward at chest/shoulder
+    // height (y ≈ 1.24m, z ≈ +0.62m, x ≈ ±0.16m) with open grabbing hands and zero crouching!
+    const t = sel.twoHandGrabBlend;
+    const lerp = (a: number, b: number) => a + (b - a) * t;
+    // Upright torso facing squarely forward toward opponent (pelvis stays upright at ~0.91m!)
+    _romSample[6] = lerp(_romSample[6], 0.08);
+    _romSample[7] = lerp(_romSample[7], Math.PI * 0.5);
+    _romSample[8] = lerp(_romSample[8], 0.0);
+    // Right arm (ArmA: ch12..18) & Left arm (ArmB: ch19..25) — in Model 1 XZY rig space,
+    // ch14/ch21 ≈ -0.15 lifts arm horizontally forward, ch13/ch20 aims both arms squarely forward (+Z)!
+    _romSample[12] = lerp(_romSample[12], 0.0);
+    _romSample[13] = lerp(_romSample[13], -0.20);
+    _romSample[14] = lerp(_romSample[14], -0.08);
+    _romSample[15] = lerp(_romSample[15], -0.25);
+    _romSample[19] = lerp(_romSample[19], 0.0);
+    _romSample[20] = lerp(_romSample[20], 0.20);
+    _romSample[21] = lerp(_romSample[21], -0.08);
+    _romSample[22] = lerp(_romSample[22], -0.25);
+  }
 
   const isSyncThrow = f.state === 'throw_exec' || f.state === 'thrown';
   const isAtomicThrowHandoff =
     (f.state === 'knockdown' || f.state === 'ko') && !!f.postThrowDown && f.stateFrame <= 2;
+  const isFastSpinSweep =
+    f.state === 'attack' && (f.moveId === 'pppkLow' || f.moveId === 'dfK' || f.moveId === 'pppk');
   const blendAlpha = isSyncThrow
     ? f.stateFrame <= 1
       ? 1.0
       : sel.addRootXZ
         ? 0.62
         : 0.88
-    : isAtomicThrowHandoff
+    : isAtomicThrowHandoff || isFastSpinSweep || sel.allowNegativeRootY
       ? 1.0
       : f.state === 'attack'
         ? f.moveFrame <= 1
@@ -1040,9 +1108,11 @@ export function applyCombatRigPose(
   applyRomChannelsToRig(rig, _romSample, timeSec, tgpSinLut, {
     applyRootXZ: isSyncThrow,
     applyRootY: sel.useRomY,
+    allowNegativeRootY: !!sel.allowNegativeRootY,
     blendAlpha,
     groundFeet:
       !isSyncThrow &&
+      !sel.allowNegativeRootY &&
       sel.useRomY &&
       f.state !== 'knockdown' &&
       f.state !== 'ko' &&

@@ -1,6 +1,7 @@
 import { createEmptyInput, type FighterInput, type FighterState, type Vf1CombatEngine } from './combatEngine';
 import {
   FIGHTER_CMD_THROWS,
+  getFighterMoveLabel,
   getFighterMoveTiming,
   hasFighterSomersault,
   type MoveId,
@@ -81,8 +82,10 @@ function applyDir(out: FighterInput, dir: LeverDir): void {
  * Build the complete V60 ROM-accurate Move & Combo verification suite for any of the 9 VF1 fighters!
  */
 export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
-  const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
+  const base = fighterId.replace(/-2p$/, '');
+  const key = base.startsWith('akira') ? 'akira' : base;
   const t = (m: MoveId) => getFighterMoveTiming(key, m).chain60;
+  const lbl = (m: MoveId) => getFighterMoveLabel(key, m);
   const cases: MoveTestCase[] = [];
 
   // 1. P-P (All 9 fighters)
@@ -263,11 +266,55 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
     });
   }
 
-  // 10. Complete 1993 VF1 Signature Directional, Diagonal, Dash & 2-Button Specials
+  // 10. Complete 1993 VF1 Core Directional, Diagonal, Dash & 2-Button Specials (ALL named per fighter!)
   cases.push(
     {
+      id: 'fp',
+      name: lbl('fp'),
+      command: '→ + P',
+      expectedSeq: ['fp'],
+      setup: 'close',
+      buildSteps: () => [
+        { frames: 2, dir: 'F', p: true, pTap: true },
+        { frames: 32, dir: 'N' },
+      ],
+    },
+    {
+      id: 'fk',
+      name: lbl('fk'),
+      command: '→ + K',
+      expectedSeq: ['fk'],
+      setup: 'close',
+      buildSteps: () => [
+        { frames: 2, dir: 'F', k: true, kTap: true },
+        { frames: 36, dir: 'N' },
+      ],
+    },
+    {
+      id: 'cp',
+      name: lbl('cp'),
+      command: '↓ + P',
+      expectedSeq: ['cp'],
+      setup: 'close',
+      buildSteps: () => [
+        { frames: 2, dir: 'D', p: true, pTap: true },
+        { frames: 28, dir: 'N' },
+      ],
+    },
+    {
+      id: 'ck',
+      name: lbl('ck'),
+      command: '↓ + K',
+      expectedSeq: ['ck'],
+      setup: 'close',
+      buildSteps: () => [
+        { frames: 2, dir: 'D', k: true, kTap: true },
+        { frames: 36, dir: 'N' },
+      ],
+    },
+    {
       id: 'dfP',
-      name: key === 'akira' ? '猛虎硬爬山 (↘+P / ↓→+P)' : '斜め下打撃 (↘+P)',
+      name: lbl('dfP'),
       command: key === 'akira' ? '↘ + P (or ↓→+P)' : '↘ + P',
       expectedSeq: ['dfP'],
       setup: 'mid',
@@ -278,16 +325,7 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
     },
     {
       id: 'dfK',
-      name:
-        key === 'pai'
-          ? '旋裁腿 (↘+K)'
-          : key === 'lau'
-            ? '地掃腿 (↘+K)'
-            : key === 'kage'
-              ? '影すくい (↘+K)'
-              : key === 'akira'
-                ? '側腿 (↘+K)'
-                : '斜め下蹴り (↘+K)',
+      name: lbl('dfK'),
       command: '↘ + K',
       expectedSeq: ['dfK'],
       setup: 'mid',
@@ -298,8 +336,8 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
     },
     {
       id: 'bp',
-      name: '固有打撃 (←+P)',
-      command: '← + P',
+      name: lbl('bp'),
+      command: key === 'akira' ? '← + P (or ←→+P+K)' : '← + P',
       expectedSeq: ['bp'],
       setup: 'mid',
       buildSteps: () => [
@@ -309,7 +347,7 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
     },
     {
       id: 'bk',
-      name: '固有蹴り (←+K)',
+      name: lbl('bk'),
       command: '← + K',
       expectedSeq: ['bk'],
       setup: 'mid',
@@ -320,7 +358,7 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
     },
     {
       id: 'dashP',
-      name: 'ダッシュ打撃 (→→+P)',
+      name: lbl('dashP'),
       command: '→→ + P',
       expectedSeq: ['dashP'],
       setup: 'mid',
@@ -332,14 +370,7 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
     },
     {
       id: 'dashK',
-      name:
-        key === 'wolf'
-          ? 'ドロップキック (→→+K)'
-          : key === 'pai'
-            ? '旋風脚 (→→+K)'
-            : key === 'kage'
-              ? '龍尾閃 (→→+K)'
-              : 'ダッシュ蹴り (→→+K)',
+      name: lbl('dashK'),
       command: '→→ + K',
       expectedSeq: ['dashK'],
       setup: 'mid',
@@ -351,7 +382,7 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
     },
     {
       id: 'sigPK',
-      name: '固有特殊技 (P+K)',
+      name: lbl('sigPK'),
       command: 'P + K',
       expectedSeq: ['sigPK'],
       setup: 'mid',
@@ -362,7 +393,7 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
     },
     {
       id: 'sigKG',
-      name: '固有特殊蹴り (K+G)',
+      name: lbl('sigKG'),
       command: 'K + G',
       expectedSeq: ['sigKG'],
       setup: 'mid',

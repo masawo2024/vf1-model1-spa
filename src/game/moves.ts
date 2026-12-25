@@ -86,16 +86,16 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     recovery: 11,
     damage: 10,
     hitLevel: 'high',
-    knockback: 1.2,
-    blockPush: 1.0,
+    knockback: 0.85,
+    blockPush: 0.9,
     launchY: 0,
     hitstun: 20,
     blockstun: 11,
     hitstop: 2,
     activeLimb: 'wristL',
-    reachOffset: 0.11,
-    hitRadius: 0.15,
-    lungeSpeed: 0.55,
+    reachOffset: 0.12,
+    hitRadius: 0.17,
+    lungeSpeed: 0.65,
     chainWindowStart: 4,
     nextChainP: 'p2',
     nextChainK: 'pk',
@@ -104,20 +104,20 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     id: 'p2',
     label: 'Straight (P-P)',
     startup: 7,
-    active: 4,
+    active: 5,
     recovery: 13,
     damage: 12,
     hitLevel: 'high',
-    knockback: 1.4,
-    blockPush: 1.2,
+    knockback: 1.0,
+    blockPush: 1.1,
     launchY: 0,
     hitstun: 22,
     blockstun: 12,
     hitstop: 2,
     activeLimb: 'wristR',
-    reachOffset: 0.12,
-    hitRadius: 0.15,
-    lungeSpeed: 1.0,
+    reachOffset: 0.14,
+    hitRadius: 0.18,
+    lungeSpeed: 1.1,
     chainWindowStart: 4,
     nextChainP: 'p3',
     nextChainK: 'ppk',
@@ -130,16 +130,16 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     recovery: 18,
     damage: 17,
     hitLevel: 'mid',
-    knockback: 3.0,
+    knockback: 2.6,
     blockPush: 1.8,
     launchY: 2.6,
     hitstun: 22,
     blockstun: 13,
     hitstop: 6,
     activeLimb: 'wristL',
-    reachOffset: 0.13,
-    hitRadius: 0.17,
-    lungeSpeed: 2.6,
+    reachOffset: 0.15,
+    hitRadius: 0.2,
+    lungeSpeed: 2.2,
     chainWindowStart: 5,
     nextChainK: 'pppk',
     sfxHeavy: true,
@@ -158,10 +158,10 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     hitstun: 28,
     blockstun: 15,
     hitstop: 8,
-    activeLimb: 'ankleR',
-    reachOffset: 0.16,
-    hitRadius: 0.18,
-    lungeSpeed: 2.6,
+    activeLimb: 'ankleL',
+    reachOffset: 0.18,
+    hitRadius: 0.25,
+    lungeSpeed: 1.8,
     sfxHeavy: true,
   },
   pppkLow: {
@@ -937,12 +937,13 @@ export const FIGHTER_CMD_THROWS: Record<string, Partial<Record<CmdThrowId, CmdTh
 };
 
 export function hasFighterCmdThrow(fighterId: string, id: CmdThrowId): boolean {
-  const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
+  const key = fighterId.replace(/-2p$/, '').startsWith('akira') ? 'akira' : fighterId.replace(/-2p$/, '');
   return !!FIGHTER_CMD_THROWS[key]?.[id];
 }
 
 export function getFighterMoveLabel(fighterId: string, moveId: MoveId): string {
-  const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
+  const base = fighterId.replace(/-2p$/, '');
+  const key = base.startsWith('akira') ? 'akira' : base;
   if (moveId === 'throwF' || moveId === 'throwB' || moveId === 'throwBF') {
     const ct = FIGHTER_CMD_THROWS[key]?.[moveId];
     if (ct) return ct.label;
@@ -983,7 +984,8 @@ export function getFighterComboNext(
   press: 'p' | 'k',
   dir: { down: boolean; back: boolean }
 ): MoveId | null {
-  const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
+  const base = fighterId.replace(/-2p$/, '');
+  const key = base.startsWith('akira') ? 'akira' : base;
 
   if (curMove === 'p1') {
     return press === 'p' ? 'p2' : 'pk';
@@ -1040,12 +1042,14 @@ const FIGHTER_COMBO_SUMMARY: Record<string, string> = {
 };
 
 export function hasFighterSomersault(fighterId: string): boolean {
-  const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
+  const base = fighterId.replace(/-2p$/, '');
+  const key = base.startsWith('akira') ? 'akira' : base;
   return key === 'sarah' || key === 'pai' || key === 'jacky' || key === 'kage' || key === 'dural';
 }
 
 export function getFighterCommandList(fighterId: string): Array<[string, string]> {
-  const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
+  const base = fighterId.replace(/-2p$/, '');
+  const key = base.startsWith('akira') ? 'akira' : base;
   const fl = FIGHTER_MOVE_FLAVOR[key] ?? FIGHTER_MOVE_FLAVOR.akira;
   const combos = FIGHTER_COMBO_SUMMARY[key] ?? FIGHTER_COMBO_SUMMARY.akira;
   const rows: Array<[string, string]> = [
@@ -1104,120 +1108,181 @@ type RomTiming30 = readonly [number, number, number, number];
 
 const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>> = {
   akira: {
-    p1: [12, 5, 6, 6],
-    p2: [15, 5, 6, 0],
-    pk: [23, 7, 8, 0],
-    k: [25, 8, 10, 0],
-    fk: [25, 8, 10, 0],
+    p1: [12, 4, 6, 6],
+    p2: [15, 4, 7, 0],
+    pk: [23, 7, 10, 0],
+    k: [25, 7, 11, 0],
+    fk: [25, 7, 11, 0],
+    bp: [30, 8, 16, 0],      // B2#4 鉄山靠 (30f shoulder lunge!)
+    bk: [43, 5, 13, 0],      // B2#454 連環腿
+    dfP: [21, 5, 10, 0],     // B2#1 猛虎硬爬山
+    dfK: [28, 5, 10, 0],     // B1#52 側腿
+    dashP: [18, 5, 11, 0],   // B1#240 裡門頂肘
+    dashK: [35, 5, 14, 0],   // B1#57 躍歩飛び蹴り
+    sigPK: [16, 3, 8, 0],    // B2#168 崩撃雲身双虎掌
+    sigKG: [28, 6, 12, 0],   // B1#86 提膝弾腿
     lowDown: [25, 8, 17, 0],
     pounce: [36, 14, 24, 0],
   },
   pai: {
-    p1: [15, 4, 5, 5],
-    p2: [18, 4, 5, 5],
-    p3: [15, 5, 6, 6],
-    pk: [30, 8, 9, 0],
-    ppk: [28, 8, 9, 0],
-    pppk: [37, 9, 12, 0],
-    pppkLow: [35, 10, 12, 0],
-    dfK: [34, 9, 12, 0],
-    dashK: [35, 10, 12, 0],
-    k: [24, 7, 9, 0],
-    fk: [24, 7, 9, 0],
-    lowDown: [25, 9, 12, 0],
-    somersault: [30, 5, 11, 0],
+    p1: [15, 3, 6, 6],
+    p2: [18, 3, 6, 7],       // B2#332 peaks f4 -> active [6..14]@60Hz, chains at 14!
+    p3: [15, 4, 7, 7],
+    pk: [30, 7, 11, 0],
+    ppk: [28, 7, 11, 0],
+    pppk: [37, 8, 14, 0],    // B2#525 sweeps wide at f9..12 (18..24@60Hz)!
+    pppkLow: [35, 9, 14, 0], // B2#136 deep crouching 360° sweep peaks f10..13!
+    bp: [20, 4, 9, 0],       // B1#4 燕青裏掌
+    bk: [30, 6, 11, 0],      // B1#198 高蹴腿
+    dfP: [24, 5, 11, 0],     // B2#317 燕青崩拳
+    dfK: [34, 9, 14, 0],     // B2#524 旋裁腿
+    dashP: [40, 14, 23, 0],  // B2#449 翻身掌 (peaks f18..21!)
+    dashK: [35, 9, 14, 0],   // B2#523 旋風脚
+    sigPK: [33, 8, 13, 0],   // B1#8 燕青連脚 (kick!)
+    sigKG: [30, 6, 11, 0],   // B1#193 燕青脚
+    k: [24, 7, 10, 0],
+    fk: [24, 7, 10, 0],
+    lowDown: [25, 9, 13, 0],
+    somersault: [30, 4, 12, 0],
   },
   lau: {
-    p1: [16, 5, 6, 6],
-    p2: [19, 5, 6, 6],
-    p3: [20, 6, 7, 7],
-    pk: [30, 8, 9, 0],
-    ppk: [30, 8, 9, 0],
-    pppk: [38, 10, 13, 0],
-    pppkLow: [35, 10, 12, 0],
-    dfK: [36, 10, 13, 0],
-    dashK: [25, 9, 13, 0],
-    k: [25, 8, 10, 0],
-    fk: [25, 8, 10, 0],
+    p1: [16, 4, 6, 6],
+    p2: [19, 3, 7, 7],       // B2#80 peaks f5 -> active [6..16]@60Hz, chains at 14!
+    p3: [20, 5, 8, 8],
+    pk: [30, 7, 11, 0],
+    ppk: [30, 7, 11, 0],
+    pppk: [38, 9, 15, 0],    // B2#98 peaks f11..13!
+    pppkLow: [35, 9, 14, 0], // B1#9 deep crouching 411° sweep!
+    bp: [25, 6, 11, 0],      // B2#229 斜上掌
+    bk: [36, 10, 15, 0],     // B2#582 虎燕旋風脚 (peaks f12!)
+    dfP: [25, 5, 10, 0],     // B2#230 虎砲
+    dfK: [36, 10, 15, 0],    // B2#180 地掃腿
+    dashP: [24, 5, 11, 0],   // B2#601 虎燕突き
+    dashK: [25, 9, 15, 0],   // B2#587 虎燕飛び蹴り
+    sigPK: [40, 14, 23, 0],  // B2#449 虎燕双掌 (peaks f20!)
+    sigKG: [30, 6, 11, 0],   // B1#193 虎燕脚
+    k: [25, 7, 11, 0],
+    fk: [25, 7, 11, 0],
   },
   jacky: {
-    p1: [12, 5, 6, 6],
-    p2: [15, 5, 6, 6],
-    p3: [16, 6, 7, 0],
-    ppbp: [20, 6, 7, 7],
-    ppbpK: [30, 8, 9, 0],
-    pk: [28, 7, 8, 0],
-    ppk: [28, 8, 9, 0],
-    k: [24, 8, 9, 9],
-    fk: [25, 8, 10, 0],
-    kk: [32, 10, 11, 0],
-    dfK: [30, 7, 10, 0],
-    dashK: [36, 10, 13, 0],
-    somersault: [30, 5, 11, 0],
+    p1: [12, 4, 6, 6],
+    p2: [15, 4, 7, 7],
+    p3: [16, 3, 7, 0],       // B2#154 peaks f4!
+    ppbp: [20, 5, 8, 8],
+    ppbpK: [30, 7, 11, 0],
+    pk: [28, 7, 10, 0],
+    ppk: [28, 7, 11, 0],
+    bp: [24, 6, 11, 0],      // B2#226 スピンバックナックル
+    bk: [25, 8, 13, 0],      // B2#628 スピンヒールキック (peaks f11!)
+    dfP: [24, 5, 11, 0],     // B2#317 ライトニングアッパー
+    dfK: [30, 7, 11, 0],     // B2#272 サイドキック
+    dashP: [20, 5, 10, 0],   // B2#199 フラッシュピストン
+    dashK: [36, 10, 15, 0],  // B2#177 ハイスピンキック (peaks f12!)
+    sigPK: [28, 6, 11, 0],   // B2#411 ライトニングキック
+    sigKG: [27, 8, 13, 0],   // B2#70 スピンサイドキック (peaks f10!)
+    k: [24, 7, 10, 9],
+    fk: [25, 7, 11, 0],
+    kk: [32, 9, 14, 0],
+    somersault: [30, 4, 12, 0],
   },
   sarah: {
-    p1: [11, 4, 5, 5],
-    p2: [15, 5, 6, 6],
-    p3: [16, 6, 7, 7],
-    pk: [23, 7, 8, 0],
-    ppk: [28, 8, 9, 0],
-    pppk: [40, 8, 10, 0],
-    pppkLow: [38, 12, 16, 0],
-    dfK: [30, 7, 10, 0],
-    dashK: [34, 8, 12, 0],
-    k: [24, 7, 8, 8],
-    fk: [24, 7, 8, 8],
-    kk: [21, 11, 12, 0],
-    somersault: [30, 5, 11, 0],
+    p1: [11, 3, 5, 5],
+    p2: [15, 4, 6, 6],
+    p3: [16, 2, 7, 7],       // B2#262 peaks early f2..6!
+    pk: [23, 6, 10, 0],
+    ppk: [28, 7, 11, 0],
+    pppk: [40, 5, 12, 0],    // B2#266 rising kick!
+    pppkLow: [38, 11, 18, 0],// B2#630 low spin sweep (peaks f15!)
+    bp: [24, 6, 11, 0],      // B2#226 スピンバックナックル
+    bk: [25, 5, 10, 0],      // B2#625 フラミンゴソバット
+    dfP: [24, 5, 11, 0],     // B2#317 アッパーカット
+    dfK: [30, 7, 11, 0],     // B2#272 サイドキック
+    dashP: [20, 4, 9, 0],    // B2#35 ライジングエルボー
+    dashK: [34, 5, 13, 0],   // B2#463 ミラージュ飛び蹴り
+    sigPK: [40, 12, 20, 0],  // B2#278 トルネードキック (peaks f16!)
+    sigKG: [27, 8, 13, 0],   // B2#529 スピンサイドキック (peaks f10!)
+    k: [24, 6, 9, 8],
+    fk: [24, 6, 9, 8],
+    kk: [21, 2, 11, 0],      // B2#632 peaks early f2..8!
+    somersault: [30, 4, 12, 0],
   },
   kage: {
-    p1: [11, 4, 5, 5],
-    p2: [14, 4, 5, 5],
-    p3: [15, 5, 6, 6],
-    pk: [23, 7, 8, 0],
-    ppk: [28, 8, 9, 0],
-    pppk: [33, 9, 10, 0],
-    dfK: [39, 11, 15, 0],
-    dashK: [60, 11, 18, 0],
-    k: [24, 7, 9, 0],
-    fk: [24, 7, 9, 0],
-    somersault: [30, 7, 12, 0],
+    p1: [11, 3, 5, 5],
+    p2: [14, 3, 6, 6],
+    p3: [15, 2, 7, 7],       // B2#325 peaks f3..5!
+    pk: [23, 6, 10, 0],
+    ppk: [28, 7, 11, 0],
+    pppk: [33, 8, 13, 0],
+    bp: [40, 12, 20, 0],     // B2#268 霞掌打 (peaks f16!)
+    bk: [30, 6, 11, 0],      // B2#580 弧月蹴り
+    dfP: [24, 5, 11, 0],     // B2#317 水月掌
+    dfK: [39, 11, 17, 0],    // B2#276 影すくい
+    dashP: [23, 4, 11, 0],   // B2#393 影滑り前転 (peaks f5!)
+    dashK: [60, 10, 18, 0],  // B2#270 龍尾閃
+    sigPK: [58, 9, 18, 0],   // B2#506 葉隠疾風連撃 (kick peaks f12!)
+    sigKG: [40, 5, 13, 0],   // B2#258 踵落とし
+    k: [24, 6, 10, 0],
+    fk: [24, 6, 10, 0],
+    somersault: [30, 6, 13, 0],
   },
   wolf: {
-    p1: [13, 6, 7, 8],
-    p2: [16, 6, 7, 8],
-    p3: [25, 9, 11, 0],
-    pk: [23, 7, 8, 0],
-    k: [26, 8, 10, 0],
-    fk: [26, 8, 10, 0],
+    p1: [13, 5, 7, 8],
+    p2: [16, 5, 8, 8],
+    p3: [25, 4, 11, 0],
+    pk: [23, 6, 10, 0],
+    bp: [35, 6, 14, 0],      // B2#446 ショートラリアット
+    bk: [28, 5, 11, 0],      // B2#519 ローリングソバット (forward kick peaks f6!)
+    dfP: [25, 4, 10, 0],     // B2#164 ボディブロー
+    dfK: [18, 5, 10, 0],     // B2#517 ローニー
+    dashP: [44, 12, 22, 0],  // B2#31 ボディプレス (peaks f19!)
+    dashK: [30, 6, 13, 0],   // B2#144 ドロップキック
+    sigPK: [40, 16, 25, 0],  // B1#123 トマホークチョップ (peaks f22!)
+    sigKG: [29, 7, 12, 0],   // B2#386 フライングニールキック
+    k: [26, 7, 11, 0],
+    fk: [26, 7, 11, 0],
   },
   jeffry: {
-    p1: [13, 6, 7, 8],
-    p2: [16, 6, 7, 8],
-    p3: [25, 9, 11, 0],
-    pk: [23, 7, 8, 0],
-    k: [26, 8, 10, 0],
-    fk: [26, 8, 10, 0],
+    p1: [13, 5, 7, 8],
+    p2: [16, 5, 8, 8],
+    p3: [25, 4, 11, 0],
+    pk: [23, 6, 10, 0],
+    bp: [25, 6, 11, 0],      // B2#161 ハンマーパンチ
+    bk: [28, 5, 11, 0],      // B2#519 ヒールキック (forward kick peaks f6!)
+    dfP: [25, 4, 10, 0],     // B2#160 アッパーカット
+    dfK: [18, 5, 10, 0],     // B2#517 トーキック
+    dashP: [23, 4, 11, 0],   // B2#433 ヘッドバット
+    dashK: [30, 6, 13, 0],   // B2#144 ヒップアタック
+    sigPK: [40, 16, 25, 0],  // B1#123 ダブルハンマー (peaks f22!)
+    sigKG: [27, 8, 13, 0],   // B2#541 ケンカキック (peaks f10!)
+    k: [26, 7, 11, 0],
+    fk: [26, 7, 11, 0],
   },
   dural: {
-    p1: [12, 5, 6, 6],
-    p2: [15, 5, 6, 6],
-    p3: [16, 6, 7, 7],
-    pk: [23, 7, 8, 0],
-    ppk: [28, 8, 9, 0],
-    pppk: [33, 9, 10, 0],
-    pppkLow: [35, 10, 12, 0],
-    dfK: [39, 11, 15, 0],
-    dashK: [35, 10, 12, 0],
-    k: [25, 8, 10, 0],
-    fk: [25, 8, 10, 0],
-    lowDown: [25, 9, 12, 0],
-    somersault: [30, 5, 11, 0],
+    p1: [12, 4, 6, 6],
+    p2: [15, 4, 7, 7],
+    p3: [16, 4, 7, 7],
+    pk: [23, 6, 10, 0],
+    ppk: [28, 7, 11, 0],
+    pppk: [33, 8, 13, 0],
+    pppkLow: [35, 9, 14, 0],
+    bp: [25, 6, 11, 0],      // B2#229 クローム斜上掌
+    bk: [43, 5, 13, 0],      // B2#454 クローム連環腿
+    dfP: [21, 5, 10, 0],     // B2#1 クローム猛虎硬爬山
+    dfK: [39, 11, 17, 0],    // B2#276 クローム影すくい
+    dashP: [44, 12, 22, 0],  // B2#31 クロームボディプレス
+    dashK: [35, 9, 14, 0],   // B2#523 クローム旋風脚
+    sigPK: [30, 8, 16, 0],   // B2#4 クローム鉄山靠 (shoulder lunge!)
+    sigKG: [27, 8, 13, 0],   // B2#70 クロームスピンキック
+    k: [25, 7, 11, 0],
+    fk: [25, 7, 11, 0],
+    lowDown: [25, 9, 13, 0],
+    somersault: [30, 4, 12, 0],
   },
 };
 
 export function getFighterMoveTiming(fighterId: string, moveId: MoveId): FighterMoveTiming {
-  const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
+  const base = fighterId.replace(/-2p$/, '');
+  const key = base.startsWith('akira') ? 'akira' : base;
   const rom = V60_COMBO_TIMINGS_30[key]?.[moveId];
   if (rom) {
     const [dur30, hStart30, hEnd30, chain30] = rom;

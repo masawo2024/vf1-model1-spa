@@ -609,20 +609,23 @@ class Vf1ViewerApp {
           <button id="btn-audio-pill" class="audio-pill locked" title="クリックまたはキー入力で MultiPCM 音声を有効化">🔇 Click / Key for MultiPCM Audio</button>
           <button id="btn-vpad-quick-edit" class="vpad-quick-edit-pill" title="仮想パッドの位置・サイズをスワイプ＆−/＋で調整">⚙ 配置</button>
 
-          <!-- 1993 VIRTUA FIGHTER 1 ARCADE HUD -->
+          <!-- 1993 VIRTUA FIGHTER 1 ARCADE HUD (Exact 1993 Model 1 Layout) -->
           <div id="arcade-hud" class="arcade-hud">
             <div class="vf-topbar">
               <div class="vf-side p1">
-                <div class="vf-name-row">
-                  <span id="hud-p1-name" class="vf-name">AKIRA</span>
-                  <div class="vf-pips">
-                    <span id="hud-p1-pip-0" class="vf-pip"></span>
-                    <span id="hud-p1-pip-1" class="vf-pip"></span>
-                  </div>
-                </div>
                 <div class="vf-hp-frame">
                   <div id="hud-p1-trail" class="vf-hp-trail" style="width:100%"></div>
                   <div id="hud-p1-fill" class="vf-hp-fill" style="width:100%"></div>
+                </div>
+                <div class="vf-name-row">
+                  <span id="hud-p1-name" class="vf-name">AKIRA</span>
+                  <div class="vf-win-wrap">
+                    <span class="vf-win-tag">WIN</span>
+                    <div class="vf-pips">
+                      <span id="hud-p1-pip-0" class="vf-pip"></span>
+                      <span id="hud-p1-pip-1" class="vf-pip"></span>
+                    </div>
+                  </div>
                 </div>
                 <div class="vf-sub-row">
                   <span id="hud-p1-move" class="vf-move-tag"></span>
@@ -630,28 +633,40 @@ class Vf1ViewerApp {
                 </div>
               </div>
 
-              <div class="vf-timer-box">
+              <div class="vf-timer-wrap">
+                <span class="vf-time-tag">TIME</span>
+                <div class="vf-timer-box">
+                  <div id="hud-timer" class="vf-timer">
+                    <span id="hud-timer-sec" class="vf-timer-sec">30</span><span id="hud-timer-cs-wrap" class="vf-timer-cs-wrap"><span class="vf-timer-quote">"</span><span id="hud-timer-cs" class="vf-timer-cs">00</span></span>
+                  </div>
+                </div>
                 <span id="hud-round-label" class="vf-round-label">ROUND 1</span>
-                <span id="hud-timer" class="vf-timer">30</span>
               </div>
 
               <div class="vf-side p2">
-                <div class="vf-name-row">
-                  <span id="hud-p2-name" class="vf-name">DURAL</span>
-                  <div class="vf-pips">
-                    <span id="hud-p2-pip-0" class="vf-pip"></span>
-                    <span id="hud-p2-pip-1" class="vf-pip"></span>
-                  </div>
-                </div>
                 <div class="vf-hp-frame">
                   <div id="hud-p2-trail" class="vf-hp-trail" style="width:100%"></div>
                   <div id="hud-p2-fill" class="vf-hp-fill" style="width:100%"></div>
+                </div>
+                <div class="vf-name-row">
+                  <span id="hud-p2-name" class="vf-name">DURAL</span>
+                  <div class="vf-win-wrap">
+                    <span class="vf-win-tag">WIN</span>
+                    <div class="vf-pips">
+                      <span id="hud-p2-pip-0" class="vf-pip"></span>
+                      <span id="hud-p2-pip-1" class="vf-pip"></span>
+                    </div>
+                  </div>
                 </div>
                 <div class="vf-sub-row">
                   <span id="hud-p2-move" class="vf-move-tag"></span>
                   <span id="hud-p2-callout" class="vf-callout"></span>
                 </div>
               </div>
+            </div>
+
+            <div id="hud-replay-badge" class="vf-replay-badge">
+              <span class="vf-replay-dot">●</span> REPLAY <span class="vf-replay-hint">P/K/G SKIP</span>
             </div>
 
             <div id="hud-banner" class="vf-banner">
@@ -1170,6 +1185,7 @@ class Vf1ViewerApp {
         this.wasAutoTesting = false;
       }
 
+      this.combat.replayEnabled = !this.moveTester.isAutoRunning;
       this.combat.step(p1In, p2In, rigs.p1, rigs.p2);
       this.moveTester.observeAfterStep(this.combat.p1, manualIn, this.combat.p2);
 
@@ -1182,12 +1198,7 @@ class Vf1ViewerApp {
       this.renderArcadeHud(this.combat.getHudSnapshot());
       this.renderInputMonitorHud(p1In, p1FacingRight);
 
-      return {
-        p1: this.combat.p1,
-        p2: this.combat.p2,
-        phase: this.combat.phase,
-        cameraShake: this.combat.cameraShake,
-      };
+      return this.combat.getRenderFrame();
     });
 
     // Mobile drawer
@@ -1634,8 +1645,16 @@ class Vf1ViewerApp {
 
     const p1Def =
       VF1_FIGHTER_BLOCKS.find((f) => f.id === this.p1FighterId) ?? VF1_FIGHTER_BLOCKS[0];
-    const p2Def =
+    let p2Def =
       VF1_FIGHTER_BLOCKS.find((f) => f.id === this.p2FighterId) ?? VF1_FIGHTER_BLOCKS[8];
+    // Authentic 1993 VF1 mirror match: automatically swap 2P to their real Bank 0 2P (or 1P) ROM costume!
+    if (p2Def.id === p1Def.id) {
+      const altId = p1Def.id.endsWith('-2p')
+        ? p1Def.id.replace(/-2p$/, '')
+        : `${p1Def.id}-2p`;
+      const altDef = VF1_FIGHTER_BLOCKS.find((f) => f.id === altId);
+      if (altDef) p2Def = altDef;
+    }
     const p1Pal = this.getPalette(p1Def.defaultPaletteId);
     const p2Pal =
       p2Def.id === p1Def.id
@@ -1844,7 +1863,7 @@ class Vf1ViewerApp {
       p2Trail.toFixed(1),
       snap.p1.wins,
       snap.p2.wins,
-      isInfTimer ? 'INF' : snap.timerSec,
+      isInfTimer ? 'INF' : `${snap.timerSec}:${snap.timerCentis}`,
       snap.roundNumber,
       snap.bannerTitle,
       snap.bannerSub,
@@ -1877,8 +1896,20 @@ class Vf1ViewerApp {
 
     this.el('hud-round-label').textContent = `ROUND ${snap.roundNumber}`;
     const timerEl = this.el('hud-timer');
-    timerEl.textContent = isInfTimer ? '∞' : String(snap.timerSec).padStart(2, '0');
+    const secEl = this.el('hud-timer-sec');
+    const csWrap = this.el('hud-timer-cs-wrap');
+    const csEl = this.el('hud-timer-cs');
+    if (isInfTimer) {
+      secEl.textContent = '∞';
+      csWrap.style.display = 'none';
+    } else {
+      secEl.textContent = String(snap.timerSec).padStart(2, '0');
+      csEl.textContent = String(snap.timerCentis).padStart(2, '0');
+      csWrap.style.display = '';
+    }
     timerEl.classList.toggle('low', !isInfTimer && snap.timerSec <= 9);
+
+    this.el('hud-replay-badge').classList.toggle('visible', snap.isReplay);
 
     this.el('hud-p1-move').textContent = snap.p1.lastMove;
     this.el('hud-p2-move').textContent = snap.p2.lastMove;
@@ -1886,7 +1917,7 @@ class Vf1ViewerApp {
     this.el('hud-p2-callout').textContent = snap.calloutP2;
 
     const banner = this.el('hud-banner');
-    const showBanner = snap.bannerTitle.length > 0;
+    const showBanner = snap.bannerTitle.length > 0 && !snap.isReplay;
     banner.classList.toggle('visible', showBanner);
     if (showBanner) {
       this.el('hud-banner-title').textContent = snap.bannerTitle;
@@ -1975,7 +2006,8 @@ class Vf1ViewerApp {
 
     const triggerFighterKiai = (fighterId: string | undefined, gain = 0.72) => {
       if (!fighterId) return;
-      const pool = KIAI_VOICES_BY_FIGHTER[fighterId];
+      const baseFid = fighterId.replace(/-2p$/, '');
+      const pool = KIAI_VOICES_BY_FIGHTER[baseFid];
       if (!pool || pool.length === 0) return;
       const idx = pool[Math.floor(Math.random() * pool.length)];
       triggerChip1(idx, RATE_REG3_F5, gain, 0);
@@ -2049,7 +2081,7 @@ class Vf1ViewerApp {
       case 'victory': {
         // Authentic Per-Fighter ROM Victory Voice (V60 Rows 4/5/6 @ 0x1a7b3/0x1a7e3/0x1a813, Reg3=0xF5 -> 15750 Hz!)
         // followed by Announcer "YOU WIN!" (#176, Reg3=0xF6 -> 16500 Hz)!
-        const fid = ev.fighterId ?? 'akira';
+        const fid = (ev.fighterId ?? 'akira').replace(/-2p$/, '');
         const trio = VICTORY_VOICE_BY_FIGHTER[fid] ?? [217, 212, 216];
         const vIdx = ev.victoryVariant === 1 ? 1 : ev.victoryVariant === 2 ? 2 : 0;
         const voiceIdx = trio[vIdx];
@@ -2074,9 +2106,16 @@ class Vf1ViewerApp {
 
     const p1Def =
       VF1_FIGHTER_BLOCKS.find((f) => f.id === this.p1FighterId) ?? VF1_FIGHTER_BLOCKS[0];
-    const p2Def = this.arenaVersus
+    let p2Def = this.arenaVersus
       ? (VF1_FIGHTER_BLOCKS.find((f) => f.id === this.p2FighterId) ?? VF1_FIGHTER_BLOCKS[1])
       : null;
+    if (p2Def && p2Def.id === p1Def.id) {
+      const altId = p1Def.id.endsWith('-2p')
+        ? p1Def.id.replace(/-2p$/, '')
+        : `${p1Def.id}-2p`;
+      const altDef = VF1_FIGHTER_BLOCKS.find((f) => f.id === altId);
+      if (altDef) p2Def = altDef;
+    }
 
     const p1Pal = this.getPalette(p1Def.defaultPaletteId);
     // If mirror match, auto-assign 2P blue palette just like real Model 1 VF1!
