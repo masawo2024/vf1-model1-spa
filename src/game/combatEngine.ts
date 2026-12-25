@@ -244,6 +244,8 @@ export class Vf1CombatEngine {
     duration60: number;
     slam60: number;
     slamDone: boolean;
+    extraHit60: number;
+    extraHitDone: boolean;
     atkEnd: [number, number];
     defEnd: [number, number];
     atkEndsGrounded: boolean;
@@ -673,11 +675,11 @@ export class Vf1CombatEngine {
       f.moveFrame++;
       const spec = VF1_MOVES[f.moveId];
 
-      // 4-frame VF1 simultaneous chord-cancel window!
-      // When pressing P+G (or P+K / K+G) together on keyboard, one key often arrives 1-3 frames early;
-      // allow cancelling early startup of basic P/K moves into Throw / P+K / K+G cleanly!
+      // 7-frame (116ms) VF1 simultaneous chord-cancel window!
+      // When pressing P+G (or P+K / K+G) together on keyboard OR mobile touch pad, one input often arrives
+      // 1-6 frames early; allow cancelling early startup of basic P/K moves into Throw / P+K / K+G cleanly!
       if (
-        f.moveFrame <= 4 &&
+        f.moveFrame <= 7 &&
         (f.moveId === 'p1' ||
           f.moveId === 'fp' ||
           f.moveId === 'bp' ||
@@ -752,12 +754,12 @@ export class Vf1CombatEngine {
       }
     }
 
-    // 1b. Check VF1 Signature 2-Button Specials (P+K / K+G)
-    if (inp.pkPressed) {
+    // 1b. Check VF1 Signature 2-Button Specials (P+K / K+G) — support simultaneous press regardless of button order!
+    if (inp.pkPressed || (inp.pPressed && inp.k) || (inp.kPressed && inp.p)) {
       this.startAttack(f, 'sigPK');
       return;
     }
-    if (inp.kgPressed) {
+    if (inp.kgPressed || (inp.kPressed && inp.g) || (inp.gPressed && inp.k)) {
       this.startAttack(f, 'sigKG');
       return;
     }
@@ -1247,6 +1249,8 @@ export class Vf1CombatEngine {
       duration60: Math.max(30, meta.total30 * 2),
       slam60: Math.max(10, Math.min(meta.total30 * 2 - 4, meta.slam30 * 2)),
       slamDone: false,
+      extraHit60: meta.extraHit30 ? meta.extraHit30 * 2 : -1,
+      extraHitDone: false,
       atkEnd: meta.atkEnd,
       defEnd: meta.defEnd,
       atkEndsGrounded: meta.atkEndsGrounded,
@@ -1279,12 +1283,22 @@ export class Vf1CombatEngine {
     // Exact ROM slam frame: deal throw damage, mat slam SFX, shake, and pop headgear off!
     if (!t.slamDone && t.frame >= t.slam60) {
       t.slamDone = true;
-      def.hp = Math.max(0, def.hp - t.damage);
+      const slamDmg = t.extraHit60 > 0 ? Math.round(t.damage * 0.55) : t.damage;
+      def.hp = Math.max(0, def.hp - slamDmg);
       this.cameraShake = 0.14;
       this.sfxQueue.push({ kind: 'throwSlam' });
       const pushDirX = Math.sin(t.yaw);
       const pushDirZ = Math.cos(t.yaw);
       this.dropHeadgearOnKnockdown(def, pushDirX * 2.4, 4.4, pushDirZ * 2.4);
+    }
+
+    // Optional follow-up strike inside throw (e.g. Akira 倒身捜腿 B2#409 downward gut punch!)
+    if (t.extraHit60 > 0 && !t.extraHitDone && t.frame >= t.extraHit60) {
+      t.extraHitDone = true;
+      const punchDmg = t.damage - Math.round(t.damage * 0.55);
+      def.hp = Math.max(0, def.hp - punchDmg);
+      this.cameraShake = 0.12;
+      this.sfxQueue.push({ kind: 'hitHeavy' });
     }
 
     if (t.frame < t.duration60) return;

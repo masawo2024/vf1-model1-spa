@@ -37,6 +37,27 @@ import {
 import { getFighterCommandList } from './game/moves';
 import { Vf1InputController } from './game/inputController';
 
+interface VPadLayout {
+  stickX: number;     // % from left (6..94)
+  stickY: number;     // % from bottom (6..90)
+  stickScale: number; // 0.60..1.65
+  btnX: number;       // % from left (6..94)
+  btnY: number;       // % from bottom (6..90)
+  btnScale: number;   // 0.60..1.65
+  btnGap: number;     // px gap between G/P/K buttons (4..24)
+}
+
+const VPAD_LAYOUT_STORAGE_KEY = 'vf1_vpad_layout_v1';
+const DEFAULT_VPAD_LAYOUT: VPadLayout = {
+  stickX: 15,
+  stickY: 18,
+  stickScale: 1.0,
+  btnX: 83,
+  btnY: 17,
+  btnScale: 1.0,
+  btnGap: 10,
+};
+
 interface QuickPreset {
   title: string;
   meta: string;
@@ -85,6 +106,9 @@ class Vf1ViewerApp {
   private playBgmEnabled = true;
   private selectedBgmSlot = 10;
   private showTouchPad = false;
+  private vpadEditMode = false;
+  private vpadEditTarget: 'stick' | 'buttons' = 'stick';
+  private vpadLayout: VPadLayout = { ...DEFAULT_VPAD_LAYOUT };
   private lastHudKey = '';
 
   // Arena / Fighter state
@@ -212,6 +236,49 @@ class Vf1ViewerApp {
                   <input id="play-bgm-vol-slider" type="range" min="0" max="100" value="48" />
                 </label>
                 <button id="btn-test-sfx" class="btn secondary btn-sm" style="margin-top:12px;">🔊 Test</button>
+              </div>
+            </div>
+
+            <div class="section">
+              <div class="section-title">
+                <span>操作設定（アストロシティ仮想パッド）</span>
+                <button id="btn-vpad-edit" class="btn secondary btn-sm">⚙ スワイプ配置</button>
+              </div>
+              <div class="vpad-opt-tabs">
+                <button id="btn-opt-target-stick" class="btn btn-sm active-pose" style="flex:1;">🕹 レバー</button>
+                <button id="btn-opt-target-buttons" class="btn btn-sm secondary" style="flex:1;">🔘 ボタン</button>
+              </div>
+              <div class="vpad-fine-grid">
+                <span class="vf-lbl">横位置 (X)</span>
+                <div class="vf-step">
+                  <button class="btn secondary btn-sm" data-vpad-step="x:-1">−</button>
+                  <span id="vpad-opt-x-val" class="vf-val">15%</span>
+                  <button class="btn secondary btn-sm" data-vpad-step="x:1">+</button>
+                </div>
+                <span class="vf-lbl">縦位置 (Y)</span>
+                <div class="vf-step">
+                  <button class="btn secondary btn-sm" data-vpad-step="y:-1">−</button>
+                  <span id="vpad-opt-y-val" class="vf-val">18%</span>
+                  <button class="btn secondary btn-sm" data-vpad-step="y:1">+</button>
+                </div>
+                <span class="vf-lbl">サイズ</span>
+                <div class="vf-step">
+                  <button class="btn secondary btn-sm" data-vpad-step="scale:-0.05">−</button>
+                  <span id="vpad-opt-scale-val" class="vf-val">100%</span>
+                  <button class="btn secondary btn-sm" data-vpad-step="scale:0.05">+</button>
+                </div>
+                <span class="vf-lbl" id="vpad-opt-gap-lbl">ボタン間隔</span>
+                <div class="vf-step" id="vpad-opt-gap-ctrl">
+                  <button class="btn secondary btn-sm" data-vpad-step="gap:-2">−</button>
+                  <span id="vpad-opt-gap-val" class="vf-val">10px</span>
+                  <button class="btn secondary btn-sm" data-vpad-step="gap:2">+</button>
+                </div>
+              </div>
+              <div class="row" style="margin-top:4px;">
+                <button id="btn-vpad-reset" class="btn secondary btn-sm" style="flex:1;">↺ 初期配置に戻す</button>
+              </div>
+              <div style="font-size:10px;color:var(--muted);line-height:1.45;">
+                「⚙ スワイプ配置」ON中、画面上でレバー・ボタンをドラッグ移動＆角の ⤢ ハンドルをスワイプしてサイズ変更できます（−/＋で微調整、自動保存）。
               </div>
             </div>
 
@@ -490,6 +557,7 @@ class Vf1ViewerApp {
 
           <button id="btn-exit-fs" class="btn btn-sm btn-exit-fs">☰ Setup / Exit</button>
           <button id="btn-audio-pill" class="audio-pill locked" title="クリックまたはキー入力で MultiPCM 音声を有効化">🔇 Click / Key for MultiPCM Audio</button>
+          <button id="btn-vpad-quick-edit" class="vpad-quick-edit-pill" title="仮想パッドの位置・サイズをスワイプ＆−/＋で調整">⚙ 配置</button>
 
           <!-- 1993 VIRTUA FIGHTER 1 ARCADE HUD -->
           <div id="arcade-hud" class="arcade-hud">
@@ -543,24 +611,79 @@ class Vf1ViewerApp {
             </div>
           </div>
 
-          <!-- MOBILE / TOUCH VIRTUAL ARCADE PAD -->
+          <!-- SEGA ASTRO CITY 8-WAY ARCADE STICK & MULTI-TOUCH 3-BUTTON PAD -->
           <div id="virtual-pad" class="virtual-pad">
-            <div class="vpad-dpad">
-              <div></div>
-              <button class="vbtn" data-vbtn="up">▲</button>
-              <div></div>
-              <button class="vbtn" data-vbtn="left">◀</button>
-              <div></div>
-              <button class="vbtn" data-vbtn="right">▶</button>
-              <div></div>
-              <button class="vbtn" data-vbtn="down">▼</button>
-              <div></div>
+            <!-- Floating On-Screen Fine-Tune Bar (visible during Swipe Layout Edit Mode) -->
+            <div id="vpad-edit-toolbar" class="vpad-edit-toolbar">
+              <div class="vpad-et-head">
+                <span class="vpad-et-title">⚙ 操作設定（スワイプ移動 / ⤢サイズ / −＋微調整）</span>
+                <div class="vpad-et-head-btns">
+                  <button id="btn-et-target-stick" class="btn btn-sm active-pose">🕹 レバー</button>
+                  <button id="btn-et-target-buttons" class="btn btn-sm secondary">🔘 ボタン</button>
+                  <button id="btn-et-reset" class="btn btn-sm secondary">↺ 初期化</button>
+                  <button id="btn-et-done" class="btn btn-sm">✓ 完了</button>
+                </div>
+              </div>
+              <div class="vpad-et-steps">
+                <div class="vpad-et-cell">
+                  <span>X</span>
+                  <button class="btn secondary btn-sm" data-vpad-step="x:-1">−</button>
+                  <strong id="vpad-et-x-val">15%</strong>
+                  <button class="btn secondary btn-sm" data-vpad-step="x:1">+</button>
+                </div>
+                <div class="vpad-et-cell">
+                  <span>Y</span>
+                  <button class="btn secondary btn-sm" data-vpad-step="y:-1">−</button>
+                  <strong id="vpad-et-y-val">18%</strong>
+                  <button class="btn secondary btn-sm" data-vpad-step="y:1">+</button>
+                </div>
+                <div class="vpad-et-cell">
+                  <span>SIZE</span>
+                  <button class="btn secondary btn-sm" data-vpad-step="scale:-0.05">−</button>
+                  <strong id="vpad-et-scale-val">100%</strong>
+                  <button class="btn secondary btn-sm" data-vpad-step="scale:0.05">+</button>
+                </div>
+                <div class="vpad-et-cell" id="vpad-et-gap-cell">
+                  <span>間隔</span>
+                  <button class="btn secondary btn-sm" data-vpad-step="gap:-2">−</button>
+                  <strong id="vpad-et-gap-val">10px</strong>
+                  <button class="btn secondary btn-sm" data-vpad-step="gap:2">+</button>
+                </div>
+              </div>
             </div>
-            <div class="vpad-actions">
-              <button class="vbtn btn-throw" data-vbtn="throw">P+G THROW</button>
-              <button class="vbtn round btn-g" data-vbtn="g">G</button>
-              <button class="vbtn round btn-p" data-vbtn="p">P</button>
-              <button class="vbtn round btn-k" data-vbtn="k">K</button>
+
+            <!-- Astro City 8-Way Sanwa Joystick Widget -->
+            <div id="vpad-stick-zone" class="vpad-widget vpad-stick-widget" data-vpad-widget="stick">
+              <div class="vpad-edit-tag">🕹 8方向レバー (ドラッグで移動)</div>
+              <div class="vpad-resize-handle" data-vpad-resize="stick" title="スワイプでサイズ変更">⤢</div>
+              <div id="vpad-stick-gate" class="astro-stick-base">
+                <div class="astro-stick-ring"></div>
+                <span class="astro-dir-dot d-n" data-stick-dir="n"></span>
+                <span class="astro-dir-dot d-ne" data-stick-dir="ne"></span>
+                <span class="astro-dir-dot d-e" data-stick-dir="e"></span>
+                <span class="astro-dir-dot d-se" data-stick-dir="se"></span>
+                <span class="astro-dir-dot d-s" data-stick-dir="s"></span>
+                <span class="astro-dir-dot d-sw" data-stick-dir="sw"></span>
+                <span class="astro-dir-dot d-w" data-stick-dir="w"></span>
+                <span class="astro-dir-dot d-nw" data-stick-dir="nw"></span>
+                <div class="astro-dust-washer"></div>
+                <div id="vpad-stick-shaft" class="astro-stick-shaft"></div>
+                <div id="vpad-stick-ball" class="astro-stick-ball"></div>
+              </div>
+            </div>
+
+            <!-- Astro City Multi-Touch 3-Button (G / P / K + P+G) Widget -->
+            <div id="vpad-actions-zone" class="vpad-widget vpad-actions-widget" data-vpad-widget="buttons">
+              <div class="vpad-edit-tag">🔘 ボタン (同時押し対応・ドラッグで移動)</div>
+              <div class="vpad-resize-handle" data-vpad-resize="buttons" title="スワイプでサイズ変更">⤢</div>
+              <div class="astro-btn-panel">
+                <button type="button" class="vbtn btn-throw" data-vbtn="throw">P+G THROW</button>
+                <div id="vpad-gpk-row" class="astro-gpk-row">
+                  <button type="button" class="vbtn round btn-g" data-vbtn="g">G</button>
+                  <button type="button" class="vbtn round btn-p" data-vbtn="p">P</button>
+                  <button type="button" class="vbtn round btn-k" data-vbtn="k">K</button>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -630,7 +753,11 @@ class Vf1ViewerApp {
     this.showTouchPad = isCoarse;
     this.el<HTMLInputElement>('chk-touch-pad').checked = isCoarse;
     this.el('virtual-pad').classList.toggle('visible', isCoarse);
+    this.el('btn-vpad-quick-edit').classList.toggle('visible', isCoarse);
+    this.vpadLayout = this.loadVPadLayout();
+    this.applyVPadLayout();
     this.input.bindVirtualPad(this.el('virtual-pad'));
+    this.bindVPadLayoutEditor();
 
     // Populate palette dropdown
     const palSel = this.el<HTMLSelectElement>('palette-select');
@@ -792,6 +919,10 @@ class Vf1ViewerApp {
     this.el<HTMLInputElement>('chk-touch-pad').addEventListener('change', (e) => {
       this.showTouchPad = (e.target as HTMLInputElement).checked;
       this.el('virtual-pad').classList.toggle('visible', this.showTouchPad);
+      this.el('btn-vpad-quick-edit').classList.toggle('visible', this.showTouchPad);
+      if (!this.showTouchPad && this.vpadEditMode) {
+        this.setVPadEditMode(false);
+      }
       this.updatePlayBottomHint();
     });
     this.el<HTMLInputElement>('chk-play-30fps').addEventListener('change', (e) => {
@@ -1959,6 +2090,257 @@ class Vf1ViewerApp {
   private updateMorphUi(): void {
     const btn = this.el('btn-morph-play');
     btn.textContent = this.morphPlaying ? '⏸ Pause Morph' : '▶ Play Morph';
+  }
+
+  // =========================================================
+  // SEGA ASTRO CITY VIRTUAL PAD LAYOUT CUSTOMIZER (SWIPE + FINE -/+)
+  // =========================================================
+  private loadVPadLayout(): VPadLayout {
+    try {
+      const raw = window.localStorage.getItem(VPAD_LAYOUT_STORAGE_KEY);
+      if (!raw) return { ...DEFAULT_VPAD_LAYOUT };
+      const parsed = JSON.parse(raw) as Partial<VPadLayout>;
+      const clamp = (v: unknown, lo: number, hi: number, fallback: number) =>
+        typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : fallback;
+      return {
+        stickX: clamp(parsed.stickX, 6, 94, DEFAULT_VPAD_LAYOUT.stickX),
+        stickY: clamp(parsed.stickY, 6, 88, DEFAULT_VPAD_LAYOUT.stickY),
+        stickScale: clamp(parsed.stickScale, 0.6, 1.65, DEFAULT_VPAD_LAYOUT.stickScale),
+        btnX: clamp(parsed.btnX, 6, 94, DEFAULT_VPAD_LAYOUT.btnX),
+        btnY: clamp(parsed.btnY, 6, 88, DEFAULT_VPAD_LAYOUT.btnY),
+        btnScale: clamp(parsed.btnScale, 0.6, 1.65, DEFAULT_VPAD_LAYOUT.btnScale),
+        btnGap: clamp(parsed.btnGap, 4, 24, DEFAULT_VPAD_LAYOUT.btnGap),
+      };
+    } catch {
+      return { ...DEFAULT_VPAD_LAYOUT };
+    }
+  }
+
+  private saveVPadLayout(): void {
+    try {
+      window.localStorage.setItem(VPAD_LAYOUT_STORAGE_KEY, JSON.stringify(this.vpadLayout));
+    } catch {
+      // ignore storage quota / private mode errors
+    }
+  }
+
+  private applyVPadLayout(): void {
+    const L = this.vpadLayout;
+    const stickEl = this.el('vpad-stick-zone');
+    const btnEl = this.el('vpad-actions-zone');
+    const gpkRow = this.el('vpad-gpk-row');
+
+    stickEl.style.left = `${L.stickX.toFixed(1)}%`;
+    stickEl.style.bottom = `${L.stickY.toFixed(1)}%`;
+    stickEl.style.transform = `translate(-50%, 50%) scale(${L.stickScale.toFixed(2)})`;
+
+    btnEl.style.left = `${L.btnX.toFixed(1)}%`;
+    btnEl.style.bottom = `${L.btnY.toFixed(1)}%`;
+    btnEl.style.transform = `translate(-50%, 50%) scale(${L.btnScale.toFixed(2)})`;
+    gpkRow.style.gap = `${Math.round(L.btnGap)}px`;
+
+    // Sync selection highlights & fine-tune readouts (both sidebar & floating toolbar)
+    const isStick = this.vpadEditTarget === 'stick';
+    stickEl.classList.toggle('selected', isStick);
+    btnEl.classList.toggle('selected', !isStick);
+
+    const xVal = `${(isStick ? L.stickX : L.btnX).toFixed(0)}%`;
+    const yVal = `${(isStick ? L.stickY : L.btnY).toFixed(0)}%`;
+    const scVal = `${Math.round((isStick ? L.stickScale : L.btnScale) * 100)}%`;
+    const gapVal = `${Math.round(L.btnGap)}px`;
+
+    this.el('vpad-opt-x-val').textContent = xVal;
+    this.el('vpad-opt-y-val').textContent = yVal;
+    this.el('vpad-opt-scale-val').textContent = scVal;
+    this.el('vpad-opt-gap-val').textContent = gapVal;
+    this.el('vpad-et-x-val').textContent = xVal;
+    this.el('vpad-et-y-val').textContent = yVal;
+    this.el('vpad-et-scale-val').textContent = scVal;
+    this.el('vpad-et-gap-val').textContent = gapVal;
+
+    this.el('vpad-opt-gap-lbl').style.opacity = isStick ? '0.4' : '1';
+    this.el('vpad-opt-gap-ctrl').style.opacity = isStick ? '0.4' : '1';
+    this.el('vpad-et-gap-cell').style.display = isStick ? 'none' : 'inline-flex';
+
+    this.el('btn-opt-target-stick').className = isStick ? 'btn btn-sm active-pose' : 'btn btn-sm secondary';
+    this.el('btn-opt-target-buttons').className = !isStick ? 'btn btn-sm active-pose' : 'btn btn-sm secondary';
+    this.el('btn-et-target-stick').className = isStick ? 'btn btn-sm active-pose' : 'btn btn-sm secondary';
+    this.el('btn-et-target-buttons').className = !isStick ? 'btn btn-sm active-pose' : 'btn btn-sm secondary';
+  }
+
+  private setVPadEditMode(enabled: boolean): void {
+    this.vpadEditMode = enabled;
+    if (enabled && !this.showTouchPad) {
+      this.showTouchPad = true;
+      this.el<HTMLInputElement>('chk-touch-pad').checked = true;
+      this.el('virtual-pad').classList.add('visible');
+      this.el('btn-vpad-quick-edit').classList.add('visible');
+      this.updatePlayBottomHint();
+    }
+    this.input.setEditMode(enabled);
+    this.el('virtual-pad').classList.toggle('edit-mode', enabled);
+    const sideBtn = this.el('btn-vpad-edit');
+    sideBtn.textContent = enabled ? '✓ 配置完了' : '⚙ スワイプ配置';
+    sideBtn.className = enabled ? 'btn btn-sm active-pose' : 'btn secondary btn-sm';
+    const quickBtn = this.el('btn-vpad-quick-edit');
+    quickBtn.classList.toggle('active', enabled);
+    quickBtn.textContent = enabled ? '✓ 完了' : '⚙ 配置';
+    this.applyVPadLayout();
+  }
+
+  private selectVPadEditTarget(target: 'stick' | 'buttons'): void {
+    this.vpadEditTarget = target;
+    this.applyVPadLayout();
+  }
+
+  private stepVPadProp(prop: 'x' | 'y' | 'scale' | 'gap', delta: number): void {
+    const L = this.vpadLayout;
+    const isStick = this.vpadEditTarget === 'stick';
+    if (prop === 'x') {
+      if (isStick) L.stickX = Math.max(6, Math.min(94, Math.round((L.stickX + delta) * 10) / 10));
+      else L.btnX = Math.max(6, Math.min(94, Math.round((L.btnX + delta) * 10) / 10));
+    } else if (prop === 'y') {
+      if (isStick) L.stickY = Math.max(6, Math.min(88, Math.round((L.stickY + delta) * 10) / 10));
+      else L.btnY = Math.max(6, Math.min(88, Math.round((L.btnY + delta) * 10) / 10));
+    } else if (prop === 'scale') {
+      if (isStick) L.stickScale = Math.max(0.6, Math.min(1.65, Math.round((L.stickScale + delta) * 100) / 100));
+      else L.btnScale = Math.max(0.6, Math.min(1.65, Math.round((L.btnScale + delta) * 100) / 100));
+    } else if (prop === 'gap') {
+      L.btnGap = Math.max(4, Math.min(24, Math.round(L.btnGap + delta)));
+    }
+    this.applyVPadLayout();
+    this.saveVPadLayout();
+  }
+
+  private bindVPadLayoutEditor(): void {
+    this.el('btn-vpad-edit').addEventListener('click', () => this.setVPadEditMode(!this.vpadEditMode));
+    this.el('btn-vpad-quick-edit').addEventListener('click', () => this.setVPadEditMode(!this.vpadEditMode));
+    this.el('btn-et-done').addEventListener('click', () => this.setVPadEditMode(false));
+
+    const resetLayout = () => {
+      this.vpadLayout = { ...DEFAULT_VPAD_LAYOUT };
+      this.applyVPadLayout();
+      this.saveVPadLayout();
+    };
+    this.el('btn-vpad-reset').addEventListener('click', resetLayout);
+    this.el('btn-et-reset').addEventListener('click', resetLayout);
+
+    this.el('btn-opt-target-stick').addEventListener('click', () => this.selectVPadEditTarget('stick'));
+    this.el('btn-opt-target-buttons').addEventListener('click', () => this.selectVPadEditTarget('buttons'));
+    this.el('btn-et-target-stick').addEventListener('click', () => this.selectVPadEditTarget('stick'));
+    this.el('btn-et-target-buttons').addEventListener('click', () => this.selectVPadEditTarget('buttons'));
+
+    // Fine-tune +/- buttons (both Play tab options & floating toolbar)
+    document.querySelectorAll<HTMLButtonElement>('[data-vpad-step]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const [prop, deltaStr] = (btn.dataset.vpadStep ?? '').split(':');
+        const delta = Number(deltaStr);
+        if (!Number.isFinite(delta)) return;
+        if (prop === 'x' || prop === 'y' || prop === 'scale' || prop === 'gap') {
+          if (!this.showTouchPad) {
+            this.showTouchPad = true;
+            this.el<HTMLInputElement>('chk-touch-pad').checked = true;
+            this.el('virtual-pad').classList.add('visible');
+            this.el('btn-vpad-quick-edit').classList.add('visible');
+          }
+          this.stepVPadProp(prop, delta);
+        }
+      });
+    });
+
+    // Swipe-to-Move & Corner Swipe-to-Resize on both Joystick & Buttons widgets
+    const vpadRoot = this.el('virtual-pad');
+    let dragMode: null | {
+      kind: 'move' | 'resize';
+      target: 'stick' | 'buttons';
+      pointerId: number;
+      startClientX: number;
+      startClientY: number;
+      startValX: number;
+      startValY: number;
+      startScale: number;
+      centerClientX: number;
+      centerClientY: number;
+      startRadius: number;
+    } = null;
+
+    const bindWidgetDrag = (widgetEl: HTMLElement, target: 'stick' | 'buttons') => {
+      widgetEl.addEventListener(
+        'pointerdown',
+        (e) => {
+          if (!this.vpadEditMode) return;
+          e.preventDefault();
+          e.stopPropagation();
+          this.selectVPadEditTarget(target);
+
+          const isResize = !!(e.target as HTMLElement)?.closest('[data-vpad-resize]');
+          const rect = widgetEl.getBoundingClientRect();
+          const cx = rect.left + rect.width * 0.5;
+          const cy = rect.top + rect.height * 0.5;
+          const L = this.vpadLayout;
+
+          dragMode = {
+            kind: isResize ? 'resize' : 'move',
+            target,
+            pointerId: e.pointerId,
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            startValX: target === 'stick' ? L.stickX : L.btnX,
+            startValY: target === 'stick' ? L.stickY : L.btnY,
+            startScale: target === 'stick' ? L.stickScale : L.btnScale,
+            centerClientX: cx,
+            centerClientY: cy,
+            startRadius: Math.max(24, Math.hypot(e.clientX - cx, e.clientY - cy)),
+          };
+        },
+        { passive: false }
+      );
+    };
+
+    bindWidgetDrag(this.el('vpad-stick-zone'), 'stick');
+    bindWidgetDrag(this.el('vpad-actions-zone'), 'buttons');
+
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        if (!dragMode || dragMode.pointerId !== e.pointerId) return;
+        e.preventDefault();
+        const padRect = vpadRoot.getBoundingClientRect();
+        const padW = Math.max(1, padRect.width);
+        const padH = Math.max(1, padRect.height);
+        const L = this.vpadLayout;
+
+        if (dragMode.kind === 'move') {
+          const dxPct = ((e.clientX - dragMode.startClientX) / padW) * 100;
+          const dyPct = (-(e.clientY - dragMode.startClientY) / padH) * 100;
+          const nx = Math.max(6, Math.min(94, Math.round((dragMode.startValX + dxPct) * 2) / 2));
+          const ny = Math.max(6, Math.min(88, Math.round((dragMode.startValY + dyPct) * 2) / 2));
+          if (dragMode.target === 'stick') {
+            L.stickX = nx;
+            L.stickY = ny;
+          } else {
+            L.btnX = nx;
+            L.btnY = ny;
+          }
+        } else {
+          const curRadius = Math.max(16, Math.hypot(e.clientX - dragMode.centerClientX, e.clientY - dragMode.centerClientY));
+          const ratio = curRadius / dragMode.startRadius;
+          const nextScale = Math.max(0.6, Math.min(1.65, Math.round(dragMode.startScale * ratio * 100) / 100));
+          if (dragMode.target === 'stick') L.stickScale = nextScale;
+          else L.btnScale = nextScale;
+        }
+        this.applyVPadLayout();
+      },
+      { passive: false }
+    );
+
+    const endDrag = (e: PointerEvent) => {
+      if (!dragMode || dragMode.pointerId !== e.pointerId) return;
+      dragMode = null;
+      this.saveVPadLayout();
+    };
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
   }
 }
 

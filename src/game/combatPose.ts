@@ -63,13 +63,15 @@ export interface PairedThrowMeta {
   total30: number;
   /** Native 30Hz frame when victim slams onto the ring floor */
   slam30: number;
+  /** Optional native 30Hz frame for a follow-up strike inside the throw (e.g. Akira 倒身捜腿 punch!) */
+  extraHit30?: number;
   /** Final attacker root (X, Z) in ROM throw coordinates */
   atkEnd: [number, number];
   /** Final defender root (X, Z) in ROM throw coordinates */
   defEnd: [number, number];
   /** True for suplex/brainbuster throws where attacker ends lying on the mat */
   atkEndsGrounded: boolean;
-  /** Throw damage dealt on the exact slam frame */
+  /** Throw damage dealt across slam (and follow-up strike if present) */
   damage: number;
 }
 
@@ -133,9 +135,9 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     sigKG: { bank: 1, id: 86 },      // k=94    (28f) 提膝弾腿 Teishitsu Dantai!
     pppk: { bank: 1, id: 57 },       // k=110   (35f) 4-Hit Finisher Kick
     kk: { bank: 1, id: 3 },          // k=109   (25f) Double Kick
-    throwAtk: { bank: 2, id: 572 },  // Cmd[34] (32f, 04 20 40 0a) 開門投げ / 崩撃投げ Akira Normal P+G Throw! (NOT Cmd[46] B2#243 鉄山靠!)
-    throwDef: { bank: 2, id: 573 },  // Paired victim motion (V60 u16@13 = vid 815)
-    throwMeta: { total30: 32, slam30: 16, atkEnd: [0.21, -0.02], defEnd: [-0.25, 0.85], atkEndsGrounded: false, damage: 34 },
+    throwAtk: { bank: 2, id: 409 },  // (93f, vid=651) 倒身捜腿 Toushin Soutai — Akira Normal P+G Reap Throw + Follow-up Punch + Leap Back!
+    throwDef: { bank: 2, id: 430 },  // Paired victim motion (V60 u16@13 = vid 672, 59f)
+    throwMeta: { total30: 93, slam30: 29, extraHit30: 46, atkEnd: [-0.58, -0.38], defEnd: [-0.62, 1.97], atkEndsGrounded: false, damage: 38 },
     pounce: { bank: 2, id: 196 },    // k=130   (33f) 震脚追い討ち Down Attack!
     victoryA: { bank: 1, id: 90 },   // k=118   (89f) Akira Victory A ("十年早いんだよ！")
     victoryB: { bank: 2, id: 56 },   // k=119   (97f) Akira Victory B

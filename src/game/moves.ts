@@ -544,7 +544,7 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     sigPK: '崩撃雲身双虎掌 Soukosho (P+K)',
     sigKG: '提膝弾腿 Teishitsu Dantai (K+G)',
     pppk: '八極連撃 (P-P-P-K)',
-    throwLabel: '崩撃投げ (P+G)',
+    throwLabel: '倒身捜腿 Toushin Soutai (P+G)',
     pounce: '震脚追い討ち (↑+P)',
   },
   pai: {

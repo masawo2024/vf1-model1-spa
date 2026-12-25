@@ -1,24 +1,35 @@
 import { createEmptyInput, type FighterInput } from './combatEngine';
 
 export type VirtualButton = 'left' | 'right' | 'up' | 'down' | 'p' | 'k' | 'g' | 'throw';
+type ActionButton = 'p' | 'k' | 'g' | 'throw';
 
 /**
- * Unified low-latency PC Keyboard + Mobile Multi-Touch Virtual Arcade Pad controller
- * for Virtua Fighter 1's iconic 3-button (P / K / G) + D-pad layout.
+ * Unified low-latency PC Keyboard + Multi-Touch Sega Astro City 8-Way Arcade Stick & 3-Button Pad
+ * for Virtua Fighter 1 (P / K / G simultaneous chords + 8-way lever).
  */
 export class Vf1InputController {
   private keys = new Set<string>();
-  private touchButtons = new Map<number, VirtualButton>();
-  private activeTouchCounts: Record<VirtualButton, number> = {
-    left: 0,
-    right: 0,
-    up: 0,
-    down: 0,
-    p: 0,
-    k: 0,
-    g: 0,
-    throw: 0,
+
+  // 8-way Astro City Joystick state (independent pointerId from action buttons!)
+  private stickPointerId: number | null = null;
+  private stickDirs = { left: false, right: false, up: false, down: false };
+  private stickBallEl: HTMLElement | null = null;
+  private stickShaftEl: HTMLElement | null = null;
+  private stickGateEl: HTMLElement | null = null;
+  private stickDirDots: NodeListOf<HTMLElement> | null = null;
+
+  // Multi-touch Action Button state (tracks unlimited simultaneous fingers + thumb straddling!)
+  private actionPointers = new Map<number, { x: number; y: number }>();
+  private actionButtonsEl: HTMLElement[] = [];
+  private activeActions: Record<ActionButton, boolean> = {
+    p: false,
+    k: false,
+    g: false,
+    throw: false,
   };
+
+  // Pause gameplay touch input while user is dragging/resizing virtual pad layout
+  private editMode = false;
 
   // Edge-detection & double-tap dash buffers per player
   private p1Prev = { p: false, k: false, g: false, throw: false, pk: false, kg: false, fwd: false, back: false };
@@ -39,12 +50,22 @@ export class Vf1InputController {
     window.addEventListener('keydown', this.onKeyDown, { passive: false });
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
+    window.addEventListener('pointermove', this.onGlobalPointerMove, { passive: false });
+    window.addEventListener('pointerup', this.onGlobalPointerEnd);
+    window.addEventListener('pointercancel', this.onGlobalPointerEnd);
   }
 
   public setEnabled(enabled: boolean): void {
     this.enabled = enabled;
     if (!enabled) {
       this.keys.clear();
+      this.clearTouchState();
+    }
+  }
+
+  public setEditMode(editing: boolean): void {
+    this.editMode = editing;
+    if (editing) {
       this.clearTouchState();
     }
   }
@@ -87,52 +108,231 @@ export class Vf1InputController {
     this.clearTouchState();
   };
 
+  /**
+   * Bind the Sega Astro City 8-Way Arcade Stick & Multi-Touch Action Button Cluster.
+   * Supports unlimited simultaneous fingers (e.g. Stick + P + G, P + K, K + G) and
+   * single-thumb straddling between adjacent buttons without pointer capture interference.
+   */
   public bindVirtualPad(container: HTMLElement): void {
-    const buttons = container.querySelectorAll<HTMLElement>('[data-vbtn]');
+    const stickZone = container.querySelector<HTMLElement>('#vpad-stick-zone');
+    this.stickGateEl = container.querySelector<HTMLElement>('#vpad-stick-gate');
+    this.stickBallEl = container.querySelector<HTMLElement>('#vpad-stick-ball');
+    this.stickShaftEl = container.querySelector<HTMLElement>('#vpad-stick-shaft');
+    this.stickDirDots = container.querySelectorAll<HTMLElement>('[data-stick-dir]');
 
-    const updateVisual = (btnName: VirtualButton) => {
-      const pressed = this.activeTouchCounts[btnName] > 0;
-      buttons.forEach((el) => {
-        if (el.dataset.vbtn === btnName) {
-          el.classList.toggle('pressed', pressed);
-        }
-      });
-    };
+    const actionsZone = container.querySelector<HTMLElement>('#vpad-actions-zone');
+    this.actionButtonsEl = Array.from(container.querySelectorAll<HTMLElement>('[data-vbtn]'));
 
-    const releasePointer = (pointerId: number) => {
-      const prev = this.touchButtons.get(pointerId);
-      if (prev) {
-        this.touchButtons.delete(pointerId);
-        this.activeTouchCounts[prev] = Math.max(0, this.activeTouchCounts[prev] - 1);
-        updateVisual(prev);
+    if (stickZone) {
+      stickZone.addEventListener(
+        'pointerdown',
+        (e) => {
+          if (this.editMode) return;
+          if ((e.target as HTMLElement)?.closest('.vpad-resize-handle')) return;
+          e.preventDefault();
+          if (this.stickPointerId !== null) return;
+          this.stickPointerId = e.pointerId;
+          this.updateStickFromPoint(e.clientX, e.clientY);
+        },
+        { passive: false }
+      );
+    }
+
+    if (actionsZone) {
+      actionsZone.addEventListener(
+        'pointerdown',
+        (e) => {
+          if (this.editMode) return;
+          if ((e.target as HTMLElement)?.closest('.vpad-resize-handle')) return;
+          e.preventDefault();
+          this.actionPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+          this.recomputeActionButtons();
+        },
+        { passive: false }
+      );
+    }
+  }
+
+  private onGlobalPointerMove = (e: PointerEvent): void => {
+    if (this.editMode) return;
+    if (this.stickPointerId === e.pointerId) {
+      e.preventDefault();
+      this.updateStickFromPoint(e.clientX, e.clientY);
+      return;
+    }
+    if (this.actionPointers.has(e.pointerId)) {
+      e.preventDefault();
+      this.actionPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.recomputeActionButtons();
+    }
+  };
+
+  private onGlobalPointerEnd = (e: PointerEvent): void => {
+    if (this.stickPointerId === e.pointerId) {
+      this.stickPointerId = null;
+      this.resetStickVisual();
+    }
+    if (this.actionPointers.delete(e.pointerId)) {
+      this.recomputeActionButtons();
+    }
+  };
+
+  private updateStickFromPoint(clientX: number, clientY: number): void {
+    const gate = this.stickGateEl;
+    if (!gate) return;
+    const rect = gate.getBoundingClientRect();
+    const cx = rect.left + rect.width * 0.5;
+    const cy = rect.top + rect.height * 0.5;
+    const radius = Math.max(24, rect.width * 0.5);
+    // Account for CSS transform scale when converting visual displacement to unscaled local pixels
+    const scaleX = rect.width / Math.max(1, gate.offsetWidth);
+    const maxTravelScreen = radius * 0.72;
+
+    const rawDx = clientX - cx;
+    const rawDy = clientY - cy;
+    const dist = Math.hypot(rawDx, rawDy);
+    const clampedDist = Math.min(dist, maxTravelScreen);
+    const nx = dist > 0.001 ? rawDx / dist : 0;
+    const ny = dist > 0.001 ? rawDy / dist : 0;
+
+    // Move Sanwa ball-top & tilt metallic chrome shaft smoothly in local coordinates
+    const localDx = (nx * clampedDist) / Math.max(0.25, scaleX);
+    const localDy = (ny * clampedDist) / Math.max(0.25, scaleX);
+    if (this.stickBallEl) {
+      this.stickBallEl.classList.add('active');
+      this.stickBallEl.style.transform = `translate(calc(-50% + ${localDx.toFixed(1)}px), calc(-50% + ${localDy.toFixed(1)}px))`;
+    }
+    if (this.stickShaftEl) {
+      const shaftLen = Math.hypot(localDx, localDy);
+      const shaftDeg = (Math.atan2(localDy, localDx) * 180) / Math.PI;
+      this.stickShaftEl.style.width = `${shaftLen.toFixed(1)}px`;
+      this.stickShaftEl.style.transform = `translateY(-50%) rotate(${shaftDeg.toFixed(1)}deg)`;
+      this.stickShaftEl.style.opacity = shaftLen > 2 ? '1' : '0';
+    }
+
+    // Crisp 8-way arcade gate decoding (deadzone = 19% of max travel, 45° equal octants)
+    const deadzone = maxTravelScreen * 0.19;
+    let left = false;
+    let right = false;
+    let up = false;
+    let down = false;
+    let activeDirTag = '';
+
+    if (dist >= deadzone) {
+      const deg = (Math.atan2(rawDy, rawDx) * 180) / Math.PI; // -180..+180 (0=Right, +90=Down, -90=Up)
+      if (deg >= -22.5 && deg < 22.5) {
+        right = true;
+        activeDirTag = 'e';
+      } else if (deg >= 22.5 && deg < 67.5) {
+        right = true;
+        down = true;
+        activeDirTag = 'se';
+      } else if (deg >= 67.5 && deg < 112.5) {
+        down = true;
+        activeDirTag = 's';
+      } else if (deg >= 112.5 && deg < 157.5) {
+        left = true;
+        down = true;
+        activeDirTag = 'sw';
+      } else if (deg >= 157.5 || deg < -157.5) {
+        left = true;
+        activeDirTag = 'w';
+      } else if (deg >= -157.5 && deg < -112.5) {
+        left = true;
+        up = true;
+        activeDirTag = 'nw';
+      } else if (deg >= -112.5 && deg < -67.5) {
+        up = true;
+        activeDirTag = 'n';
+      } else {
+        right = true;
+        up = true;
+        activeDirTag = 'ne';
       }
-    };
+    }
 
-    buttons.forEach((el) => {
-      const btnName = el.dataset.vbtn as VirtualButton;
-      el.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        el.setPointerCapture(e.pointerId);
-        releasePointer(e.pointerId);
-        this.touchButtons.set(e.pointerId, btnName);
-        this.activeTouchCounts[btnName]++;
-        updateVisual(btnName);
+    this.stickDirs.left = left;
+    this.stickDirs.right = right;
+    this.stickDirs.up = up;
+    this.stickDirs.down = down;
+
+    if (this.stickDirDots) {
+      this.stickDirDots.forEach((dot) => {
+        dot.classList.toggle('lit', dot.dataset.stickDir === activeDirTag);
       });
-      el.addEventListener('pointerup', (e) => {
-        e.preventDefault();
-        releasePointer(e.pointerId);
-      });
-      el.addEventListener('pointercancel', (e) => {
-        releasePointer(e.pointerId);
-      });
-    });
+    }
+  }
+
+  private resetStickVisual(): void {
+    this.stickDirs.left = false;
+    this.stickDirs.right = false;
+    this.stickDirs.up = false;
+    this.stickDirs.down = false;
+    if (this.stickBallEl) {
+      this.stickBallEl.classList.remove('active');
+      this.stickBallEl.style.transform = 'translate(-50%, -50%)';
+    }
+    if (this.stickShaftEl) {
+      this.stickShaftEl.style.width = '0px';
+      this.stickShaftEl.style.opacity = '0';
+    }
+    if (this.stickDirDots) {
+      this.stickDirDots.forEach((dot) => dot.classList.remove('lit'));
+    }
+  }
+
+  /**
+   * Evaluate ALL active right-hand touch points against every button's live bounding box.
+   * Generous hit padding (+8px) allows both multi-finger chords (G+P, P+K, K+G) and single-thumb straddling!
+   */
+  private recomputeActionButtons(): void {
+    const next: Record<ActionButton, boolean> = { p: false, k: false, g: false, throw: false };
+
+    if (this.actionPointers.size > 0) {
+      const btnRects = this.actionButtonsEl.map((el) => ({
+        el,
+        name: el.dataset.vbtn as ActionButton,
+        rect: el.getBoundingClientRect(),
+        isRound: el.classList.contains('round'),
+      }));
+
+      for (const pt of this.actionPointers.values()) {
+        for (const b of btnRects) {
+          if (b.isRound) {
+            const cx = b.rect.left + b.rect.width * 0.5;
+            const cy = b.rect.top + b.rect.height * 0.5;
+            const r = Math.max(b.rect.width, b.rect.height) * 0.5 + 8;
+            const d2 = (pt.x - cx) * (pt.x - cx) + (pt.y - cy) * (pt.y - cy);
+            if (d2 <= r * r) {
+              next[b.name] = true;
+            }
+          } else {
+            const pad = 4;
+            if (
+              pt.x >= b.rect.left - pad &&
+              pt.x <= b.rect.right + pad &&
+              pt.y >= b.rect.top - pad &&
+              pt.y <= b.rect.bottom + pad
+            ) {
+              next[b.name] = true;
+            }
+          }
+        }
+      }
+    }
+
+    this.activeActions = next;
+    for (const el of this.actionButtonsEl) {
+      const name = el.dataset.vbtn as ActionButton;
+      el.classList.toggle('pressed', !!next[name]);
+    }
   }
 
   private clearTouchState(): void {
-    this.touchButtons.clear();
-    for (const k of Object.keys(this.activeTouchCounts) as VirtualButton[]) {
-      this.activeTouchCounts[k] = 0;
-    }
+    this.stickPointerId = null;
+    this.resetStickVisual();
+    this.actionPointers.clear();
+    this.recomputeActionButtons();
   }
 
   /**
@@ -141,18 +341,19 @@ export class Vf1InputController {
    */
   public sampleP1(facingRight: boolean): FighterInput {
     const k = this.keys;
-    const t = this.activeTouchCounts;
+    const sd = this.stickDirs;
+    const act = this.activeActions;
     const allowArrows = !this.local2p;
 
-    const rawLeft = k.has('KeyA') || (allowArrows && k.has('ArrowLeft')) || t.left > 0;
-    const rawRight = k.has('KeyD') || (allowArrows && k.has('ArrowRight')) || t.right > 0;
-    const up = k.has('KeyW') || (allowArrows && k.has('ArrowUp')) || t.up > 0;
-    const down = k.has('KeyS') || (allowArrows && k.has('ArrowDown')) || t.down > 0;
+    const rawLeft = k.has('KeyA') || (allowArrows && k.has('ArrowLeft')) || sd.left;
+    const rawRight = k.has('KeyD') || (allowArrows && k.has('ArrowRight')) || sd.right;
+    const up = k.has('KeyW') || (allowArrows && k.has('ArrowUp')) || sd.up;
+    const down = k.has('KeyS') || (allowArrows && k.has('ArrowDown')) || sd.down;
 
-    const p = k.has('KeyJ') || k.has('KeyZ') || t.p > 0;
-    const kick = k.has('KeyK') || k.has('KeyX') || t.k > 0;
-    const g = k.has('KeyL') || k.has('KeyC') || t.g > 0;
-    const thr = k.has('KeyU') || k.has('Space') || t.throw > 0 || (p && g);
+    const p = k.has('KeyJ') || k.has('KeyZ') || act.p;
+    const kick = k.has('KeyK') || k.has('KeyX') || act.k;
+    const g = k.has('KeyL') || k.has('KeyC') || act.g;
+    const thr = k.has('KeyU') || k.has('Space') || act.throw || (p && g);
     const pkBtn = k.has('KeyI') || (p && kick);
     const kgBtn = k.has('KeyO') || (kick && g);
 
@@ -165,12 +366,12 @@ export class Vf1InputController {
 
     let dashFwdPressed = false;
     if (fwdEdge) {
-      if (now - this.p1LastFwdTap < 240) dashFwdPressed = true;
+      if (now - this.p1LastFwdTap < 250) dashFwdPressed = true;
       this.p1LastFwdTap = now;
     }
     let backstepPressed = false;
     if (backEdge) {
-      if (now - this.p1LastBackTap < 240) backstepPressed = true;
+      if (now - this.p1LastBackTap < 250) backstepPressed = true;
       this.p1LastBackTap = now;
     }
 
@@ -226,12 +427,12 @@ export class Vf1InputController {
     const now = performance.now();
     let dashFwdPressed = false;
     if (forward && !this.p2Prev.fwd) {
-      if (now - this.p2LastFwdTap < 240) dashFwdPressed = true;
+      if (now - this.p2LastFwdTap < 250) dashFwdPressed = true;
       this.p2LastFwdTap = now;
     }
     let backstepPressed = false;
     if (back && !this.p2Prev.back) {
-      if (now - this.p2LastBackTap < 240) backstepPressed = true;
+      if (now - this.p2LastBackTap < 250) backstepPressed = true;
       this.p2LastBackTap = now;
     }
 
@@ -268,5 +469,8 @@ export class Vf1InputController {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
+    window.removeEventListener('pointermove', this.onGlobalPointerMove);
+    window.removeEventListener('pointerup', this.onGlobalPointerEnd);
+    window.removeEventListener('pointercancel', this.onGlobalPointerEnd);
   }
 }

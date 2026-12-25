@@ -881,41 +881,395 @@ input[type='range'] {
   display: inline-flex;
 }
 
-/* Mobile / Touch Virtual Arcade Pad */
+/* =========================================================
+ * SEGA ASTRO CITY 8-WAY STICK & MULTI-TOUCH VIRTUAL PAD
+ * ========================================================= */
+.vpad-quick-edit-pill {
+  display: none;
+  position: absolute;
+  top: 76px;
+  right: 12px;
+  z-index: 33;
+  background: rgba(15, 23, 42, 0.86);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  color: #e0f2fe;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+}
+
+.viewport-wrap.playing .vpad-quick-edit-pill.visible {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.vpad-quick-edit-pill.active {
+  background: rgba(16, 185, 129, 0.9);
+  border-color: #a7f3d0;
+  color: #052e16;
+}
+
+.vpad-opt-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.vpad-fine-grid {
+  display: grid;
+  grid-template-columns: 78px 1fr;
+  gap: 6px 8px;
+  align-items: center;
+  font-size: 11px;
+}
+
+.vpad-fine-grid .vf-lbl {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.vpad-fine-grid .vf-step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.vpad-fine-grid .vf-step .btn {
+  min-width: 34px;
+  padding: 4px 0;
+  font-size: 14px;
+  font-weight: 800;
+}
+
+.vpad-fine-grid .vf-val {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: #f8fafc;
+  min-width: 48px;
+  text-align: center;
+}
+
 .virtual-pad {
   display: none;
   position: absolute;
-  left: 14px;
-  right: 14px;
-  bottom: 16px;
-  justify-content: space-between;
-  align-items: flex-end;
+  inset: 0;
   pointer-events: none;
-  z-index: 25;
+  z-index: 26;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
 }
 
 .viewport-wrap.playing .virtual-pad.visible {
+  display: block;
+}
+
+/* Floating Fine-Tune Toolbar shown during Swipe Layout Edit Mode */
+.vpad-edit-toolbar {
+  display: none;
+  position: absolute;
+  top: 74px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  z-index: 40;
+  background: rgba(9, 13, 24, 0.94);
+  border: 1px solid rgba(16, 185, 129, 0.7);
+  border-radius: 12px;
+  padding: 8px 10px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.75);
+  backdrop-filter: blur(10px);
+  max-width: calc(100% - 16px);
+  width: max-content;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.virtual-pad.edit-mode .vpad-edit-toolbar {
   display: flex;
 }
 
-.vpad-dpad {
-  pointer-events: auto;
-  display: grid;
-  grid-template-columns: repeat(3, 50px);
-  grid-template-rows: repeat(3, 50px);
+.vpad-et-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vpad-et-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #a7f3d0;
+}
+
+.vpad-et-head-btns {
+  display: flex;
   gap: 4px;
+}
+
+.vpad-et-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: center;
+}
+
+.vpad-et-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: rgba(30, 41, 59, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 8px;
+  padding: 3px 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.vpad-et-cell span {
+  color: #94a3b8;
+  font-size: 10px;
+  margin-right: 2px;
+}
+
+.vpad-et-cell strong {
+  min-width: 40px;
+  text-align: center;
+  color: #f8fafc;
+}
+
+.vpad-et-cell .btn {
+  min-width: 26px;
+  padding: 2px 6px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+/* Freely Positionable & Scalable Virtual Pad Widgets */
+.vpad-widget {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  transform-origin: center center;
+  border-radius: 18px;
+  border: 2px dashed transparent;
+  padding: 6px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.virtual-pad.edit-mode .vpad-widget {
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(15, 23, 42, 0.42);
+  cursor: grab;
+}
+
+.virtual-pad.edit-mode .vpad-widget:active {
+  cursor: grabbing;
+}
+
+.virtual-pad.edit-mode .vpad-widget.selected {
+  border-color: #34d399;
+  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.3), 0 0 22px rgba(16, 185, 129, 0.4);
+}
+
+.vpad-edit-tag {
+  display: none;
+  position: absolute;
+  top: -22px;
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(9, 13, 24, 0.9);
+  border: 1px solid rgba(52, 211, 153, 0.7);
+  color: #a7f3d0;
+  pointer-events: none;
+}
+
+.virtual-pad.edit-mode .vpad-edit-tag {
+  display: block;
+}
+
+.vpad-resize-handle {
+  display: none;
+  position: absolute;
+  right: -10px;
+  bottom: -10px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #10b981, #0ea5e9);
+  border: 2px solid #f8fafc;
+  color: #04131c;
+  font-size: 15px;
+  font-weight: 900;
+  align-items: center;
+  justify-content: center;
+  cursor: nwse-resize;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
+  z-index: 5;
   touch-action: none;
 }
 
-.vpad-actions {
-  pointer-events: auto;
-  display: grid;
-  grid-template-columns: repeat(3, 60px);
-  grid-template-rows: 42px 62px;
-  gap: 8px;
-  align-items: center;
-  justify-items: center;
+.virtual-pad.edit-mode .vpad-resize-handle {
+  display: flex;
+}
+
+/* === SEGA ASTRO CITY 8-WAY ARCADE JOYSTICK === */
+.astro-stick-base {
+  position: relative;
+  width: 146px;
+  height: 146px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 32% 28%, rgba(255, 255, 255, 0.92), rgba(226, 222, 208, 0.86) 56%, rgba(176, 172, 158, 0.88) 100%);
+  border: 4px solid #00a86b;
+  box-shadow:
+    inset 0 4px 12px rgba(0, 0, 0, 0.25),
+    0 8px 24px rgba(0, 0, 0, 0.65),
+    0 0 0 2px rgba(15, 23, 42, 0.8);
   touch-action: none;
+}
+
+.astro-stick-ring {
+  position: absolute;
+  inset: 12px;
+  border-radius: 50%;
+  border: 2px solid rgba(0, 168, 107, 0.45);
+  background: radial-gradient(circle at 50% 50%, rgba(15, 23, 42, 0.42), rgba(15, 23, 42, 0.12) 66%, transparent 100%);
+  pointer-events: none;
+}
+
+/* 8-Way Gate Direction Indicators */
+.astro-dir-dot {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.35);
+  border: 1px solid rgba(0, 168, 107, 0.55);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  transition: background-color 0.06s, box-shadow 0.06s, transform 0.06s;
+}
+
+.astro-dir-dot.d-n  { left: 50%; top: 10%; }
+.astro-dir-dot.d-ne { left: 78%; top: 22%; }
+.astro-dir-dot.d-e  { left: 90%; top: 50%; }
+.astro-dir-dot.d-se { left: 78%; top: 78%; }
+.astro-dir-dot.d-s  { left: 50%; top: 90%; }
+.astro-dir-dot.d-sw { left: 22%; top: 78%; }
+.astro-dir-dot.d-w  { left: 10%; top: 50%; }
+.astro-dir-dot.d-nw { left: 22%; top: 22%; }
+
+.astro-dir-dot.lit {
+  background: #34d399;
+  border-color: #ecfdf5;
+  box-shadow: 0 0 10px #34d399, 0 0 4px #ffffff;
+  transform: translate(-50%, -50%) scale(1.35);
+}
+
+/* Black Sanwa Dust Washer */
+.astro-dust-washer {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(circle at 38% 35%, #374151, #111827 70%, #030712 100%);
+  border: 2px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.8), 0 2px 6px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+}
+
+/* Metallic Chrome Lever Shaft */
+.astro-stick-shaft {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0px;
+  height: 11px;
+  border-radius: 6px;
+  transform-origin: 0% 50%;
+  transform: translateY(-50%);
+  background: linear-gradient(180deg, #f8fafc 0%, #94a3b8 45%, #475569 75%, #e2e8f0 100%);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+  opacity: 0;
+}
+
+/* Iconic Sega Astro City Emerald-Green Sanwa Ball-Top */
+.astro-stick-ball {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 58px;
+  height: 58px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background:
+    radial-gradient(circle at 30% 26%, #d1fae5 0%, #34d399 24%, #059669 62%, #064e3b 100%);
+  border: 2px solid rgba(236, 253, 245, 0.45);
+  box-shadow:
+    0 8px 18px rgba(0, 0, 0, 0.72),
+    inset -4px -6px 12px rgba(0, 0, 0, 0.4),
+    inset 3px 3px 8px rgba(255, 255, 255, 0.45);
+  pointer-events: none;
+  transition: transform 0.08s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+.astro-stick-ball.active {
+  transition: none;
+  filter: brightness(1.12);
+}
+
+/* === SEGA ASTRO CITY 3-BUTTON ACTION PANEL === */
+.astro-btn-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px 12px;
+  border-radius: 22px;
+  background: linear-gradient(180deg, rgba(238, 235, 224, 0.22), rgba(15, 23, 42, 0.56));
+  border: 2px solid rgba(0, 168, 107, 0.55);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+  touch-action: none;
+}
+
+.astro-gpk-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  touch-action: none;
+}
+
+/* Slight ergonomic Astro City arc offset on G / P / K */
+.astro-gpk-row .btn-g {
+  margin-bottom: 0px;
+}
+
+.astro-gpk-row .btn-p {
+  margin-bottom: 10px;
+}
+
+.astro-gpk-row .btn-k {
+  margin-bottom: 4px;
 }
 
 .vbtn {
@@ -923,60 +1277,63 @@ input[type='range'] {
   -webkit-user-select: none;
   touch-action: none;
   border-radius: 10px;
-  background: rgba(15, 23, 42, 0.72);
-  border: 2px solid rgba(148, 163, 184, 0.42);
+  background: rgba(15, 23, 42, 0.78);
+  border: 2px solid rgba(148, 163, 184, 0.48);
   color: #f8fafc;
   font-family: var(--font-mono);
-  font-weight: 800;
+  font-weight: 900;
   font-size: 16px;
   display: flex;
   align-items: center;
   justify-content: center;
-  backdrop-filter: blur(6px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+  box-shadow:
+    0 5px 12px rgba(0, 0, 0, 0.6),
+    inset 0 3px 6px rgba(255, 255, 255, 0.24),
+    inset 0 -4px 8px rgba(0, 0, 0, 0.45);
   cursor: pointer;
 }
 
 .vbtn.round {
-  width: 60px;
-  height: 60px;
+  width: 62px;
+  height: 62px;
   border-radius: 50%;
-  font-size: 18px;
+  font-size: 20px;
+  border-width: 3px;
 }
 
 .vbtn.btn-g {
-  border-color: rgba(52, 211, 153, 0.75);
-  background: rgba(6, 78, 59, 0.65);
-  color: #a7f3d0;
+  border-color: #34d399;
+  background: radial-gradient(circle at 35% 30%, #10b981, #065f46 72%, #022c22 100%);
+  color: #ecfdf5;
 }
 
 .vbtn.btn-p {
-  border-color: rgba(248, 113, 113, 0.85);
-  background: rgba(127, 29, 29, 0.68);
-  color: #fecaca;
+  border-color: #fb7185;
+  background: radial-gradient(circle at 35% 30%, #ef4444, #991b1b 72%, #450a0a 100%);
+  color: #fff1f2;
 }
 
 .vbtn.btn-k {
-  border-color: rgba(251, 191, 36, 0.85);
-  background: rgba(120, 53, 15, 0.68);
-  color: #fef08a;
+  border-color: #fcd34d;
+  background: radial-gradient(circle at 35% 30%, #f59e0b, #b45309 72%, #451a03 100%);
+  color: #fffbeb;
 }
 
 .vbtn.btn-throw {
-  grid-column: 1 / span 3;
   width: 100%;
-  height: 36px;
+  height: 34px;
   border-radius: 999px;
   font-size: 12px;
-  border-color: rgba(192, 132, 252, 0.8);
-  background: rgba(88, 28, 135, 0.68);
+  letter-spacing: 0.06em;
+  border-color: rgba(192, 132, 252, 0.85);
+  background: linear-gradient(180deg, rgba(126, 34, 206, 0.82), rgba(76, 29, 149, 0.86));
   color: #f3e8ff;
 }
 
 .vbtn.pressed {
-  transform: scale(0.92);
-  filter: brightness(1.45);
-  box-shadow: 0 0 18px rgba(56, 189, 248, 0.85);
+  transform: scale(0.91) translateY(2px);
+  filter: brightness(1.4);
+  box-shadow: 0 0 20px rgba(56, 189, 248, 0.9), inset 0 2px 6px rgba(255, 255, 255, 0.45);
 }
 
 .cmd-list {
@@ -1028,20 +1385,24 @@ input[type='range'] {
     left: 8px;
   }
 
-  .vpad-dpad {
-    grid-template-columns: repeat(3, 44px);
-    grid-template-rows: repeat(3, 44px);
+  .vpad-quick-edit-pill {
+    top: 120px;
+    right: 8px;
   }
 
-  .vpad-actions {
-    grid-template-columns: repeat(3, 52px);
-    grid-template-rows: 36px 54px;
-    gap: 6px;
+  .astro-stick-base {
+    width: 132px;
+    height: 132px;
+  }
+
+  .astro-stick-ball {
+    width: 52px;
+    height: 52px;
   }
 
   .vbtn.round {
-    width: 52px;
-    height: 52px;
-    font-size: 16px;
+    width: 56px;
+    height: 56px;
+    font-size: 18px;
   }
 }

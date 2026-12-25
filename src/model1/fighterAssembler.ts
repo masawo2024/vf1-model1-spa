@@ -1391,8 +1391,10 @@ export function applyRomChannelsToRig(
   const bq = rig.blendQuats;
   const j = rig.joints;
 
-  // R_root = Ry(ch4) · Rx(ch3) · Rz(ch5) (order = 'YXZ')
-  applyBlendedQuat(rig.rootPose, bq[0], ch[3], ch[4], ch[5], 'YXZ', alpha, hasInit);
+  // R_root = Ry(ch4) · Rx(ch3) · Rz(-ch5) (order = 'YXZ')
+  // Proved by angular-continuity sweep across all 10 paired throw clips (Lau/Jeffry/Sarah/Jacky):
+  // negating ch5 matches -c2 on every other joint and cuts max frame jump from 180° -> 64.5°!
+  applyBlendedQuat(rig.rootPose, bq[0], ch[3], ch[4], -ch[5], 'YXZ', alpha, hasInit);
 
   // Every 3-DOF body joint uses the proved Model 1 formula: R_j(c0, c1, c2) = Rx(c0) · Rz(-c2) · Ry(c1) (order = 'XZY')
   applyBlendedQuat(j.torso, bq[1], ch[6], ch[7], -ch[8], 'XZY', alpha, hasInit);
