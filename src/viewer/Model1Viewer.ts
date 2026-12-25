@@ -37,6 +37,14 @@ export interface PlayCameraFrame {
   cameraShake: number;
   replayProgress?: number;
   replayWinnerSlot?: 0 | 1 | -1;
+  /** Hide 2P fighter mesh during solo Opening Attract Demo showcase */
+  hideP2?: boolean;
+  /** Optional cinematic camera override for Opening Attract Demo */
+  customCamera?: {
+    pos: [number, number, number];
+    look: [number, number, number];
+    hardCut?: boolean;
+  } | null;
 }
 
 export interface PerformanceTelemetry {
@@ -818,6 +826,8 @@ export class Model1Viewer {
             cameraShake,
             replayProgress = 0,
             replayWinnerSlot = -1,
+            hideP2 = false,
+            customCamera = null,
           } = this.latestPlayFrame;
           this.renderFrameParity ^= 1;
           const hairDt =
@@ -840,17 +850,20 @@ export class Model1Viewer {
             this.syncHeadProp(this.p1Rig, p1, dtSec);
           }
           if (this.p2Rig) {
-            this.p2Rig.root.position.set(p2.x, p2.y, p2.z);
-            this.p2Rig.root.rotation.y = p2.facingYaw;
-            applyCombatRigPose(
-              this.p2Rig,
-              p2,
-              this.animTimeSec + 0.7,
-              this.tgpSinLut,
-              this.motionCatalog,
-              hairDt
-            );
-            this.syncHeadProp(this.p2Rig, p2, dtSec);
+            this.p2Rig.root.visible = !hideP2;
+            if (!hideP2) {
+              this.p2Rig.root.position.set(p2.x, p2.y, p2.z);
+              this.p2Rig.root.rotation.y = p2.facingYaw;
+              applyCombatRigPose(
+                this.p2Rig,
+                p2,
+                this.animTimeSec + 0.7,
+                this.tgpSinLut,
+                this.motionCatalog,
+                hairDt
+              );
+              this.syncHeadProp(this.p2Rig, p2, dtSec);
+            }
           }
           const usePlanar = this.options.showShadow && this.options.qualityPreset !== 'low';
           const showDisc = this.options.showShadow && this.options.qualityPreset === 'low';
@@ -881,12 +894,12 @@ export class Model1Viewer {
             const p2RingOut = p2.state === 'ringout';
             const p2ShadowMat = p2RingOut ? this.ringOutShadowMaterial : this.shadowMaterial;
             for (const sm of this.p2Rig.shadowMeshes) {
-              sm.visible = usePlanar;
+              sm.visible = usePlanar && !hideP2;
               if (usePlanar && sm.material !== p2ShadowMat) {
                 sm.material = p2ShadowMat;
               }
             }
-            if (showDisc) {
+            if (showDisc && !hideP2) {
               const p2Ground = p2RingOut ? -0.505 : 0.019;
               const s2 = Math.max(0.45, 1.0 - Math.max(0, p2.y - p2Ground) * 0.22);
               this.p2DiscShadow.position.set(p2.x, p2Ground, p2.z);
@@ -898,15 +911,30 @@ export class Model1Viewer {
           } else {
             this.p2DiscShadow.visible = false;
           }
-          this.updatePlayCamera(
-            p1,
-            p2,
-            phase,
-            cameraShake,
-            dtSec,
-            replayProgress,
-            replayWinnerSlot
-          );
+          if (customCamera) {
+            this.camDesiredPos.set(customCamera.pos[0], customCamera.pos[1], customCamera.pos[2]);
+            this.camDesiredLook.set(customCamera.look[0], customCamera.look[1], customCamera.look[2]);
+            if (customCamera.hardCut) {
+              this.camCurrentPos.copy(this.camDesiredPos);
+              this.camCurrentLook.copy(this.camDesiredLook);
+            } else {
+              const lr = 1 - Math.exp(-8.5 * dtSec);
+              this.camCurrentPos.lerp(this.camDesiredPos, lr);
+              this.camCurrentLook.lerp(this.camDesiredLook, lr);
+            }
+            this.camera.position.copy(this.camCurrentPos);
+            this.camera.lookAt(this.camCurrentLook);
+          } else {
+            this.updatePlayCamera(
+              p1,
+              p2,
+              phase,
+              cameraShake,
+              dtSec,
+              replayProgress,
+              replayWinnerSlot
+            );
+          }
         }
       } else {
         if (this.options.autoRotate) {
@@ -983,24 +1011,33 @@ export class Model1Viewer {
     replayProgress = 0,
     replayWinnerSlot: 0 | 1 | -1 = -1
   ): void {
-    // During synchronized ROM throws, track actual 3D pelvis world positions (since both share throwOrigin!)
+    // During synchronized ROM throws OR grounded Ring-Out slips (which use applyRootXZ=true),
+    // track actual 3D pelvis world positions so the camera frames the fallen fighter outside the ring cleanly!
     let p1x = p1.x;
     let p1z = p1.z;
     let p2x = p2.x;
     let p2z = p2.z;
-    if (
-      (p1.state === 'throw_exec' || p1.state === 'thrown' || p2.state === 'throw_exec' || p2.state === 'thrown') &&
-      this.p1Rig &&
-      this.p2Rig
-    ) {
-      this.p1Rig.root.updateMatrixWorld(true);
-      this.p2Rig.root.updateMatrixWorld(true);
-      this.p1Rig.joints.pelvis.getWorldPosition(this._camWp1);
-      this.p2Rig.joints.pelvis.getWorldPosition(this._camWp2);
-      p1x = this._camWp1.x;
-      p1z = this._camWp1.z;
-      p2x = this._camWp2.x;
-      p2z = this._camWp2.z;
+    const p1UsePelvis =
+      p1.state === 'throw_exec' ||
+      p1.state === 'thrown' ||
+      (p1.state === 'ringout' && (p1.ringoutKind === 'fwd' || p1.ringoutKind === 'back'));
+    const p2UsePelvis =
+      p2.state === 'throw_exec' ||
+      p2.state === 'thrown' ||
+      (p2.state === 'ringout' && (p2.ringoutKind === 'fwd' || p2.ringoutKind === 'back'));
+    if ((p1UsePelvis || p2UsePelvis) && this.p1Rig && this.p2Rig) {
+      if (p1UsePelvis) {
+        this.p1Rig.root.updateMatrixWorld(true);
+        this.p1Rig.joints.pelvis.getWorldPosition(this._camWp1);
+        p1x = this._camWp1.x;
+        p1z = this._camWp1.z;
+      }
+      if (p2UsePelvis) {
+        this.p2Rig.root.updateMatrixWorld(true);
+        this.p2Rig.joints.pelvis.getWorldPosition(this._camWp2);
+        p2x = this._camWp2.x;
+        p2z = this._camWp2.z;
+      }
     }
 
     const midX = (p1x + p2x) * 0.5;

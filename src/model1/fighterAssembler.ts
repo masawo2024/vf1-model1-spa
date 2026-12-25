@@ -439,10 +439,12 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     },
     headProp: {
       // Bank 0 #368 is Pai's real 2P-colored Chinese cap stored at full 1.0x scale in ROM!
+      // Centered forward (+0.015m vs 1P -0.006m) to compensate for #368's +0.0104m raw Z offset (flipped by Rx(PI))
+      // and #378's +0.007m forward face alignment so it sits flush on her forehead hairline!
       objectId: 368,
-      pos: [0, 0.172, -0.006],
+      pos: [0, 0.174, 0.005],
       rot: [Math.PI - 0.04, 0, 0],
-      scale: 1.0,
+      scale: 1.06,
     },
     hairChains: [
       {

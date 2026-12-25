@@ -26,6 +26,7 @@ export type CombatSfxKind =
   | 'guard'
   | 'throw'
   | 'throwSlam'
+  | 'matLand'
   | 'ko'
   | 'ringOut'
   | 'timeOver'
@@ -789,12 +790,13 @@ export class Vf1CombatEngine {
         f.y = 0;
         f.vy = 0;
         if (f.state === 'juggle') {
-          // Land on back -> knockdown (vulnerable to VF1 Down Attack!)
+          // Fighter was already horizontal back-falling in mid-air -> land seamlessly flat supine (postThrowDown=true)
+          // so B1#26 NEVER resets to standing upright or replays a second fall!
           f.state = 'knockdown';
           f.stateFrame = 0;
           f.downHitTaken = false;
-          f.postThrowDown = false;
-          // Knockdown drops Pai's hat (#210) and Kage's headband (#107) cleanly upon hitting the ring floor!
+          f.postThrowDown = true;
+          // Knockdown drops Pai's hat (#210/#368) and Kage's headband (#107/#337) cleanly upon hitting the ring floor!
           this.dropHeadgearOnKnockdown(f, f.vx * 0.45, 3.4, f.vz * 0.45);
           f.vx *= 0.35;
           f.vz *= 0.35;
@@ -803,8 +805,9 @@ export class Vf1CombatEngine {
             this.ringOutEnabled &&
             (Math.abs(f.x) > this.ringHalfExtent || Math.abs(f.z) > this.ringHalfExtent);
           if (!isOutsideRing) {
-            this.cameraShake = Math.max(this.cameraShake, 0.06);
-            this.sfxQueue.push({ kind: 'hitLight' });
+            this.cameraShake = Math.max(this.cameraShake, 0.045);
+            // Soft mat landing thud ONLY — NEVER play punch hit SFX ('hitLight') on floor landing!
+            this.sfxQueue.push({ kind: 'matLand' });
           }
         } else if (f.state === 'attack' && f.moveId === 'pounce') {
           // Keep pounce attack alive through its grounded landing / 2nd hit / recovery frames!
@@ -899,9 +902,9 @@ export class Vf1CombatEngine {
     if (f.state === 'backstep') {
       f.x += f.vx * DT;
       f.z += f.vz * DT;
-      f.vx *= 0.89;
-      f.vz *= 0.89;
-      if (f.stateFrame >= 15) {
+      f.vx *= 0.90;
+      f.vz *= 0.90;
+      if (f.stateFrame >= 20) {
         f.state = 'idle';
         f.stateFrame = 0;
       }
@@ -1171,35 +1174,43 @@ export class Vf1CombatEngine {
     }
 
     if (f.state === 'ringout') {
-      // Grounded Ring-Out edge slip (B2#590 forward / B1#72 backward) owns its own ROM vertical drop (+0.99 -> -0.41m):
-      // smoothly glide horizontally off the stone ledge while keeping f.y = 0 so it NEVER double-drops underground!
+      // Grounded Ring-Out uses authentic ROM B2#590 (rZ:+1.92m, rY:+0.99->-0.41m) or B1#72 (rZ:-1.50m, rY:+0.96->-0.40m)
+      // with applyRootXZ=true so the ROM animation itself steps completely past the ±4.00m stone pedestal onto the outer ground!
       if (f.ringoutKind === 'fwd' || f.ringoutKind === 'back') {
-        f.x += f.vx * DT;
-        f.z += f.vz * DT;
-        f.vx *= 0.90;
-        f.vz *= 0.90;
+        f.vx = 0;
+        f.vz = 0;
         f.y = 0;
         f.vy = 0;
         return;
       }
       f.vy += VF1_GRAVITY * 1.15 * DT;
-      f.vx *= 0.975;
-      f.vz *= 0.975;
+      f.vx *= 0.985;
+      f.vz *= 0.985;
       f.x += f.vx * DT;
       f.y += f.vy * DT;
       f.z += f.vz * DT;
-      // Land cleanly on the outer arena ground flush with the bottom of the 50cm ring pedestal!
+      // Ensure airborne Ring-Out victims clear the ±4.00m raised stone ring pedestal completely (>= 4.95m)
+      // so their lying 1.7m body NEVER clips underneath the stage!
+      const clearDist = 4.95;
+      if (Math.abs(f.x) >= Math.abs(f.z)) {
+        const sx = Math.sign(f.x) || 1;
+        if (Math.abs(f.x) < clearDist && f.y < 0.05) {
+          f.x += sx * 4.2 * DT;
+          if (Math.abs(f.x) > clearDist) f.x = sx * clearDist;
+        }
+      } else {
+        const sz = Math.sign(f.z) || 1;
+        if (Math.abs(f.z) < clearDist && f.y < 0.05) {
+          f.z += sz * 4.2 * DT;
+          if (Math.abs(f.z) > clearDist) f.z = sz * clearDist;
+        }
+      }
+      // Land cleanly ON TOP of the outer arena ground flush with the bottom of the 50cm ring pedestal!
       if (f.y <= OUTER_GROUND_Y) {
         f.y = OUTER_GROUND_Y;
-        if (f.vy < -1.8) {
-          f.vy = -f.vy * 0.28;
-          f.vx *= 0.55;
-          f.vz *= 0.55;
-        } else {
-          f.vy = 0;
-          f.vx *= 0.78;
-          f.vz *= 0.78;
-        }
+        f.vy = 0;
+        f.vx *= 0.72;
+        f.vz *= 0.72;
       }
       return;
     }
@@ -1217,8 +1228,11 @@ export class Vf1CombatEngine {
         f.vy = 0;
         f.vx *= 0.25;
         f.vz *= 0.25;
-        if (f.hp <= 0) f.state = 'ko';
-        else if (f.state === 'jump') {
+        if (f.hp <= 0) {
+          f.state = 'ko';
+          f.stateFrame = 0;
+          f.postThrowDown = true;
+        } else if (f.state === 'jump') {
           f.state = 'idle';
           f.stateFrame = 0;
         }
@@ -1448,13 +1462,21 @@ export class Vf1CombatEngine {
         const fwdDot = outX * Math.sin(loser.facingYaw) + outZ * Math.cos(loser.facingYaw);
         if (wasAirborne) {
           loser.ringoutKind = 'air';
-          loser.vx = Math.abs(loser.x) > lim ? Math.sign(loser.x) * 2.2 : loser.vx * 0.7;
-          loser.vz = Math.abs(loser.z) > lim ? Math.sign(loser.z) * 2.2 : loser.vz * 0.7;
+          // Push decisively past the ±4.00m stone pedestal rim so the falling fighter lands cleanly outside!
+          const sx = Math.abs(loser.x) > lim ? Math.sign(loser.x) : 0;
+          const sz = Math.abs(loser.z) > lim ? Math.sign(loser.z) : 0;
+          loser.vx = sx !== 0 ? sx * Math.max(3.6, Math.abs(loser.vx)) : loser.vx * 0.7;
+          loser.vz = sz !== 0 ? sz * Math.max(3.6, Math.abs(loser.vz)) : loser.vz * 0.7;
         } else {
           loser.ringoutKind = fwdDot >= 0 ? 'fwd' : 'back';
-          // Glide cleanly ~0.95m past the stone ring edge so the body lands fully on the outer ground!
-          loser.vx = Math.abs(loser.x) > lim ? Math.sign(loser.x) * 3.1 : loser.vx * 0.65;
-          loser.vz = Math.abs(loser.z) > lim ? Math.sign(loser.z) * 3.1 : loser.vz * 0.65;
+          // Align facingYaw strictly with the crossed edge normal so ROM B2#590 (+1.92m) or B1#72 (-1.50m)
+          // steps completely past the ±4.00m raised stone pedestal onto the outer arena floor (x/z ≈ ±5.3..5.6m)!
+          const edgeOutX = Math.abs(loser.x) >= Math.abs(loser.z) ? Math.sign(loser.x) : 0;
+          const edgeOutZ = Math.abs(loser.z) > Math.abs(loser.x) ? Math.sign(loser.z) : 0;
+          const outwardYaw = Math.atan2(edgeOutX, edgeOutZ);
+          loser.facingYaw = loser.ringoutKind === 'fwd' ? outwardYaw : outwardYaw + Math.PI;
+          loser.vx = 0;
+          loser.vz = 0;
           loser.y = 0;
           loser.vy = 0;
         }
@@ -1826,10 +1848,21 @@ export class Vf1CombatEngine {
     const isMidChainSarahFk = att.moveId === 'fk' && att.bufferedChain === 'kk';
     const effLaunchY = isMidChainP3 || isMidChainSarahFk ? 0 : spec.launchY;
     const effKnockback = isMidChainP3 || isMidChainSarahFk ? 1.5 : spec.knockback;
-    const shouldLaunch =
-      effLaunchY > 0 || isAirJuggle || spec.isSweep;
+    const shouldLaunch = effLaunchY > 0 || isAirJuggle;
 
-    if (shouldLaunch) {
+    if (spec.isSweep && !isAirJuggle) {
+      // Grounded low sweep knocks opponent directly into ROM B1#26 standing-to-supine fall on Y=0
+      // (ZERO fake airborne float + ZERO phantom mid-air landing bounce!)
+      def.state = 'knockdown';
+      def.stateFrame = 0;
+      def.postThrowDown = false;
+      def.downHitTaken = false;
+      def.y = 0;
+      def.vy = 0;
+      def.vx = pushDirX * Math.min(2.0, effKnockback);
+      def.vz = pushDirZ * Math.min(2.0, effKnockback);
+      this.dropHeadgearOnKnockdown(def, pushDirX * 1.4, 3.2, pushDirZ * 1.4);
+    } else if (shouldLaunch) {
       def.state = 'juggle';
       def.stateFrame = 0;
       def.juggleCount = isAirJuggle ? def.juggleCount + 1 : 1;
@@ -2094,6 +2127,14 @@ export class Vf1CombatEngine {
       fighterId: winner.fighterId,
       victoryVariant: winner.victoryVariant,
     });
+  }
+
+  /**
+   * Public AI helper used by the 1993 Opening Attract Demo (CPU vs CPU exhibition bout!).
+   */
+  public computeAttractP1Input(): FighterInput {
+    const out = this.computeCpuInput(this.p1, this.p2);
+    return { ...out };
   }
 
   /**

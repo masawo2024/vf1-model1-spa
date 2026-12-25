@@ -670,21 +670,20 @@ function selectRomClip(
 
     case 'dash_fwd': {
       const clip = b1.get(VF1_BANK1_MOTIONS.dashFwd);
-      const t = Math.min(1, f.stateFrame / 14);
       return {
         clip,
-        frameFloat: clip ? t * (clip.frameCount - 1) : 0,
+        frameFloat: clip ? Math.min(clip.frameCount - 1, f.stateFrame * 0.5) : 0,
         loop: false,
         useRomY: true,
       };
     }
 
     case 'backstep': {
+      // Authentic V60 k=111 upright backstep (B1#130, 20f at native 30Hz — NEVER backflip B1#34!)
       const clip = b1.get(VF1_BANK1_MOTIONS.backstep);
-      const t = Math.min(1, f.stateFrame / 15);
       return {
         clip,
-        frameFloat: clip ? t * (clip.frameCount - 1) : 0,
+        frameFloat: clip ? Math.min(clip.frameCount - 1, f.stateFrame * 0.5) : 0,
         loop: false,
         useRomY: true,
       };
@@ -832,13 +831,15 @@ function selectRomClip(
     }
 
     case 'juggle': {
+      // Smooth continuous airborne back-fall (B1#26 f=8..24) with ROM root Y lowering naturally
+      // so the fighter never hovers 0.85m in mid-air or snaps back up to standing on landing!
       const clip = b1.get(VF1_BANK1_MOTIONS.juggle);
-      const t = Math.min(0.72, 0.14 + f.stateFrame * 0.022);
+      const f30 = Math.min(25, 8 + f.stateFrame * 0.5);
       return {
         clip,
-        frameFloat: clip ? t * (clip.frameCount - 1) : 0,
+        frameFloat: clip ? Math.min(clip.frameCount - 1, f30) : 0,
         loop: false,
-        useRomY: false,
+        useRomY: true,
       };
     }
 
@@ -1038,6 +1039,8 @@ export function applyCombatRigPose(
   }
 
   const isSyncThrow = f.state === 'throw_exec' || f.state === 'thrown';
+  const isGroundedRingOut =
+    f.state === 'ringout' && (f.ringoutKind === 'fwd' || f.ringoutKind === 'back');
   const isAtomicThrowHandoff =
     (f.state === 'knockdown' || f.state === 'ko') && !!f.postThrowDown && f.stateFrame <= 2;
   const isFastSpinSweep =
@@ -1059,16 +1062,20 @@ export function applyCombatRigPose(
           : 0.36;
 
   applyRomChannelsToRig(rig, _romSample, timeSec, tgpSinLut, {
-    applyRootXZ: isSyncThrow,
+    // Apply ROM root X/Z on BOTH synchronized throws AND grounded Ring-Out slips (B2#590 rZ=+1.92m / B1#72 rZ=-1.50m)
+    // so the falling fighter clears the ±4.00m stone ring pedestal completely and lands cleanly on the outer ground!
+    applyRootXZ: isSyncThrow || isGroundedRingOut,
     applyRootY: sel.useRomY,
     allowNegativeRootY: !!sel.allowNegativeRootY,
     blendAlpha,
     groundFeet:
       !isSyncThrow &&
+      !isGroundedRingOut &&
       !sel.allowNegativeRootY &&
       sel.useRomY &&
       f.state !== 'knockdown' &&
       f.state !== 'ko' &&
+      f.state !== 'juggle' &&
       _romSample[1] >= 0.35 &&
       (f.state !== 'victory' || _romSample[1] < 1.15),
   });

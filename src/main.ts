@@ -42,6 +42,7 @@ import {
 import { getFighterCommandList } from './game/moves';
 import { Vf1InputController } from './game/inputController';
 import { formatInputGlyphs, MoveTestController } from './game/moveTester';
+import { Vf1AttractDemoDirector } from './game/attractDemo';
 
 type VPadWidgetId = 'stick' | 'g' | 'p' | 'k' | 'throw';
 
@@ -114,6 +115,9 @@ class Vf1ViewerApp {
   private combat = new Vf1CombatEngine('AKIRA', 'DURAL');
   private input = new Vf1InputController();
   private moveTester = new MoveTestController();
+  private attractDemo = new Vf1AttractDemoDirector();
+  private attractSavedBgmSlot = 4;
+  private lastAttractUiKey = '';
   private showInputMonitor = true;
   private lastInputHudKey = '';
   private wasAutoTesting = false;
@@ -207,6 +211,9 @@ class Vf1ViewerApp {
               <div class="row">
                 <button id="btn-play-restart" class="btn amber" style="flex:1">▶ Restart Match</button>
                 <button id="btn-play-fullscreen" class="btn" style="flex:1">⛶ Fullscreen</button>
+              </div>
+              <div class="row" style="margin-top:6px;">
+                <button id="btn-attract-demo" class="btn secondary" style="flex:1">🎬 オープニングデモ (Attract Demo)</button>
               </div>
 
               <label class="field">
@@ -674,6 +681,23 @@ class Vf1ViewerApp {
               <div id="hud-banner-sub" class="vf-banner-sub">READY...</div>
               <button id="btn-hud-rematch" class="vf-rematch-btn">▶ REMATCH</button>
             </div>
+            <!-- 1993 VF1 Opening Attract Demo Overlay -->
+            <div id="attract-overlay" class="attract-overlay">
+              <div id="attract-title-box" class="attract-title-box">
+                <div class="attract-title-main">VIRTUA FIGHTER</div>
+                <div class="attract-title-sub">SEGA AM2 · MODEL 1 (1993) · OPENING ATTRACT DEMO</div>
+              </div>
+              <div id="attract-profile-box" class="attract-profile-box">
+                <div id="attract-prof-name" class="attract-prof-name">AKIRA YUKI</div>
+                <div id="attract-prof-style" class="attract-prof-style">BAJIQUAN / 八極拳</div>
+                <div id="attract-prof-country" class="attract-prof-country">JAPAN</div>
+              </div>
+              <div id="attract-demo-badge" class="attract-demo-badge">DEMO PLAY</div>
+              <div class="attract-footer">
+                <span class="attract-press-start">PRESS ANY KEY OR CLICK TO PLAY</span>
+                <button type="button" id="btn-exit-attract" class="btn btn-sm amber">■ デモ終了</button>
+              </div>
+            </div>
             <!-- Live Lever & Button Input Monitor (Auto & Manual Verification) -->
             <div id="input-monitor-hud" class="input-monitor-hud">
               <span id="im-mode" class="im-badge manual">MANUAL</span>
@@ -924,6 +948,31 @@ class Vf1ViewerApp {
       this.el('app-layout').classList.remove('fullscreen-play');
       this.viewer.triggerResize();
     });
+    this.el('btn-attract-demo').addEventListener('click', () => {
+      if (!this.romSet) return;
+      if (this.attractDemo.active) {
+        this.stopAttractDemo();
+      } else {
+        void this.audio.unlock().then(() => {
+          this.startAttractDemo();
+        });
+      }
+    });
+    this.el('btn-exit-attract').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.stopAttractDemo();
+    });
+    window.addEventListener('keydown', (e) => {
+      if (this.attractDemo.active && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        this.stopAttractDemo();
+      }
+    });
+    this.el('viewport').addEventListener('pointerdown', () => {
+      if (this.attractDemo.active) {
+        this.stopAttractDemo();
+      }
+    });
 
     this.el<HTMLSelectElement>('play-p1-select').addEventListener('change', (e) => {
       this.p1FighterId = (e.target as HTMLSelectElement).value;
@@ -1169,6 +1218,56 @@ class Vf1ViewerApp {
     // Fixed 60 Hz VF1 combat simulation tick driven by Model1Viewer
     this.viewer.onCombatStep(() => {
       if (!this.isPlayMode) return null;
+
+      // === 1993 VF1 OPENING ATTRACT DEMO MODE ===
+      if (this.attractDemo.active) {
+        const af = this.attractDemo.step();
+        if (!af) return null;
+        if (af.sceneSwap && this.romSet && this.catalog) {
+          this.loadAttractScene(af.sceneSwap);
+        }
+        this.renderAttractUi(af.ui);
+
+        if (af.act === 'demo_bout') {
+          const rigs = this.viewer.getRigs();
+          this.combat.replayEnabled = false;
+          const aiP1 = this.combat.computeAttractP1Input();
+          this.combat.step(aiP1, null, rigs.p1, rigs.p2);
+          this.combat.consumeSparks();
+          for (const sfx of this.combat.consumeSfx()) {
+            this.playCombatSfx(sfx);
+          }
+          this.renderArcadeHud(this.combat.getHudSnapshot());
+          return this.combat.getRenderFrame();
+        }
+
+        // Act 1 / Act 2 Solo Kata & 8-Fighter 3D Roster Showcase
+        if (af.soloPose) {
+          const p = this.combat.p1;
+          p.fighterId = af.soloPose.fighterId ?? 'akira';
+          p.x = af.soloPose.x;
+          p.y = af.soloPose.y;
+          p.z = af.soloPose.z;
+          p.facingYaw = af.soloPose.facingYaw;
+          p.state = af.soloPose.state;
+          p.stateFrame = af.soloPose.stateFrame;
+          p.moveId = af.soloPose.moveId;
+          p.moveFrame = af.soloPose.moveFrame;
+          p.hitstunLow = false;
+          p.victoryVariant = af.soloPose.victoryVariant ?? 0;
+          p.hatKnockedOff = false;
+          p.hatKnockImpulse = null;
+        }
+        return {
+          p1: this.combat.p1,
+          p2: this.combat.p2,
+          phase: 'fighting',
+          cameraShake: 0,
+          hideP2: true,
+          customCamera: af.camera,
+        };
+      }
+
       const rigs = this.viewer.getRigs();
       const p1FacingRight = this.combat.p2.x >= this.combat.p1.x;
       const autoIn = this.moveTester.produceAutoInput(this.combat);
@@ -1723,7 +1822,115 @@ class Vf1ViewerApp {
     }
   }
 
+  private startAttractDemo(): void {
+    if (!this.romSet || !this.catalog) return;
+    if (!this.isPlayMode) {
+      this.enterPlayMode(false);
+    }
+    this.moveTester.stopAuto();
+    this.input.setEnabled(false);
+    this.attractSavedBgmSlot = this.selectedBgmSlot;
+    this.attractDemo.start();
+    this.lastAttractUiKey = '';
+    this.el('viewport-wrap').classList.add('attract-mode');
+    this.el('attract-overlay').classList.add('visible');
+    this.el('btn-attract-demo').textContent = '■ オープニングデモ終了';
+    this.el('sidebar').classList.remove('open');
+
+    // Play authentic 1993 VF1 ROM BGM #01 — Advertize / Attract Theme!
+    if (this.playBgmEnabled) {
+      const ctx = this.audio.getContext();
+      if (ctx && ctx.state === 'running') {
+        const attractTrack = this.bgm.tracks.find((t) => t.slotId === 1) ?? this.bgm.tracks[0];
+        if (attractTrack) {
+          this.bgm.playTrack(attractTrack.slotId, ctx);
+        }
+      }
+    }
+    this.updateAudioPillUi();
+  }
+
+  private stopAttractDemo(): void {
+    if (!this.attractDemo.active) return;
+    this.attractDemo.stop();
+    this.el('viewport-wrap').classList.remove('attract-mode');
+    this.el('attract-overlay').classList.remove('visible');
+    this.el('btn-attract-demo').textContent = '🎬 オープニングデモ (Attract Demo)';
+    this.selectedBgmSlot = this.attractSavedBgmSlot;
+    this.enterPlayMode(true);
+  }
+
+  private loadAttractScene(swap: {
+    p1Id: string;
+    p2Id: string;
+    stageRingId: string;
+    hideP2: boolean;
+    startDemoBout: boolean;
+  }): void {
+    if (!this.romSet || !this.catalog) return;
+    const p1Def = VF1_FIGHTER_BLOCKS.find((f) => f.id === swap.p1Id) ?? VF1_FIGHTER_BLOCKS[0];
+    const p2Def = VF1_FIGHTER_BLOCKS.find((f) => f.id === swap.p2Id) ?? VF1_FIGHTER_BLOCKS[7];
+    const ringSpec = STAGE_RINGS.find((r) => r.id === swap.stageRingId) ?? STAGE_RINGS[0];
+    this.viewer.displayFighterArena(
+      this.romSet,
+      this.catalog,
+      p1Def,
+      this.getPalette(p1Def.defaultPaletteId),
+      p2Def,
+      this.getPalette(p2Def.defaultPaletteId),
+      ringSpec.ringIds,
+      this.getPalette('vf1-arcade'),
+      false,
+      ringSpec.id
+    );
+    this.combat.setRingBounds(ringSpec.ringIds !== null);
+    this.combat.setDifficulty('hard');
+    if (swap.startDemoBout) {
+      this.combat.resetMatch(
+        this.shortFighterName(p1Def.name),
+        this.shortFighterName(p2Def.name),
+        p1Def.id,
+        p2Def.id
+      );
+      // Skip straight into active demo combat!
+      this.combat.phase = 'fighting';
+      this.combat.phaseFrame = 0;
+      this.combat.bannerTitle = '';
+      this.combat.bannerSub = '';
+      this.el('viewport-wrap').classList.remove('attract-solo');
+    } else {
+      this.el('viewport-wrap').classList.add('attract-solo');
+    }
+  }
+
+  private renderAttractUi(ui: {
+    showTitle: boolean;
+    profileName: string;
+    profileStyle: string;
+    profileCountry: string;
+    showDemoBadge: boolean;
+  }): void {
+    const key = `${ui.showTitle ? 1 : 0}|${ui.profileName}|${ui.showDemoBadge ? 1 : 0}`;
+    if (key === this.lastAttractUiKey) return;
+    this.lastAttractUiKey = key;
+    this.el('attract-title-box').classList.toggle('visible', ui.showTitle);
+    const profBox = this.el('attract-profile-box');
+    profBox.classList.toggle('visible', ui.profileName.length > 0);
+    if (ui.profileName.length > 0) {
+      this.el('attract-prof-name').textContent = ui.profileName;
+      this.el('attract-prof-style').textContent = ui.profileStyle;
+      this.el('attract-prof-country').textContent = ui.profileCountry;
+    }
+    this.el('attract-demo-badge').classList.toggle('visible', ui.showDemoBadge);
+  }
+
   private exitPlayMode(): void {
+    if (this.attractDemo.active) {
+      this.attractDemo.stop();
+      this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo');
+      this.el('attract-overlay').classList.remove('visible');
+      this.el('btn-attract-demo').textContent = '🎬 オープニングデモ (Attract Demo)';
+    }
     this.isPlayMode = false;
     this.moveTester.stopAuto();
     this.bgm.stop();
@@ -2049,6 +2256,10 @@ class Vf1ViewerApp {
         // Authentic heavy mat-slam impact on the exact ROM slam frame (#29 + #30)
         triggerChip1(29, 32000, 0.98, 0);
         triggerChip1(30, 32000, 0.65, 0);
+        break;
+      case 'matLand':
+        // Soft body-to-mat landing thud when a launched fighter lands on the ring floor (NOT a punch hit!)
+        triggerChip1(29, 24000, 0.34, 0);
         break;
       case 'ko':
         // Authentic Chip 1 heavy KO impact (#30) + real mpr-16125.5 Announcer "K.O.!" (#165, Reg3=0x00)

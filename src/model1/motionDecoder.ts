@@ -460,8 +460,8 @@ export const VF1_BANK1_MOTIONS = {
   idle: 18,         // 30f Authentic VF1 martial arts breathing stance
   walkFwd: 30,      // 16f Stepping forward walk cycle
   walkBack: 32,     // 16f Stepping backward walk cycle
-  dashFwd: 10,      // 25f Forward lunge dash
-  backstep: 34,     // 30f Quick retreat backstep
+  dashFwd: 129,     // 20f Authentic V60 k=78 upright forward dash (rZ +0.86m)
+  backstep: 130,    // 20f Authentic V60 k=111 upright backstep (rZ -0.89m, NOT backflip B1#34!)
   crouch: 19,       // 30f Deep crouching stance
   guardHigh: 21,    // 5f  Authentic Standing High Guard (upright arms crossed)
   guardLow: 24,     // 5f  Authentic Crouching Low Guard
