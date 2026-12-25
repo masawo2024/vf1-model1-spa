@@ -359,17 +359,8 @@ export class Vf1CombatEngine {
     if (this.calloutTimerP1 > 0 && --this.calloutTimerP1 === 0) this.calloutP1 = '';
     if (this.calloutTimerP2 > 0 && --this.calloutTimerP2 === 0) this.calloutP2 = '';
 
-    // Dramatic slow-motion on K.O. / Ring Out finish!
-    if (this.phase === 'round_end' && this.phaseFrame < 48) {
-      this.slowMoCounter++;
-      if ((this.slowMoCounter & 1) === 1) {
-        this.phaseFrame++;
-        return;
-      }
-    }
-
-    // Impact Hitstop freeze
-    if (this.hitstopFrames > 0) {
+    // Impact Hitstop freeze (only during active fighting, NEVER on K.O. / round_end!)
+    if (this.phase === 'fighting' && this.hitstopFrames > 0) {
       this.hitstopFrames--;
       return;
     }
@@ -397,8 +388,8 @@ export class Vf1CombatEngine {
       this.stepFighterPhysicsOnly(this.p1);
       this.stepFighterPhysicsOnly(this.p2);
 
-      // Right after KO slow-mo finishes, trigger authentic Victory pose + Per-Fighter ROM Victory Voice!
-      if (!this.roundVictoryTriggered && this.phaseFrame >= 48 && this.roundWinnerSlot !== -1) {
+      // Right after KO tumble lands, trigger authentic Victory pose + Per-Fighter ROM Victory Voice!
+      if (!this.roundVictoryTriggered && this.phaseFrame >= 44 && this.roundWinnerSlot !== -1) {
         this.roundVictoryTriggered = true;
         const roundWinner = this.roundWinnerSlot === 0 ? this.p1 : this.p2;
         roundWinner.state = 'victory';
@@ -703,23 +694,23 @@ export class Vf1CombatEngine {
     }
 
     // === FREE NEUTRAL / WALK / CROUCH / GUARD STATES ===
-    // 0. Check VF1 Down Attacks (追い討ち) when opponent is knocked down on the ring!
+    // 0. Check Throw (P+G simultaneous or Throw button) BEFORE down attack so P+G never misfires as lowDown!
+    if (inp.throwPressed || (inp.pPressed && inp.g) || (inp.gPressed && inp.p)) {
+      this.startAttack(f, 'throw');
+      return;
+    }
+
+    // 1. Check VF1 Down Attacks (追い討ち) when opponent is knocked down on the ring!
     if (opp.state === 'knockdown' && !opp.downHitTaken) {
       const distToDown = Math.hypot(opp.x - f.x, opp.z - f.z);
       if (inp.pPressed && inp.up && distToDown < 3.4) {
         this.startPounceAttack(f, opp);
         return;
       }
-      if (inp.pPressed && (inp.down || distToDown < 1.65)) {
+      if (inp.pPressed && !inp.g && (inp.down || distToDown < 1.65)) {
         this.startAttack(f, 'lowDown');
         return;
       }
-    }
-
-    // 1. Check Throw (P+G simultaneous or Throw button)
-    if (inp.throwPressed || (inp.pPressed && inp.g) || (inp.gPressed && inp.p)) {
-      this.startAttack(f, 'throw');
-      return;
     }
 
     // 1b. Check VF1 Signature 2-Button Specials (P+K / K+G)
@@ -865,7 +856,11 @@ export class Vf1CombatEngine {
     f.moveHasHit = false;
     f.bufferedChain = null;
     f.lastMoveLabel = getFighterMoveLabel(f.fighterId, moveId);
-    this.sfxQueue.push({ kind: 'whoosh' });
+    const spec = VF1_MOVES[moveId];
+    this.sfxQueue.push({
+      kind: 'whoosh',
+      fighterId: spec.sfxHeavy ? f.fighterId : undefined,
+    });
   }
 
   /** Authentic 1993 VF1 Leaping Down Attack (↑+P Pounce onto knocked-down opponent!) */
@@ -1113,8 +1108,9 @@ export class Vf1CombatEngine {
       kind: spec.sfxHeavy || isCounter ? 'heavy' : 'hit',
     });
 
-    // K.O. check! (Pai's hat / Kage's headband falls off on Knockdown / Throw / KO — NOT on standing hits!)
+    // K.O. check! (No KO hitstop freeze — smooth arcade VF1 finish!)
     if (def.hp <= 0) {
+      this.hitstopFrames = 0;
       def.state = 'juggle';
       def.stateFrame = 0;
       def.vx = pushDirX * Math.max(4.5, spec.knockback * 1.1);
@@ -1195,9 +1191,10 @@ export class Vf1CombatEngine {
     this.dropHeadgearOnKnockdown(def, pushDirX * 3.2, 5.2, pushDirZ * 3.2);
 
     if (def.hp <= 0) {
+      this.hitstopFrames = 0;
       this.triggerKo(att, def);
     } else {
-      this.sfxQueue.push({ kind: 'throw' });
+      this.sfxQueue.push({ kind: 'throw', fighterId: att.fighterId });
     }
   }
 
@@ -1219,8 +1216,8 @@ export class Vf1CombatEngine {
     this.roundVictoryTriggered = false;
     this.phase = 'round_end';
     this.phaseFrame = 0;
-    this.hitstopFrames = 12;
-    this.cameraShake = 0.16;
+    this.hitstopFrames = 0;
+    this.cameraShake = 0.12;
     const isExcellent = winner.hp === winner.maxHp;
     this.bannerTitle = isExcellent ? 'EXCELLENT!' : 'K.O.!';
     this.bannerSub = `${winner.name} TAKES ROUND ${this.roundNumber}`;

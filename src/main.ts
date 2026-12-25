@@ -1510,31 +1510,57 @@ class Vf1ViewerApp {
       }
     };
 
+    // 100% Ear- & Timeline-Verified MultiPCM Chip 1 Bank 3 Fighter Victory Voices (mpr-16125.5):
     const VICTORY_VOICE_BY_FIGHTER: Record<string, number> = {
       akira: 217,      // 「十年早いんだよ！」
       'akira-2p': 217,
       pai: 236,        // 「ヤッホー！」
-      lau: 253,        // 「修行が足りん！」
-      wolf: 209,       // 「AWOOOOO!!」
-      jeffry: 240,     // 「GAAHAHAHA!!」
-      kage: 254,       // 「南無ー！」
-      sarah: 220,      // 「YEAH!」
+      lau: 252,        // 「修行が足りん！」 (fixed from #253 which is Kage's 南無!)
+      wolf: 209,       // 「アォーーーウ！」
+      jeffry: 240,     // 「ギャーッハッハッハ！」
+      kage: 253,       // 「南無ーー！」 (fixed from #254 which is Kage's kiai そりゃー!)
+      sarah: 220,      // 「YEAH!!」
       jacky: 245,      // 「I WIN!!」
-      dural: 162,      // Metallic boss laugh
+      dural: 162,      // Boss laugh (Bank 2 #162)
+    };
+
+    // Authentic Per-Fighter MultiPCM Chip 1 Bank 3 Kiai Voices (mpr-16125.5, Reg3=0xF5 -> 15750 Hz)!
+    const KIAI_VOICES_BY_FIGHTER: Record<string, number[]> = {
+      akira: [213, 214, 215, 216],
+      'akira-2p': [213, 214, 215, 216],
+      pai: [230, 231, 232, 235],
+      lau: [247, 248, 249, 251],
+      wolf: [207, 208, 210, 212],
+      jeffry: [237, 238, 239],
+      kage: [254, 255],
+      sarah: [218, 219, 221, 222],
+      jacky: [241, 242, 243, 244],
+      dural: [215, 216],
     };
 
     // EXACT Yamaha YMW-258-F Register 3 (b1) playback rates proved from epr-16120.7 DrumBank 2/3 (@0x5910/@0x5ad4):
     //   b1 = 0x00 (OCT=0,  FNS=0/16 -> 1.0000x): 24000 Hz (#165 K.O., #183 READY, #206 GO)
     //   b1 = 0xF6 (OCT=-1, FNS=6/16 -> 0.6875x): 16500 Hz (#176 YOU WIN, #178 RING OUT, #168 TIME OVER, #205 ROUND)
-    //   b1 = 0xF5 (OCT=-1, FNS=5/16 -> 0.65625x): 15750 Hz (ALL Fighter Victory Voices: Akira #217, Pai #236, Lau #253...)
+    //   b1 = 0xF5 (OCT=-1, FNS=5/16 -> 0.65625x): 15750 Hz (ALL Fighter Voices: Akira #217, Pai #236, Lau #252, Kage #253...)
     const RATE_REG3_00 = 24000;
     const RATE_REG3_F6 = 16500;
     const RATE_REG3_F5 = 15750;
 
+    const triggerFighterKiai = (fighterId: string | undefined, gain = 0.72) => {
+      if (!fighterId) return;
+      const pool = KIAI_VOICES_BY_FIGHTER[fighterId];
+      if (!pool || pool.length === 0) return;
+      const idx = pool[Math.floor(Math.random() * pool.length)];
+      triggerChip1(idx, RATE_REG3_F5, gain, 0);
+    };
+
     switch (ev.kind) {
       case 'whoosh':
-        // Authentic Chip 1 punch/kick air whoosh (#1)
+        // Authentic Chip 1 punch/kick air whoosh (#1) + matching fighter kiai on heavy strikes!
         triggerChip1(1, 32000, 0.52, 0);
+        if (ev.fighterId && Math.random() < 0.55) {
+          triggerFighterKiai(ev.fighterId, 0.66);
+        }
         break;
       case 'hitLight':
         // Authentic Chip 1 crisp light hit impact (#4)
@@ -1550,8 +1576,8 @@ class Vf1ViewerApp {
         triggerChip1(32, 32000, 0.88, 0);
         break;
       case 'throw':
-        // Authentic Chip 1 throw kiai (#18) + heavy mat slam (#29)
-        triggerChip1(18, 32000, 0.9, 0);
+        // Authentic per-fighter ROM throw kiai + heavy mat slam (#29)
+        triggerFighterKiai(ev.fighterId ?? 'akira', 0.88);
         triggerChip1(29, 32000, 0.95, 0);
         break;
       case 'ko':
