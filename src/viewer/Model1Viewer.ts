@@ -121,6 +121,7 @@ export class Model1Viewer {
   private camDesiredPos = new THREE.Vector3(0.25, 1.55, 4.55);
   private camDesiredLook = new THREE.Vector3(0, 0.92, 0);
   private camAxisSide = 1;
+  private stageVerticalOffsetPct = 0;
   private _camWp1 = new THREE.Vector3();
   private _camWp2 = new THREE.Vector3();
 
@@ -729,11 +730,38 @@ export class Model1Viewer {
     }
   }
 
+  /**
+   * Shift the 3D stage & fighters vertically on screen (-30% .. +35%) using Three.js PerspectiveCamera
+   * frustum view-offset (zero pitch distortion, 0.00ms cost — ideal on smartphones above the virtual pad!).
+   * Positive values shift the stage UP toward the top of the screen.
+   */
+  public setStageVerticalOffset(pct: number): void {
+    const clamped = Math.max(-30, Math.min(35, Math.round(pct)));
+    this.stageVerticalOffsetPct = clamped;
+    this.applyCameraViewOffset();
+  }
+
+  public getStageVerticalOffset(): number {
+    return this.stageVerticalOffsetPct;
+  }
+
+  private applyCameraViewOffset(): void {
+    const w = Math.max(1, this.container.clientWidth);
+    const h = Math.max(1, this.container.clientHeight);
+    if (Math.abs(this.stageVerticalOffsetPct) < 0.25) {
+      this.camera.clearViewOffset();
+    } else {
+      const yShift = Math.round((this.stageVerticalOffsetPct / 100) * h);
+      this.camera.setViewOffset(w, h, 0, yShift, w, h);
+    }
+    this.camera.updateProjectionMatrix();
+  }
+
   private handleResize = (): void => {
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
     this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    this.applyCameraViewOffset();
     this.renderer.setSize(w, h);
   };
 
@@ -800,22 +828,37 @@ export class Model1Viewer {
             );
             this.syncHeadProp(this.p2Rig, p2, dtSec);
           }
+          const usePlanar = this.options.showShadow && this.options.qualityPreset !== 'low';
           const showDisc = this.options.showShadow && this.options.qualityPreset === 'low';
-          if (showDisc && this.p1Rig) {
-            const p1Ground = p1.state === 'ringout' ? -0.50 : 0.019;
-            const s1 = Math.max(0.45, 1.0 - Math.max(0, p1.y - p1Ground) * 0.22);
-            this.p1DiscShadow.position.set(p1.x, p1Ground, p1.z);
-            this.p1DiscShadow.scale.setScalar(s1);
-            this.p1DiscShadow.visible = true;
+          if (this.p1Rig) {
+            const p1RingOut = p1.state === 'ringout';
+            // Hide stage-deck planar shadow (Y=+0.018m) while ringed-out off the 50cm pedestal,
+            // and place the ground contact shadow disc right on the lower outer ground (Y=-0.50m)!
+            for (const sm of this.p1Rig.shadowMeshes) sm.visible = usePlanar && !p1RingOut;
+            if (this.options.showShadow && (showDisc || p1RingOut)) {
+              const p1Ground = p1RingOut ? -0.505 : 0.019;
+              const s1 = Math.max(0.45, 1.0 - Math.max(0, p1.y - p1Ground) * 0.22);
+              this.p1DiscShadow.position.set(p1.x, p1Ground, p1.z);
+              this.p1DiscShadow.scale.setScalar(s1);
+              this.p1DiscShadow.visible = true;
+            } else {
+              this.p1DiscShadow.visible = false;
+            }
           } else {
             this.p1DiscShadow.visible = false;
           }
-          if (showDisc && this.p2Rig) {
-            const p2Ground = p2.state === 'ringout' ? -0.50 : 0.019;
-            const s2 = Math.max(0.45, 1.0 - Math.max(0, p2.y - p2Ground) * 0.22);
-            this.p2DiscShadow.position.set(p2.x, p2Ground, p2.z);
-            this.p2DiscShadow.scale.setScalar(s2);
-            this.p2DiscShadow.visible = true;
+          if (this.p2Rig) {
+            const p2RingOut = p2.state === 'ringout';
+            for (const sm of this.p2Rig.shadowMeshes) sm.visible = usePlanar && !p2RingOut;
+            if (this.options.showShadow && (showDisc || p2RingOut)) {
+              const p2Ground = p2RingOut ? -0.505 : 0.019;
+              const s2 = Math.max(0.45, 1.0 - Math.max(0, p2.y - p2Ground) * 0.22);
+              this.p2DiscShadow.position.set(p2.x, p2Ground, p2.z);
+              this.p2DiscShadow.scale.setScalar(s2);
+              this.p2DiscShadow.visible = true;
+            } else {
+              this.p2DiscShadow.visible = false;
+            }
           } else {
             this.p2DiscShadow.visible = false;
           }

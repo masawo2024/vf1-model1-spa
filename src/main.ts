@@ -267,6 +267,16 @@ class Vf1ViewerApp {
                 </label>
                 <button id="btn-test-sfx" class="btn secondary btn-sm" style="margin-top:12px;">🔊 Test</button>
               </div>
+
+              <div class="row" style="align-items:center;margin-top:6px;gap:6px;">
+                <label class="field" style="flex:1;margin:0;">
+                  ステージ画面位置 (上下): <span id="play-stage-y-val">0%</span>
+                  <input id="play-stage-y-slider" type="range" min="-30" max="35" step="1" value="0" />
+                </label>
+                <button type="button" id="btn-stage-y-down" class="btn secondary btn-sm" style="margin-top:12px;" title="下へ">−</button>
+                <button type="button" id="btn-stage-y-up" class="btn secondary btn-sm" style="margin-top:12px;" title="上へ">+</button>
+                <button type="button" id="btn-stage-y-reset" class="btn secondary btn-sm" style="margin-top:12px;" title="中央に戻す">↺</button>
+              </div>
             </div>
 
             <div class="section">
@@ -989,6 +999,46 @@ class Vf1ViewerApp {
       const pct = Number((e.target as HTMLInputElement).value);
       this.el('play-bgm-vol-val').textContent = `${pct}%`;
       this.bgm.setVolume(pct / 100);
+    });
+
+    // Mobile-friendly vertical stage screen position (-30% .. +35%, persisted in localStorage)
+    const STAGE_Y_STORAGE_KEY = 'vf1_stage_voffset_pct';
+    const applyStageYOffset = (pct: number, save = true) => {
+      const clamped = Math.max(-30, Math.min(35, Math.round(pct)));
+      this.viewer.setStageVerticalOffset(clamped);
+      this.el<HTMLInputElement>('play-stage-y-slider').value = String(clamped);
+      this.el('play-stage-y-val').textContent = `${clamped > 0 ? '+' : ''}${clamped}%`;
+      if (save) {
+        try {
+          localStorage.setItem(STAGE_Y_STORAGE_KEY, String(clamped));
+        } catch {
+          // ignore storage quota errors
+        }
+      }
+    };
+    let initialStageY = 0;
+    try {
+      const saved = localStorage.getItem(STAGE_Y_STORAGE_KEY);
+      if (saved !== null && Number.isFinite(Number(saved))) {
+        initialStageY = Number(saved);
+      } else if (window.matchMedia?.('(pointer: coarse)').matches && window.innerHeight > window.innerWidth) {
+        initialStageY = 14; // Smart portrait-mobile default above virtual pad!
+      }
+    } catch {
+      // ignore
+    }
+    applyStageYOffset(initialStageY, false);
+    this.el<HTMLInputElement>('play-stage-y-slider').addEventListener('input', (e) => {
+      applyStageYOffset(Number((e.target as HTMLInputElement).value));
+    });
+    this.el('btn-stage-y-down').addEventListener('click', () => {
+      applyStageYOffset(this.viewer.getStageVerticalOffset() - 2);
+    });
+    this.el('btn-stage-y-up').addEventListener('click', () => {
+      applyStageYOffset(this.viewer.getStageVerticalOffset() + 2);
+    });
+    this.el('btn-stage-y-reset').addEventListener('click', () => {
+      applyStageYOffset(0);
     });
     this.el('btn-test-sfx').addEventListener('click', () => {
       void this.audio.unlock().then((ok) => {

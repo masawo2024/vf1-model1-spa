@@ -26,6 +26,9 @@ export type MoveId =
   | 'jp'
   | 'jk'
   | 'throw'
+  | 'throwF'
+  | 'throwB'
+  | 'throwBF'
   | 'pounce'
   | 'lowDown';
 
@@ -547,6 +550,69 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     isThrow: true,
     sfxHeavy: true,
   },
+  throwF: {
+    id: 'throwF',
+    label: 'Forward Command Throw (→+P+G)',
+    startup: 4,
+    active: 5,
+    recovery: 15,
+    damage: 40,
+    hitLevel: 'throw',
+    knockback: 8.2,
+    blockPush: 0,
+    launchY: 5.4,
+    hitstun: 36,
+    blockstun: 0,
+    hitstop: 8,
+    activeLimb: 'wristL',
+    reachOffset: 0.15,
+    hitRadius: 0.26,
+    lungeSpeed: 0.65,
+    isThrow: true,
+    sfxHeavy: true,
+  },
+  throwB: {
+    id: 'throwB',
+    label: 'Back Command Throw (←+P+G)',
+    startup: 4,
+    active: 5,
+    recovery: 15,
+    damage: 42,
+    hitLevel: 'throw',
+    knockback: 8.2,
+    blockPush: 0,
+    launchY: 5.4,
+    hitstun: 36,
+    blockstun: 0,
+    hitstop: 8,
+    activeLimb: 'wristL',
+    reachOffset: 0.15,
+    hitRadius: 0.26,
+    lungeSpeed: 0.65,
+    isThrow: true,
+    sfxHeavy: true,
+  },
+  throwBF: {
+    id: 'throwBF',
+    label: 'Special Command Throw (←→+P+G)',
+    startup: 4,
+    active: 6,
+    recovery: 16,
+    damage: 52,
+    hitLevel: 'throw',
+    knockback: 9.0,
+    blockPush: 0,
+    launchY: 5.8,
+    hitstun: 40,
+    blockstun: 0,
+    hitstop: 8,
+    activeLimb: 'wristL',
+    reachOffset: 0.16,
+    hitRadius: 0.27,
+    lungeSpeed: 0.7,
+    isThrow: true,
+    sfxHeavy: true,
+  },
   pounce: {
     id: 'pounce',
     label: 'Pouncing Down Attack (↑+P)',
@@ -667,7 +733,7 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
   jeffry: {
     bp: 'ハンマーパンチ Hammer (←+P)',
     bk: 'ヒールキック Heel Kick (←+K)',
-    dashP: 'スプラッシュマウンテン (→→+P)',
+    dashP: 'ヘッドバット Headbutt (→→+P)',
     sigPK: 'ダブルハンマー Double (P+K)',
     sigKG: 'ケンカキック Power Kick (K+G)',
     pppk: 'パンクラチオン連撃 (P-P-P-K)',
@@ -716,8 +782,77 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
   },
 };
 
+export type CmdThrowId = 'throwF' | 'throwB' | 'throwBF';
+
+export interface CmdThrowDesc {
+  label: string;
+  cmd: string;
+}
+
+/**
+ * 100% V60 ROM-Verified Per-Fighter Command Throws (extracted from 0x1b820 Cmd[5,10,15,16,19,20,27,34,42,46,47,48]):
+ *   - Wolf: Giant Swing (B2#237+238), Powerbomb (B2#145+146), Double-Arm Suplex (B2#50+51)
+ *   - Jeffry: Splash Mountain (B2#25+26), Powerbomb (B2#526+527), Backbreaker (B2#46+47)
+ *   - Akira: Fukuho (B2#243+244), Ryuubi Throw (B2#178+179) (+ existing →+P+G Toushin Soutai)
+ *   - Kage: Tenfoot Toss (B2#78+79), Tomoe Throw (B2#186+187), Hagakure Throw (B2#92+93)
+ *   - Pai: Ensei Daisharin (B2#496+497), Senpu Throw (B2#42+43), Ensei Return (B2#570+571)
+ *   - Lau: Koen Daisharin (B2#19+20), Koen Tomoe (B2#94+95)
+ *   - Sarah / Jacky: Knee Strike Throw (B2#13+14)
+ *   - Dural: Chrome Giant Swing, Chrome Splash Mountain, Chrome Tomoe
+ */
+export const FIGHTER_CMD_THROWS: Record<string, Partial<Record<CmdThrowId, CmdThrowDesc>>> = {
+  akira: {
+    throwB: { label: '伏虎・獅撲 Fukuho (←+P+G)', cmd: '← + P+G' },
+    throwBF: { label: '龍尾推・大纏投げ Ryuubi (←→+P+G)', cmd: '← → + P+G' },
+  },
+  pai: {
+    throwF: { label: '旋風投げ Senpu Throw (→+P+G)', cmd: '→ + P+G' },
+    throwB: { label: '燕青返し Ensei Return (←+P+G)', cmd: '← + P+G' },
+    throwBF: { label: '燕青大車輪 Daisharin (←→+P+G)', cmd: '← → + P+G' },
+  },
+  lau: {
+    throwB: { label: '虎燕巴投げ Koen Tomoe (←+P+G)', cmd: '← + P+G' },
+    throwBF: { label: '虎燕大車輪 Daisharin (←→+P+G)', cmd: '← → + P+G' },
+  },
+  wolf: {
+    throwF: { label: 'パワーボム Powerbomb (→+P+G)', cmd: '→ + P+G' },
+    throwB: { label: 'ダブルアームスープレックス (←+P+G)', cmd: '← + P+G' },
+    throwBF: { label: 'ジャイアントスイング Giant Swing (←→+P+G / ←↙↓↘→+P)', cmd: '←→+P+G / ←↙↓↘→+P' },
+  },
+  jeffry: {
+    throwF: { label: 'パワーボム Powerbomb (→+P+G)', cmd: '→ + P+G' },
+    throwB: { label: 'バックブリーカー Backbreaker (←+P+G)', cmd: '← + P+G' },
+    throwBF: { label: 'スプラッシュマウンテン Splash Mountain (←→+P+G)', cmd: '← → + P+G' },
+  },
+  kage: {
+    throwF: { label: '巴投げ Tomoe Throw (→+P+G)', cmd: '→ + P+G' },
+    throwB: { label: '十尺投げ Tenfoot Toss (←+P+G)', cmd: '← + P+G' },
+    throwBF: { label: '葉隠返し Hagakure Throw (←→+P+G)', cmd: '← → + P+G' },
+  },
+  sarah: {
+    throwF: { label: 'ニーストライク投げ Knee Throw (→+P+G)', cmd: '→ + P+G' },
+  },
+  jacky: {
+    throwF: { label: 'ニーストライク投げ Knee Throw (→+P+G)', cmd: '→ + P+G' },
+  },
+  dural: {
+    throwF: { label: 'クロームスプラッシュマウンテン (→+P+G)', cmd: '→ + P+G' },
+    throwB: { label: 'クローム巴投げ (←+P+G)', cmd: '← + P+G' },
+    throwBF: { label: 'クロームジャイアントスイング (←→+P+G)', cmd: '← → + P+G' },
+  },
+};
+
+export function hasFighterCmdThrow(fighterId: string, id: CmdThrowId): boolean {
+  const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
+  return !!FIGHTER_CMD_THROWS[key]?.[id];
+}
+
 export function getFighterMoveLabel(fighterId: string, moveId: MoveId): string {
   const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
+  if (moveId === 'throwF' || moveId === 'throwB' || moveId === 'throwBF') {
+    const ct = FIGHTER_CMD_THROWS[key]?.[moveId];
+    if (ct) return ct.label;
+  }
   const fl = FIGHTER_MOVE_FLAVOR[key];
   if (fl) {
     if (moveId === 'bp') return fl.bp;
@@ -831,9 +966,16 @@ export function getFighterCommandList(fighterId: string): Array<[string, string]
   rows.push(
     ['↑+P / ↓+P', `ダウン攻撃: ${fl.pounce} (相手ダウン中)`],
     key === 'akira'
-      ? ['←+P+G / →+P+G', '倒身捜腿 (コマンド投げ・P+G単体投げなし)']
+      ? ['→ + P+G', '倒身捜腿 (コマンド投げ・P+G単体投げなし)']
       : ['P + G (or U)', fl.throwLabel]
   );
+  const cmdThrows = FIGHTER_CMD_THROWS[key];
+  if (cmdThrows) {
+    for (const id of ['throwF', 'throwB', 'throwBF'] as const) {
+      const desc = cmdThrows[id];
+      if (desc) rows.push([desc.cmd, desc.label]);
+    }
+  }
   return rows;
 }
 

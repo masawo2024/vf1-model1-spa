@@ -115,16 +115,22 @@ export function buildArcadeStageBackdrop(
     tex.needsUpdate = true;
     textures.push(tex);
 
-    // Calibrated so each ROM 2D pack's exact horizon row meets the outer ground plane (Y = -0.52m) cleanly at R = 92m,
-    // raising Mount Fuji, Canyon mesas, Sunset, Desert dunes, Lake mist, Beach clouds, and Night City
-    // skyline prominently into the visible sky window (Y = -0.5m .. +24m) right behind the fighters!
+    // Calibrated from pixel-row scans of mpr-16086+87 so each pack's true horizon meets the outer ground
+    // (Y = -0.52m) cleanly at R = 92m, placing Stage 1 Jacky's ocean & white clouds (v=0.42..0.63),
+    // Stage 3 Sarah's neon skyline (v=0.38..0.52), Mt. Fuji, Canyon, Sunset, Lake, Desert & Dawn prominently in sky view!
     const R = 92;
     const horizonVByPack: Record<number, number> = {
-      0: 0.57, // Pack 0 Jacky Beach (384px: sand 0..0.57, ocean/clouds 0.57..0.78, sky 0.78..1.0)
-      3: 0.43, // Pack 3 Sarah Night City (384px: dark 0..0.43, city skyline 0.43..0.64, night sky 0.64..1.0)
+      0: 0.40, // Pack 0 Jacky Beach (384px: sand 0..0.40, ocean & white clouds 0.42..0.63, sky 0.65..1.0)
+      1: 0.08, // Pack 1 Jeffry Canyon (256px)
+      2: 0.10, // Pack 2 Wolf Sunset (256px)
+      3: 0.34, // Pack 3 Sarah Night City (384px: dark 0..0.34, city lights 0.38..0.52, night sky 0.55..1.0)
+      4: 0.06, // Pack 4 Kage Mt. Fuji (256px)
+      5: 0.05, // Pack 5 Lau Desert (256px)
+      6: 0.08, // Pack 6 Pai Lake (256px)
+      7: 0.10, // Pack 7 Akira / Dural Dawn (256px)
     };
-    const horizonV = horizonVByPack[bgPack] ?? 0.02;
-    const cylTop = height >= 320 ? 26.0 : 29.0;
+    const horizonV = horizonVByPack[bgPack] ?? 0.08;
+    const cylTop = height >= 320 ? 28.0 : 29.0;
     const cylH = (cylTop - -0.8) / Math.max(0.25, 1.0 - horizonV);
     const cylBottom = cylTop - cylH;
     const cylCenterY = (cylTop + cylBottom) * 0.5;

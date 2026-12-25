@@ -12,7 +12,7 @@ export interface Vf1BgmTrackInfo {
 
 interface BgmEvent {
   tick: number;
-  type: 'noteOn' | 'noteOff' | 'prog' | 'vol' | 'pan' | 'pitch' | 'tempo' | 'bank';
+  type: 'noteOn' | 'noteOff' | 'prog' | 'vol' | 'pan' | 'pitch' | 'masterVol' | 'preset';
   ch: number;
   d1: number;
   d2: number;
@@ -21,15 +21,19 @@ interface BgmEvent {
 interface DecodedBgmChunk {
   events: BgmEvent[];
   totalTicks: number;
-  initialBpm: number;
-  initialBank: number;
+  initialMasterVol: number;
+  initialPreset: number;
 }
 
 interface ActiveVoice {
   src: AudioBufferSourceNode;
   gain: GainNode;
+  panner: StereoPannerNode | null;
   ch: number;
   note: number;
+  baseRate: number;
+  velLut: number;
+  isDrum: boolean;
   startedAt: number;
 }
 
@@ -53,16 +57,32 @@ const TRACK_LABELS: Record<number, string> = {
 // EXACT hardware Sega Model 1 YM3438 (8.000 MHz) Timer B tick period disassembled from epr-16120.7:
 //   @0x067c: YM3438 reg 0x26 = 0xFC (252) -> Timer B overflows every 144*16*(256-252)/8,000,000 = 0.001152 s (868.055 Hz)!
 //   @0x1776: `subq.w #1, 6(a2)` decrements the MIDI delta-time counter by 1 on EVERY Timer B overflow!
-//   (For Slot 10 where 1 beat = 384 ticks, this produces the exact 135.63 BPM 1993 arcade speed!)
 const YM3438_SEC_PER_TICK = (144 * 16 * (256 - 252)) / 8_000_000;
 const MULTIPCM_NATIVE_RATE = 44100; // Yamaha YMW-258-F exact native sample rate
 
+/** Decode Sega Model 1 MultiPCM pan register byte (high nibble: 0=center, 1..7=right, 9..F=left) to [-0.88, +0.88] */
+function decodeMultiPcmPan(regByte: number): number {
+  const nib = (regByte >> 4) & 0x0f;
+  if (nib === 0 || nib === 8) return 0;
+  if (nib <= 7) return (nib / 7) * 0.85;
+  // 9..15 -> -7..-1 (0x90 = hard left, 0xF0 = slight left)
+  return -((16 - nib) / 7) * 0.85;
+}
+
+/** Convert 68k MIDI CC#7 / CC#16 (0..127) to hardware 8-bit 0..255 (exact @0x1050: ASL.B #1; if nz ADDQ #1) */
+function midi7To255(v7: number): number {
+  const v = v7 & 0x7f;
+  return v === 0 ? 0 : Math.min(255, (v << 1) + 1);
+}
+
 /**
  * Hardware-authentic Sega Model 1 (68000 + Yamaha YMW-258-F MultiPCM) BGM Sequencer.
- * Parses the REAL 1993 Virtua Fighter 1 MIDI-compressed sequence streams directly from
- * `epr-16120.7 + epr-16121.8`, resolves multi-zone instrument keymaps (`@0x04ffc`) and
- * 4 drum kit banks (`@0x055ac`), and synthesizes polyphonic audio using the REAL
- * `mpr-16122.32 + mpr-16123.33` MultiPCM Chip 0 ROM waveforms!
+ * Implements the exact disassembled 68000 sound driver (`epr-16120.7 + epr-16121.8`):
+ *   - `@0x11b8` / `@0x42ce`: CC#32 8-channel preset loader (initial prog, vol, channel transpose +12/+24/+36, pan, pbRange!)
+ *   - `@0x07bc` / `@0x0910` / `@0x04e48`: Per-channel transpose -> multi-zone keymap (`@0x04ffc`) -> exact OCT/FNS pitch!
+ *   - `@0x080e` / `@0x055ac` / `@0x0a1c`: Authentic Drum Bank 0 (`b0=pan`, `b1=MultiPCM OCT/FNS`, `b2=gate`, `b3=sample`)!
+ *   - `@0x07e0` / `@0x04efc` / `@0x0af0`: Authentic `0x04efc` velocity curve + MultiPCM `TL` (`0.375 dB/step`) mix balance!
+ *   - `@0x0c40` / `@0x0e50` / `@0x1080`: Real-time Pitch Bend, Pan, and Volume updates on active voices!
  */
 export class SegaModel1BgmPlayer {
   private rom: Uint8Array | null = null;
@@ -85,15 +105,18 @@ export class SegaModel1BgmPlayer {
   private eventCursor = 0;
   private nextTickTime = 0;
   private currentTick = 0;
-  private currentBank = 0;
+  private currentPreset = 0;
+  private masterVol255 = 241; // default CC#16=120 -> 241
   private timerId: number | null = null;
   private notesTriggered = 0;
 
-  // Per-MIDI-channel state (16 channels)
+  // Per-MIDI-channel hardware state (16 channels, initialized from 68k @0x42ce preset!)
   private chProg = new Uint8Array(16);
-  private chVol = new Float32Array(16).fill(1.0);
-  private chPan = new Float32Array(16).fill(0.0);
-  private chPitchBend = new Float32Array(16).fill(0.0);
+  private chVol255 = new Uint8Array(16).fill(255);
+  private chTranspose = new Int8Array(16); // Exact 4(A3) hardware channel transpose (+12/+24/+36)!
+  private chPan = new Float32Array(16);
+  private chPitchBendSemis = new Float32Array(16);
+  private chPbRangeSemis = new Float32Array(16).fill(2.0);
   private activeVoices: ActiveVoice[] = [];
   private chunkCache = new Map<number, DecodedBgmChunk>();
 
@@ -114,7 +137,6 @@ export class SegaModel1BgmPlayer {
     }
 
     // Parse all real VF1 BGM playlists from the 68000 master table @ 0x01bdc..0x01c30
-    // Ordered in exact 1993 VF1 arcade stage progression (Stage 1 Jacky -> Stage 8 Akira -> Final Dural -> System)!
     const seenAddrs = new Set<number>();
     const preferredOrder = [4, 15, 3, 16, 10, 9, 14, 5, 13, 1, 6, 11, 19];
     const discovered = new Map<number, Vf1BgmTrackInfo>();
@@ -147,14 +169,13 @@ export class SegaModel1BgmPlayer {
       const firstChunk = this.decodeChunk(chunkAddrs[0]);
       if (!firstChunk || firstChunk.events.length < 15) continue;
 
-      // Filter out short 2-second jingles (< 300 notes total) from main stage BGM list
       let noteCount = 0;
       const uniq = new Set(chunkAddrs);
       for (const ca of uniq) {
         const c = this.decodeChunk(ca);
         if (c) {
           for (const ev of c.events) {
-            if (ev.type === 'noteOn') noteCount++;
+            if (ev.type === 'noteOn' && ev.ch !== 14) noteCount++;
           }
         }
       }
@@ -162,9 +183,9 @@ export class SegaModel1BgmPlayer {
 
       discovered.set(slot, {
         slotId: slot,
-        label: TRACK_LABELS[slot] ?? `BGM #${String(slot).padStart(2, '0')} (${firstChunk.initialBpm} BPM)`,
-        bpm: firstChunk.initialBpm,
-        bank: firstChunk.initialBank,
+        label: TRACK_LABELS[slot] ?? `BGM #${String(slot).padStart(2, '0')}`,
+        bpm: 136,
+        bank: firstChunk.initialPreset,
         chunkAddrs,
         noteCount,
       });
@@ -200,9 +221,9 @@ export class SegaModel1BgmPlayer {
     let pos = startOff;
     let running = 0;
     let tick = 0;
-    let initialBpm = 120;
-    let initialBank = 0;
-    let seenTempo = false;
+    let initialMasterVol = 120;
+    let initialPreset = 0;
+    let seenMaster = false;
     const events: BgmEvent[] = [];
 
     const readVlq = (): number => {
@@ -261,17 +282,15 @@ export class SegaModel1BgmPlayer {
             d2: v2,
           });
         } else if (hi === 0xb0) {
-          if (ch === 14) {
-            if (d1 === 0x10 && v2 >= 40) {
-              if (!seenTempo) {
-                initialBpm = v2;
-                seenTempo = true;
-              }
-              events.push({ tick, type: 'tempo', ch, d1: v2, d2: 0 });
-            } else if (d1 === 0x20) {
-              initialBank = d2 & 0x03;
-              events.push({ tick, type: 'bank', ch, d1: d2 & 0x03, d2: 0 });
+          if (d1 === 0x10) {
+            if (!seenMaster) {
+              initialMasterVol = v2;
+              seenMaster = true;
             }
+            events.push({ tick, type: 'masterVol', ch, d1: v2, d2: 0 });
+          } else if (d1 === 0x20) {
+            initialPreset = v2 & 0x07;
+            events.push({ tick, type: 'preset', ch, d1: v2 & 0x07, d2: 0 });
           } else if (d1 === 0x07) {
             events.push({ tick, type: 'vol', ch, d1: v2, d2: 0 });
           } else if (d1 === 0x0a) {
@@ -287,9 +306,51 @@ export class SegaModel1BgmPlayer {
       }
     }
 
-    const decoded: DecodedBgmChunk = { events, totalTicks: tick, initialBpm, initialBank };
+    const decoded: DecodedBgmChunk = { events, totalTicks: tick, initialMasterVol, initialPreset };
     this.chunkCache.set(addr, decoded);
     return decoded;
+  }
+
+  /**
+   * Exact 68000 CC#32 Preset Loader (`@0x11b8` -> `@0x42ce`, 8 channels × 10 bytes):
+   * Restores hardware channel transpose (`+36` on ch0 bass, `+24` on ch5, `+12` on ch1..4/ch6!),
+   * initial program (`0xf0` Drum Bank 0 on ch15!), initial channel volume, pan, and pitch bend range!
+   */
+  public applyHardwarePreset(presetId: number): void {
+    this.currentPreset = presetId & 0x07;
+    if (!this.rom || !this.dv) return;
+
+    this.chProg.fill(0);
+    this.chVol255.fill(255);
+    this.chTranspose.fill(12);
+    this.chPan.fill(0);
+    this.chPitchBendSemis.fill(0);
+    this.chPbRangeSemis.fill(2.0);
+    this.chProg[15] = 0xf0; // Drum Bank 0 default
+
+    const ptr = this.dv.getUint32(0x42ce + (presetId & 0x7f) * 4, false);
+    if (ptr < 0x4200 || ptr + 80 > this.rom.length) return;
+
+    for (let slot = 0; slot < 8; slot++) {
+      const o = ptr + slot * 10;
+      const flags = this.rom[o];
+      if ((flags & 0x80) === 0) continue;
+      const midiCh = this.rom[o + 1] & 0x0f;
+      const vol255 = this.rom[o + 2];
+      const prog = this.rom[o + 3];
+      const trRaw = this.rom[o + 4];
+      const trSigned = trRaw >= 128 ? trRaw - 256 : trRaw;
+      const panByte = this.rom[o + 7];
+      const pbRngIdx = this.rom[o + 9] & 0x0f;
+
+      this.chVol255[midiCh] = vol255;
+      this.chProg[midiCh] = prog;
+      this.chTranspose[midiCh] = trSigned;
+      this.chPan[midiCh] = decodeMultiPcmPan(panByte);
+      // Hardware 0x4918 table: pbRng=0 -> 1 semi, 1 -> 2 semis, 2 -> 3 semis, 3 -> 4 semis, 11 -> 12 semis
+      const semisByRng = [1, 2, 3, 4, 1, 2, 3, 4, 1, 2, 3, 12];
+      this.chPbRangeSemis[midiCh] = semisByRng[pbRngIdx] ?? 2;
+    }
   }
 
   public setEnabled(enabled: boolean, ctx: AudioContext | null): void {
@@ -316,6 +377,10 @@ export class SegaModel1BgmPlayer {
     return this.currentTrack?.slotId ?? (this.tracks[0]?.slotId ?? 10);
   }
 
+  public getCurrentPreset(): number {
+    return this.currentPreset;
+  }
+
   public getNotesTriggered(): number {
     return this.notesTriggered;
   }
@@ -331,6 +396,7 @@ export class SegaModel1BgmPlayer {
         v.src.stop();
         v.src.disconnect();
         v.gain.disconnect();
+        v.panner?.disconnect();
       } catch {
         // ignore
       }
@@ -360,11 +426,11 @@ export class SegaModel1BgmPlayer {
       this.bgmGain.gain.value = this.volume;
       if (typeof ctx.createDynamicsCompressor === 'function') {
         this.bgmComp = ctx.createDynamicsCompressor();
-        this.bgmComp.threshold.value = -14;
-        this.bgmComp.knee.value = 18;
-        this.bgmComp.ratio.value = 4;
-        this.bgmComp.attack.value = 0.005;
-        this.bgmComp.release.value = 0.12;
+        this.bgmComp.threshold.value = -10;
+        this.bgmComp.knee.value = 14;
+        this.bgmComp.ratio.value = 3;
+        this.bgmComp.attack.value = 0.004;
+        this.bgmComp.release.value = 0.1;
         this.bgmGain.connect(this.bgmComp);
         this.bgmComp.connect(ctx.destination);
       } else {
@@ -374,11 +440,8 @@ export class SegaModel1BgmPlayer {
       this.bgmGain.gain.setValueAtTime(this.volume, ctx.currentTime);
     }
 
-    this.chProg.fill(0);
-    this.chVol.fill(0.9);
-    this.chPan.fill(0);
-    this.chPitchBend.fill(0);
-    this.currentBank = track.bank;
+    this.masterVol255 = 241;
+    this.applyHardwarePreset(track.bank);
 
     this.chunkIndex = 0;
     this.loadCurrentChunk(ctx.currentTime + 0.04);
@@ -407,7 +470,6 @@ export class SegaModel1BgmPlayer {
     if (this.ctx.state !== 'running') return;
 
     const now = this.ctx.currentTime;
-    // Recover cleanly if tab was backgrounded or GC paused so we never stall or burst stale notes
     if (this.nextTickTime < now - 0.25) {
       this.nextTickTime = now + 0.02;
     }
@@ -418,7 +480,6 @@ export class SegaModel1BgmPlayer {
     while (this.nextTickTime <= horizon && safety < 256) {
       safety++;
       if (this.eventCursor >= this.chunkEvents.length) {
-        // Advance seamlessly to next playlist chunk (loop back to main loop chunk after intro!)
         this.chunkIndex++;
         if (this.chunkIndex >= this.currentTrack.chunkAddrs.length) {
           this.chunkIndex = this.currentTrack.chunkAddrs.length > 2 ? 1 : 0;
@@ -429,7 +490,7 @@ export class SegaModel1BgmPlayer {
 
       const ev = this.chunkEvents[this.eventCursor];
       const rawDelta = Math.max(0, ev.tick - this.currentTick);
-      const deltaTicks = Math.min(rawDelta, 1536); // Cap any trailing rest at 1 full 4/4 bar (~1.77s)
+      const deltaTicks = Math.min(rawDelta, 1536);
       if (deltaTicks > 0) {
         this.nextTickTime += deltaTicks * YM3438_SEC_PER_TICK;
         this.currentTick = ev.tick;
@@ -461,10 +522,13 @@ export class SegaModel1BgmPlayer {
   }
 
   /**
-   * Exact Sega Model 1 68000 keyzone lookup (`@0x04ffc` patch table):
-   *   4-byte records: [maxNote, multiPcmSampleIdx, fineTune, signedSemitoneTranspose]
+   * Exact Sega Model 1 68000 instrument resolution (`@0x07bc` -> `@0x0910..0x0958` -> `@0x04e48`):
+   *   1. Add hardware channel transpose `4(A3)` (+36 bass / +24 pad / +12 melody!) BEFORE zone lookup!
+   *   2. Match first keyzone where `transposedNote < maxNote` (or `maxNote >= 0x7f`) in `@0x04ffc`
+   *   3. Add zone transpose `3(A5)`, look up hardware `@0x04e48` `(OCT<<4)|SEMI`, plus fine-tune `2(A5)` (1/16 semitone steps)!
    */
-  private resolveInstrumentZone(
+  public resolveInstrumentZone(
+    ch: number,
     prog: number,
     midiNote: number
   ): { sampleIdx: number; rate: number } | null {
@@ -472,16 +536,25 @@ export class SegaModel1BgmPlayer {
     const ptr = this.dv.getUint32(0x04ffc + (prog & 0x7f) * 4, false);
     if (ptr < 0x5000 || ptr >= 0x6000) return null;
 
+    const transposedNote = (midiNote + this.chTranspose[ch]) & 0x7f;
+
     let p = ptr + 1; // skip 1-byte header
     for (let z = 0; z < 24 && p + 4 <= this.rom.length; z++) {
       const maxNote = this.rom[p];
       const sampleIdx = this.rom[p + 1];
       const fineSigned = this.rom[p + 2] >= 128 ? this.rom[p + 2] - 256 : this.rom[p + 2];
       const transSigned = this.rom[p + 3] >= 128 ? this.rom[p + 3] - 256 : this.rom[p + 3];
-      if (midiNote <= maxNote || maxNote >= 0x7f) {
-        // Exact 0x04e48 hardware octave table: note 84 (0x54) = octave 0 (1.0x rate at 44.1 kHz)
-        const effSemis = midiNote + transSigned + fineSigned * 0.04;
-        const rate = Math.max(0.08, Math.min(5.0, Math.pow(2, (effSemis - 84) / 12)));
+      if (transposedNote < maxNote || maxNote >= 0x7f) {
+        const lutIdx = (transposedNote + transSigned) & 0x7f;
+        const lutByte = this.rom[0x4e48 + lutIdx];
+        const octNib = (lutByte >> 4) & 0x0f;
+        const octSigned = octNib >= 8 ? octNib - 16 : octNib;
+        const semi = lutByte & 0x0f;
+        // Exact @0x0aa0: 0x4468 table has 16 fine steps per semitone (fineSigned / 16)
+        const rate = Math.max(
+          0.04,
+          Math.min(16.0, Math.pow(2, octSigned + (semi + fineSigned / 16) / 12))
+        );
         return { sampleIdx, rate };
       }
       p += 4;
@@ -490,47 +563,125 @@ export class SegaModel1BgmPlayer {
   }
 
   /**
-   * Exact Sega Model 1 68000 drum keymap lookup (`@0x055ac`, 4 banks × 4 bytes per MIDI note):
-   *   [flags/pan, transpose, gate/level, multiPcmSampleIdx]
+   * Exact Sega Model 1 68000 drum keymap lookup (`@0x080e` -> `@0x055ac`, Bank 0 for BGM):
+   *   4-byte records: [b0=MultiPCM pan (0x80=use chPan), b1=MultiPCM OCT/FNS_hi, b2=gate, b3=sampleIdx]
    */
-  private resolveDrumNote(note: number): { sampleIdx: number; rate: number } | null {
+  public resolveDrumNote(
+    ch: number,
+    note: number
+  ): { sampleIdx: number; rate: number; pan: number; gateSec: number } | null {
     if (!this.rom || !this.dv) return null;
-    const bankPtr = this.dv.getUint32(0x055ac + (this.currentBank & 3) * 4, false);
+    const prog = this.chProg[ch];
+    const drumBank = prog >= 0xf0 ? (prog - 0xf0) & 3 : 0;
+    const bankPtr = this.dv.getUint32(0x055ac + drumBank * 4, false);
     if (bankPtr < 0x5500 || bankPtr >= 0x7000) return null;
     const off = bankPtr + (note & 0x7f) * 4;
     if (off + 4 > this.rom.length) return null;
+
+    const b0 = this.rom[off];
+    const b1 = this.rom[off + 1];
+    const b2 = this.rom[off + 2];
     const sampleIdx = this.rom[off + 3];
-    if (sampleIdx === 0 || sampleIdx === 0xff) return null;
-    return { sampleIdx, rate: 0.78 };
+    if (b0 === 0xff || sampleIdx === 0 || sampleIdx === 0xff) return null;
+
+    // Exact @0x0a1c..0x0a26: b1 is written directly to MultiPCM reg 3 (OCT[7:4] | FNS_hi[3:0]) with FNS_lo = 0!
+    const octNib = (b1 >> 4) & 0x0f;
+    const octSigned = octNib >= 8 ? octNib - 16 : octNib;
+    const fnsHi = b1 & 0x0f;
+    const rate = Math.max(0.15, Math.min(8.0, Math.pow(2, octSigned) * (1 + fnsHi / 16)));
+    const pan = b0 === 0x80 ? this.chPan[ch] : decodeMultiPcmPan(b0);
+    // Hardware gate duration (b2 ticks at ~60Hz/40Hz) — keep snappy hi-hats tight & crashes ringing!
+    const gateSec = Math.max(0.08, b2 * 0.042);
+
+    return { sampleIdx, rate, pan, gateSec };
+  }
+
+  /**
+   * Exact Yamaha YMW-258-F (MultiPCM) TL volume calculation (`@0x07e0` + `@0x0af0..0x0b10`):
+   *   velLut = rom[0x4efc + vel], effCh = (chVol255 * masterVol255) >> 8,
+   *   TL = (~((velLut * effCh) >> 8) & 0xff) >> 1  (0..127 @ 0.375 dB / step!)
+   */
+  public computeHardwareGain(ch: number, velLut: number, isDrum: boolean): number {
+    const effCh = (this.chVol255[ch] * this.masterVol255) >> 8;
+    const prod = (velLut * effCh) >> 8;
+    const tl = ((~prod) & 0xff) >> 1; // 0..127
+    const lin = Math.pow(10, (-0.375 * tl) / 20);
+    // Slight headroom scaling so 7 melodic + drum channels sum cleanly without compressor pumping
+    return lin * (isDrum ? 0.56 : 0.44);
   }
 
   private dispatchEvent(ev: BgmEvent, when: number): void {
     switch (ev.type) {
-      case 'tempo':
-        // Verified @0x0f9e: CC#16 is 68k Master Volume, not tempo (timing is fixed by YM3438 Timer B)
+      case 'masterVol': {
+        this.masterVol255 = midi7To255(ev.d1);
         break;
-      case 'bank':
-        this.currentBank = ev.d1;
+      }
+      case 'preset': {
+        this.applyHardwarePreset(ev.d1);
         break;
-      case 'prog':
-        this.chProg[ev.ch] = ev.d1;
+      }
+      case 'prog': {
+        if (ev.ch !== 14) {
+          this.chProg[ev.ch] = ev.d1;
+        }
         break;
-      case 'vol':
-        this.chVol[ev.ch] = Math.max(0, Math.min(1, ev.d1 / 127));
+      }
+      case 'vol': {
+        this.chVol255[ev.ch] = midi7To255(ev.d1);
+        // Real-time volume update on active voices (@0x1080..0x10e8)
+        for (const v of this.activeVoices) {
+          if (v.ch === ev.ch && !v.isDrum) {
+            const g = this.computeHardwareGain(v.ch, v.velLut, false);
+            try {
+              v.gain.gain.setTargetAtTime(Math.max(0.0001, g), when, 0.015);
+            } catch {
+              // ignore
+            }
+          }
+        }
         break;
-      case 'pan':
-        this.chPan[ev.ch] = (ev.d1 - 64) / 64;
+      }
+      case 'pan': {
+        const pan = Math.max(-0.88, Math.min(0.88, (ev.d1 - 64) / 64));
+        this.chPan[ev.ch] = pan;
+        // Real-time stereo pan sweep on active voices (@0x0e50..0x0e98, e.g. Stage 3 ch1 synth lead!)
+        for (const v of this.activeVoices) {
+          if (v.ch === ev.ch && v.panner) {
+            try {
+              v.panner.pan.setTargetAtTime(pan, when, 0.015);
+            } catch {
+              // ignore
+            }
+          }
+        }
         break;
+      }
       case 'pitch': {
         const raw14 = ((ev.d2 << 7) | ev.d1) - 8192;
-        this.chPitchBend[ev.ch] = (raw14 / 8192) * 2.0; // ±2 semitones
+        const semis = (raw14 / 8192) * this.chPbRangeSemis[ev.ch];
+        this.chPitchBendSemis[ev.ch] = semis;
+        // Real-time pitch bend on active voices (@0x0cc0..0x0d54 — essential for Stage 3 ch1 lead!)
+        const bendMul = Math.pow(2, semis / 12);
+        for (const v of this.activeVoices) {
+          if (v.ch === ev.ch && !v.isDrum) {
+            try {
+              v.src.playbackRate.setTargetAtTime(
+                Math.max(0.04, Math.min(16.0, v.baseRate * bendMul)),
+                when,
+                0.006
+              );
+            } catch {
+              // ignore
+            }
+          }
+        }
         break;
       }
       case 'noteOff':
-        this.releaseVoice(ev.ch, ev.d1, when);
+        if (ev.ch !== 14) this.releaseVoice(ev.ch, ev.d1, when);
         break;
       case 'noteOn':
-        this.triggerVoice(ev.ch, ev.d1, ev.d2, when);
+        if (ev.ch !== 14) this.triggerVoice(ev.ch, ev.d1, ev.d2, when);
         break;
     }
   }
@@ -542,8 +693,8 @@ export class SegaModel1BgmPlayer {
       if (v.ch === ch && v.note === note) {
         try {
           v.gain.gain.cancelScheduledValues(when);
-          v.gain.gain.setTargetAtTime(0.0001, when, 0.035);
-          v.src.stop(when + 0.16);
+          v.gain.gain.setTargetAtTime(0.0001, when, 0.032);
+          v.src.stop(when + 0.14);
         } catch {
           // already ended
         }
@@ -553,23 +704,38 @@ export class SegaModel1BgmPlayer {
   }
 
   private triggerVoice(ch: number, note: number, vel: number, when: number): void {
-    if (!this.ctx || !this.bgmGain) return;
+    if (!this.ctx || !this.bgmGain || !this.rom) return;
 
-    const isDrum = ch === 15;
-    const resolved = isDrum
-      ? this.resolveDrumNote(note)
-      : this.resolveInstrumentZone(this.chProg[ch], note);
-    if (!resolved) return;
+    const isDrum = ch === 15 || this.chProg[ch] >= 0xf0;
+    let sampleIdx = 0;
+    let baseRate = 1.0;
+    let pan = this.chPan[ch];
+    let drumGateSec = 0;
 
-    const loaded = this.getSampleBuffer(resolved.sampleIdx);
+    if (isDrum) {
+      const dr = this.resolveDrumNote(ch, note);
+      if (!dr) return;
+      sampleIdx = dr.sampleIdx;
+      baseRate = dr.rate;
+      pan = dr.pan;
+      drumGateSec = dr.gateSec;
+    } else {
+      const inst = this.resolveInstrumentZone(ch, this.chProg[ch], note);
+      if (!inst) return;
+      sampleIdx = inst.sampleIdx;
+      baseRate = inst.rate;
+    }
+
+    const loaded = this.getSampleBuffer(sampleIdx);
     if (!loaded) return;
 
-    // Enforce authentic Yamaha YMW-258-F 28-channel polyphony cap
-    if (this.activeVoices.length >= 28) {
-      const oldest = this.activeVoices.shift();
-      if (oldest) {
+    // Hardware-smart polyphony management: never let unclosed ch15 drums steal active melodic lead voices!
+    if (this.activeVoices.length >= 32) {
+      const stealIdx = this.activeVoices.findIndex((v) => v.isDrum);
+      const victim = this.activeVoices.splice(stealIdx >= 0 ? stealIdx : 0, 1)[0];
+      if (victim) {
         try {
-          oldest.src.stop(when);
+          victim.src.stop(when);
         } catch {
           // ignore
         }
@@ -578,9 +744,9 @@ export class SegaModel1BgmPlayer {
 
     const src = this.ctx.createBufferSource();
     src.buffer = loaded.buffer;
-    const bendMul = isDrum ? 1.0 : Math.pow(2, this.chPitchBend[ch] / 12);
+    const bendMul = isDrum ? 1.0 : Math.pow(2, this.chPitchBendSemis[ch] / 12);
     src.playbackRate.setValueAtTime(
-      Math.max(0.08, Math.min(5.5, resolved.rate * bendMul)),
+      Math.max(0.04, Math.min(16.0, baseRate * bendMul)),
       when
     );
 
@@ -590,14 +756,16 @@ export class SegaModel1BgmPlayer {
       src.loopEnd = loaded.meta.sampleCount / MULTIPCM_NATIVE_RATE;
     }
 
+    // Exact 68k 0x04efc velocity lookup -> MultiPCM TL 0.375 dB/step attenuation!
+    const velLut = this.rom[0x4efc + (vel & 0x7f)];
+    const level = this.computeHardwareGain(ch, velLut, isDrum);
     const gain = this.ctx.createGain();
-    const velScale = Math.pow(Math.max(0.08, vel / 127), 1.2);
-    const level = velScale * this.chVol[ch] * (isDrum ? 0.62 : 0.48);
-    gain.gain.setValueAtTime(level, when);
+    gain.gain.setValueAtTime(Math.max(0.0001, level), when);
 
-    if (typeof this.ctx.createStereoPanner === 'function' && Math.abs(this.chPan[ch]) > 0.05) {
-      const panner = this.ctx.createStereoPanner();
-      panner.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, this.chPan[ch])), when);
+    let panner: StereoPannerNode | null = null;
+    if (typeof this.ctx.createStereoPanner === 'function') {
+      panner = this.ctx.createStereoPanner();
+      panner.pan.setValueAtTime(Math.max(-0.88, Math.min(0.88, pan)), when);
       src.connect(gain);
       gain.connect(panner);
       panner.connect(this.bgmGain);
@@ -606,19 +774,34 @@ export class SegaModel1BgmPlayer {
       gain.connect(this.bgmGain);
     }
 
-    // CRITICAL (W3C Web Audio): start() MUST be called BEFORE stop() — calling stop() first
-    // throws InvalidStateError in Chrome and stalls the entire BGM scheduler!
+    // W3C Web Audio: start() MUST be called BEFORE stop()!
     src.start(when);
 
-    // Safety auto-release for sustained looped instruments only if NoteOff is missing
     if (src.loop) {
-      gain.gain.setTargetAtTime(0.0001, when + 7.5, 0.4);
-      src.stop(when + 9.5);
+      // Safety auto-release for sustained looped instruments only if NoteOff is missing
+      gain.gain.setTargetAtTime(0.0001, when + 8.0, 0.4);
+      src.stop(when + 10.0);
+    } else if (isDrum && drumGateSec > 0) {
+      const naturalDur = loaded.buffer.duration / Math.max(0.15, baseRate);
+      if (naturalDur > drumGateSec + 0.08) {
+        gain.gain.setTargetAtTime(0.0001, when + drumGateSec, 0.045);
+        src.stop(when + drumGateSec + 0.18);
+      }
     }
 
     this.notesTriggered++;
 
-    const voice: ActiveVoice = { src, gain, ch, note, startedAt: when };
+    const voice: ActiveVoice = {
+      src,
+      gain,
+      panner,
+      ch,
+      note,
+      baseRate,
+      velLut,
+      isDrum,
+      startedAt: when,
+    };
     this.activeVoices.push(voice);
     src.onended = () => {
       const idx = this.activeVoices.indexOf(voice);

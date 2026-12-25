@@ -1,15 +1,17 @@
 import * as THREE from 'three';
 import type { FighterRig } from '../model1/fighterAssembler';
 import {
-  getFighterMotionTable,
+  getFighterThrowPair,
   getRigLimbWorldPos,
   type FighterActionState,
   type PoseInputState,
+  type ThrowSlotId,
 } from './combatPose';
 import {
   getFighterComboNext,
   getFighterMoveLabel,
   getFighterMoveTiming,
+  hasFighterCmdThrow,
   hasFighterSomersault,
   VF1_MOVES,
   type MoveId,
@@ -261,6 +263,7 @@ export class Vf1CombatEngine {
     attackerSlot: 0 | 1;
     defenderSlot: 0 | 1;
     attackerId: string;
+    throwSlot: ThrowSlotId;
     originX: number;
     originZ: number;
     yaw: number;
@@ -277,6 +280,9 @@ export class Vf1CombatEngine {
     damage: number;
   } | null = null;
   public cameraShake = 0;
+  // Rolling directional input history (frames remaining) for ←→+P+G & Wolf's ←↙↓↘→+P Giant Swing!
+  private recentBackFrames: [number, number] = [0, 0];
+  private recentDownFrames: [number, number] = [0, 0];
 
   public sfxQueue: CombatSfxEvent[] = [];
   public sparkQueue: HitSparkEvent[] = [];
@@ -308,6 +314,10 @@ export class Vf1CombatEngine {
 
   public abortActiveThrow(): void {
     this.activeThrow = null;
+    this.p1.activeThrowSlot = undefined;
+    this.p2.activeThrowSlot = undefined;
+    this.recentBackFrames = [0, 0];
+    this.recentDownFrames = [0, 0];
   }
 
   public resetMatch(p1Name?: string, p2Name?: string, p1Id?: string, p2Id?: string): void {
@@ -598,6 +608,13 @@ export class Vf1CombatEngine {
   private stepFighter(f: FighterState, opp: FighterState, inp: FighterInput): void {
     f.stateFrame++;
 
+    // Update short directional motion history for ←→+P+G and Wolf's ←↙↓↘→+P Giant Swing!
+    const sIdx = f.slot;
+    if (inp.back) this.recentBackFrames[sIdx] = 20;
+    else if (this.recentBackFrames[sIdx] > 0) this.recentBackFrames[sIdx]--;
+    if (inp.down) this.recentDownFrames[sIdx] = 20;
+    else if (this.recentDownFrames[sIdx] > 0) this.recentDownFrames[sIdx]--;
+
     const fwdX = Math.sin(f.facingYaw);
     const fwdZ = Math.cos(f.facingYaw);
 
@@ -718,8 +735,11 @@ export class Vf1CombatEngine {
       f.vx *= 0.92;
       f.vz *= 0.92;
       if (inp.throwPressed) {
-        this.startAttack(f, 'throw');
-        return;
+        const tm = this.resolveThrowMove(f.fighterId, f.slot, inp, false);
+        if (tm) {
+          this.startAttack(f, tm);
+          return;
+        }
       }
       if (inp.pkPressed) {
         this.startAttack(f, 'sigPK');
@@ -777,8 +797,10 @@ export class Vf1CombatEngine {
         f.moveId === 'bk' ||
         f.moveId === 'ck';
       if (isBasicChordCancelable) {
-        if (f.moveFrame <= 6 && this.wantsThrowInput(f.fighterId, inp, true)) {
-          this.startAttack(f, 'throw');
+        const cancelThrow =
+          f.moveFrame <= 6 ? this.resolveThrowMove(f.fighterId, f.slot, inp, true) : null;
+        if (cancelThrow) {
+          this.startAttack(f, cancelThrow);
           return;
         }
         if (f.moveFrame <= 4 && (inp.pkPressed || (inp.p && inp.k))) {
@@ -827,11 +849,12 @@ export class Vf1CombatEngine {
     }
 
     // === FREE NEUTRAL / WALK / CROUCH / GUARD STATES ===
-    // 0. Check Throw BEFORE down attack so P+G never misfires as lowDown!
-    // Authentic V60 ROM rule (0x1b820 Cmd[39]): All fighters EXCEPT Akira have neutral P+G throw;
-    // Akira (Slot 11) has Cmd[39]=NONE and uses directional command throw (←+P+G / →+P+G -> Cmd[34] B2#572)!
-    if (this.wantsThrowInput(f.fighterId, inp, false)) {
-      this.startAttack(f, 'throw');
+    // 0. Check Throw & Command Throws BEFORE down attack / strikes so P+G or Wolf's ←↙↓↘→+P never misfires!
+    // Authentic V60 ROM rule (0x1b820): All fighters EXCEPT Akira have neutral P+G throw;
+    // directional command throws (→+P+G, ←+P+G, ←→+P+G, and Wolf's ←↙↓↘→+P Giant Swing!) take priority!
+    const throwMove = this.resolveThrowMove(f.fighterId, f.slot, inp, false);
+    if (throwMove) {
+      this.startAttack(f, throwMove);
       return;
     }
 
@@ -1034,20 +1057,64 @@ export class Vf1CombatEngine {
   }
 
   /**
-   * V60 ROM-accurate throw command check (0x1b820 Cmd[39]):
-   * - Lau, Jacky, Kage, Wolf, Dural, Sarah, Pai, Jeffry all have universal neutral P+G throw (Cmd[39]).
-   * - Akira (Slot 11 @ 0x1c7aa) has Cmd[39] = 0xFFFF (NO neutral P+G throw in original 1993 VF1!).
-   *   Akira only throws via directional command throw (←+P+G or →+P+G -> Cmd[34] B2#572).
+   * V60 ROM-accurate Throw & Command Throw Resolver (0x1b820):
+   * - Wolf Giant Swing: ←↙↓↘→ + P (classic arcade half-circle!) OR ← → + P+G!
+   * - Back-Forward Command Throws (← → + P+G): Giant Swing (Wolf/Dural), Splash Mountain (Jeffry),
+   *   Ryuubi (Akira), Hagakure (Kage), Daisharin (Pai/Lau)!
+   * - Forward Command Throws (→ + P+G): Powerbomb (Wolf/Jeffry), Senpu (Pai), Tomoe (Kage),
+   *   Knee Throw (Sarah/Jacky), Chrome Splash (Dural), Toushin Soutai (Akira)!
+   * - Back Command Throws (← + P+G): Double-Arm Suplex (Wolf), Backbreaker (Jeffry), Tenfoot Toss (Kage),
+   *   Fukuho (Akira), Ensei Return (Pai), Koen Tomoe (Lau), Chrome Tomoe (Dural)!
+   * - Neutral P+G: Standard throw for all fighters EXCEPT Akira (who has Cmd[39]=NONE in 1993 VF1 ROM!).
    */
-  private wantsThrowInput(fighterId: string, inp: FighterInput, allowHeldChord: boolean): boolean {
+  private resolveThrowMove(
+    fighterId: string,
+    slot: 0 | 1,
+    inp: FighterInput,
+    allowHeldChord: boolean
+  ): ThrowSlotId | null {
+    const key = fighterId.startsWith('akira') ? 'akira' : fighterId;
+    const recentBack = this.recentBackFrames[slot] > 0;
+    const recentDown = this.recentDownFrames[slot] > 0;
+
+    // Iconic 1993 VF1 Wolf Giant Swing half-circle command: ←↙↓↘→ + P!
+    if (
+      !allowHeldChord &&
+      (key === 'wolf' || key === 'dural') &&
+      inp.pPressed &&
+      inp.forward &&
+      recentBack &&
+      recentDown &&
+      hasFighterCmdThrow(key, 'throwBF')
+    ) {
+      this.recentBackFrames[slot] = 0;
+      this.recentDownFrames[slot] = 0;
+      return 'throwBF';
+    }
+
     const chord = allowHeldChord
       ? inp.throwPressed || (inp.p && inp.g)
       : inp.throwPressed || (inp.pPressed && inp.g) || (inp.gPressed && inp.p);
-    if (!chord) return false;
-    if (fighterId.startsWith('akira')) {
-      return inp.back || inp.forward;
+    if (!chord) return null;
+
+    // Priority 1: ← → + P+G (e.g. Wolf Giant Swing, Jeffry Splash Mountain, Akira Ryuubi, Pai/Lau Daisharin, Kage Hagakure!)
+    if (inp.forward && recentBack && hasFighterCmdThrow(key, 'throwBF')) {
+      this.recentBackFrames[slot] = 0;
+      return 'throwBF';
     }
-    return true;
+    // Priority 2: → + P+G
+    if (inp.forward) {
+      if (hasFighterCmdThrow(key, 'throwF')) return 'throwF';
+      return 'throw'; // Akira →+P+G = 倒身捜腿 (Cmd[34] B2#572)!
+    }
+    // Priority 3: ← + P+G
+    if (inp.back) {
+      if (hasFighterCmdThrow(key, 'throwB')) return 'throwB';
+      return key === 'akira' ? 'throw' : 'throw';
+    }
+    // Priority 4: Neutral P+G (Akira has NO neutral P+G throw in 1993 VF1 ROM!)
+    if (key === 'akira') return null;
+    return 'throw';
   }
 
   private getMoveWhooshTier(moveId: MoveId): 'light' | 'medium' | 'heavy' {
@@ -1082,7 +1149,7 @@ export class Vf1CombatEngine {
    */
   private emitMoveWhooshIfDue(f: FighterState, timing: { startup60: number }): void {
     if (f.moveWhooshPlayed || !f.moveId) return;
-    if (f.moveId === 'throw') {
+    if (f.moveId === 'throw' || f.moveId === 'throwF' || f.moveId === 'throwB' || f.moveId === 'throwBF') {
       if (f.moveFrame < 4) return;
     } else {
       const whooshFrame = Math.max(1, timing.startup60 - 5);
@@ -1268,10 +1335,14 @@ export class Vf1CombatEngine {
       if (this.activeThrow) return;
       if (def.y > 0.25 || def.state === 'thrown' || def.state === 'throw_exec') return;
       const dist = Math.hypot(def.x - att.x, def.z - att.z);
-      if (dist > 1.2) return;
+      if (dist > 1.24) return;
 
+      const throwSlot: ThrowSlotId =
+        att.moveId === 'throwF' || att.moveId === 'throwB' || att.moveId === 'throwBF'
+          ? att.moveId
+          : 'throw';
       att.moveHasHit = true;
-      this.startSynchronizedThrow(att, def);
+      this.startSynchronizedThrow(att, def, throwSlot);
       return;
     }
 
@@ -1542,9 +1613,13 @@ export class Vf1CombatEngine {
    * (attacker throwAtk + defender paired throwDef in the shared ROM origin space!)
    * instead of knocking the opponent back like a strike!
    */
-  private startSynchronizedThrow(att: FighterState, def: FighterState): void {
-    const tbl = getFighterMotionTable(att.fighterId);
-    const meta = tbl.throwMeta;
+  private startSynchronizedThrow(
+    att: FighterState,
+    def: FighterState,
+    throwSlot: ThrowSlotId = 'throw'
+  ): void {
+    const pair = getFighterThrowPair(att.fighterId, throwSlot);
+    const meta = pair.meta;
     const dx = def.x - att.x;
     const dz = def.z - att.z;
     const yaw = dx * dx + dz * dz > 0.0004 ? Math.atan2(dx, dz) : att.facingYaw;
@@ -1554,6 +1629,7 @@ export class Vf1CombatEngine {
     att.moveId = null;
     att.moveFrame = 0;
     att.bufferedChain = null;
+    att.activeThrowSlot = throwSlot;
     att.y = 0;
     att.vx = 0;
     att.vy = 0;
@@ -1569,6 +1645,7 @@ export class Vf1CombatEngine {
     def.moveFrame = 0;
     def.bufferedChain = null;
     def.throwAttackerId = att.fighterId;
+    def.activeThrowSlot = throwSlot;
     def.x = att.x;
     def.z = att.z;
     def.y = 0;
@@ -1578,18 +1655,27 @@ export class Vf1CombatEngine {
     def.facingYaw = yaw;
     def.juggleCount = 0;
 
+    const calloutLbl =
+      throwSlot === 'throwBF' && (att.fighterId === 'wolf' || att.fighterId === 'dural')
+        ? 'GIANT SWING!'
+        : throwSlot === 'throwBF' && att.fighterId === 'jeffry'
+          ? 'SPLASH MOUNTAIN!'
+          : throwSlot === 'throwB' && att.fighterId === 'kage'
+            ? 'TENFOOT TOSS!'
+            : 'THROW!';
     if (att.slot === 0) {
-      this.calloutP1 = 'THROW!';
-      this.calloutTimerP1 = 60;
+      this.calloutP1 = calloutLbl;
+      this.calloutTimerP1 = 72;
     } else {
-      this.calloutP2 = 'THROW!';
-      this.calloutTimerP2 = 60;
+      this.calloutP2 = calloutLbl;
+      this.calloutTimerP2 = 72;
     }
 
     this.activeThrow = {
       attackerSlot: att.slot,
       defenderSlot: def.slot,
       attackerId: att.fighterId,
+      throwSlot,
       originX: att.x,
       originZ: att.z,
       yaw,
@@ -1680,7 +1766,9 @@ export class Vf1CombatEngine {
     def.facingYaw = t.yaw + t.defEndKdYawOffset;
 
     this.activeThrow = null;
+    att.activeThrowSlot = undefined;
     def.throwAttackerId = undefined;
+    def.activeThrowSlot = undefined;
 
     // Attacker returns to idle (or smoothly springs up via getup after a suplex/brainbuster!)
     att.state = t.atkEndsGrounded ? 'getup' : 'idle';

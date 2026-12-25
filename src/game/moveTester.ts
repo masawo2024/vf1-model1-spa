@@ -1,5 +1,11 @@
 import { createEmptyInput, type FighterInput, type FighterState, type Vf1CombatEngine } from './combatEngine';
-import { getFighterMoveTiming, hasFighterSomersault, type MoveId } from './moves';
+import {
+  FIGHTER_CMD_THROWS,
+  getFighterMoveTiming,
+  hasFighterSomersault,
+  type MoveId,
+} from './moves';
+import type { ThrowSlotId } from './combatPose';
 
 export type LeverDir = 'N' | 'F' | 'B' | 'U' | 'D' | 'UF' | 'UB' | 'DF' | 'DB';
 
@@ -25,6 +31,8 @@ export interface MoveTestCase {
   expectedSeq: MoveId[];
   /** If true, also require entering synchronized ROM throw_exec state */
   expectThrowExec?: boolean;
+  /** Optional exact throw slot required when expectThrowExec is true */
+  expectThrowSlot?: ThrowSlotId;
   /** If true, verify that this input must NOT trigger a throw (e.g. Akira neutral P+G!) */
   expectNoThrow?: boolean;
   /** If true, verify that the down attack physically CONNECTS against the 4-second downed opponent! */
@@ -303,7 +311,7 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
     }
   );
 
-  // 11. Throws (ROM-exact: Akira has NO neutral P+G; uses ←+P+G command throw!)
+  // 11. Throws & Command Throws (100% V60 ROM 0x1b820 — including Wolf Giant Swing, Jeffry Splash Mountain, Kage Tenfoot Toss!)
   if (key === 'akira') {
     cases.push(
       {
@@ -320,14 +328,15 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
       },
       {
         id: 'akira-cmd-throw',
-        name: 'コマンド投げ 倒身捜腿 (←+P+G)',
-        command: '← + P+G',
+        name: '倒身捜腿 Toushin Soutai (→+P+G)',
+        command: '→ + P+G',
         expectedSeq: ['throw'],
         expectThrowExec: true,
+        expectThrowSlot: 'throw',
         setup: 'close',
         buildSteps: () => [
-          { frames: 2, dir: 'B', p: true, g: true, pTap: true, gTap: true },
-          { frames: 125, dir: 'N' },
+          { frames: 2, dir: 'F', p: true, g: true, pTap: true, gTap: true },
+          { frames: 20, dir: 'N' },
         ],
       }
     );
@@ -338,12 +347,76 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
       command: 'P + G',
       expectedSeq: ['throw'],
       expectThrowExec: true,
+      expectThrowSlot: 'throw',
       setup: 'close',
       buildSteps: () => [
         { frames: 2, dir: 'N', p: true, g: true, pTap: true, gTap: true },
-        { frames: 95, dir: 'N' },
+        { frames: 20, dir: 'N' },
       ],
     });
+  }
+
+  // Per-fighter V60 ROM Command Throws (throwF: →+P+G, throwB: ←+P+G, throwBF: ←→+P+G / Wolf ←↙↓↘→+P Giant Swing!)
+  const cmdThrows = FIGHTER_CMD_THROWS[key];
+  if (cmdThrows) {
+    if (cmdThrows.throwF) {
+      cases.push({
+        id: 'cmd-throw-f',
+        name: cmdThrows.throwF.label,
+        command: cmdThrows.throwF.cmd,
+        expectedSeq: ['throwF'],
+        expectThrowExec: true,
+        expectThrowSlot: 'throwF',
+        setup: 'close',
+        buildSteps: () => [
+          { frames: 2, dir: 'F', p: true, g: true, pTap: true, gTap: true },
+          { frames: 20, dir: 'N' },
+        ],
+      });
+    }
+    if (cmdThrows.throwB) {
+      cases.push({
+        id: 'cmd-throw-b',
+        name: cmdThrows.throwB.label,
+        command: cmdThrows.throwB.cmd,
+        expectedSeq: ['throwB'],
+        expectThrowExec: true,
+        expectThrowSlot: 'throwB',
+        setup: 'close',
+        buildSteps: () => [
+          { frames: 2, dir: 'B', p: true, g: true, pTap: true, gTap: true },
+          { frames: 20, dir: 'N' },
+        ],
+      });
+    }
+    if (cmdThrows.throwBF) {
+      const isGiantSwing = key === 'wolf';
+      cases.push({
+        id: 'cmd-throw-bf',
+        name: cmdThrows.throwBF.label,
+        command: cmdThrows.throwBF.cmd,
+        expectedSeq: ['throwBF'],
+        expectThrowExec: true,
+        expectThrowSlot: 'throwBF',
+        setup: 'close',
+        buildSteps: () =>
+          isGiantSwing
+            ? [
+                // Classic 1993 VF1 arcade half-circle ←↙↓↘→ + P on Astro City stick!
+                { frames: 3, dir: 'B' },
+                { frames: 3, dir: 'DB' },
+                { frames: 3, dir: 'D' },
+                { frames: 3, dir: 'DF' },
+                { frames: 2, dir: 'F', p: true, pTap: true },
+                { frames: 20, dir: 'N' },
+              ]
+            : [
+                { frames: 4, dir: 'B' },
+                { frames: 2, dir: 'F', p: true, g: true, pTap: true, gTap: true },
+                { frames: 20, dir: 'N' },
+              ],
+      });
+    }
   }
 
   // 12. Down Attacks (↓+P & ↑+P — verified against 4-second downed opponent!)
@@ -396,10 +469,13 @@ export class MoveTestController {
   private activeEngine: Vf1CombatEngine | null = null;
   private observedSeq: MoveId[] = [];
   private observedThrowExec = false;
+  private observedThrowSlot: ThrowSlotId | null = null;
   private observedDownHit = false;
   private lastTrackedMove: MoveId | null = null;
   private lastTrackedState = '';
   private settleFrames = 0;
+  private waitFinishFrames = 0;
+  private postMovePauseFrames = 0;
 
   // Manual observation history (ring buffer of recent move transitions for P1)
   private manualSeq: MoveId[] = [];
@@ -500,10 +576,13 @@ export class MoveTestController {
     this.stepFrame = 0;
     this.observedSeq = [];
     this.observedThrowExec = false;
+    this.observedThrowSlot = null;
     this.observedDownHit = false;
     this.lastTrackedMove = null;
     this.lastTrackedState = '';
-    this.settleFrames = 8;
+    this.settleFrames = 14;
+    this.waitFinishFrames = 0;
+    this.postMovePauseFrames = 0;
 
     const r = this.results.get(next.id);
     if (r) {
@@ -597,7 +676,27 @@ export class MoveTestController {
       return out;
     }
 
-    // Finished all script frames -> evaluate result & advance queue!
+    // After feeding all input steps, WAIT until P1's full move / combo / throw animation completes
+    // cleanly to idle AND hold a clear ~0.70s viewing pause so the user can inspect every single motion!
+    const p1Busy =
+      engine.p1.state === 'attack' ||
+      engine.p1.state === 'throw_exec' ||
+      engine.p1.state === 'jump' ||
+      engine.p1.state === 'getup' ||
+      engine.p1.y > 0.02;
+    if (p1Busy && this.waitFinishFrames < 360) {
+      this.waitFinishFrames++;
+      this.lastFrameInput = out;
+      return out;
+    }
+
+    if (this.postMovePauseFrames < 42) {
+      this.postMovePauseFrames++;
+      this.lastFrameInput = out;
+      return out;
+    }
+
+    // Finished full motion + viewing pause -> evaluate result & advance queue!
     this.finishActiveCase(engine);
     this.lastFrameInput = out;
     return out;
@@ -615,6 +714,7 @@ export class MoveTestController {
       }
       if (p1.state === 'throw_exec') {
         this.observedThrowExec = true;
+        this.observedThrowSlot = p1.activeThrowSlot ?? 'throw';
       }
       if (p2?.downHitTaken || (this.activeCase.expectDownHit && p1.moveHitCount > 0)) {
         this.observedDownHit = true;
@@ -634,11 +734,11 @@ export class MoveTestController {
       if (p1.moveId !== this.manualLastMove || (p1.moveFrame <= 1 && this.manualLastState !== 'attack')) {
         this.manualSeq.push(p1.moveId);
         if (this.manualSeq.length > 8) this.manualSeq.shift();
-        this.checkManualMatches(false);
+        this.checkManualMatches(false, null);
       }
     } else if (p1.state === 'throw_exec' && this.manualLastState !== 'throw_exec') {
       this.manualIdleFrames = 0;
-      this.checkManualMatches(true);
+      this.checkManualMatches(true, p1.activeThrowSlot ?? 'throw');
     } else if (p1.state === 'idle' || p1.state === 'walk_fwd' || p1.state === 'walk_back' || p1.state === 'crouch') {
       this.manualIdleFrames++;
       if (this.manualIdleFrames === 24) {
@@ -649,13 +749,13 @@ export class MoveTestController {
     this.manualLastState = p1.state;
   }
 
-  private checkManualMatches(justThrew: boolean): void {
+  private checkManualMatches(justThrew: boolean, throwSlot: ThrowSlotId | null): void {
     let changed = false;
     for (const tc of this.cases) {
       const r = this.results.get(tc.id);
       if (!r || r.manual || tc.expectNoThrow) continue;
       if (tc.expectThrowExec) {
-        if (justThrew) {
+        if (justThrew && (!tc.expectThrowSlot || tc.expectThrowSlot === throwSlot)) {
           r.manual = true;
           changed = true;
         }
@@ -692,8 +792,12 @@ export class MoveTestController {
         pass = !this.observedThrowExec && !this.observedSeq.includes('throw');
         r.detail = pass ? '不発OK (原作準拠)' : `誤発動: ${this.observedSeq.join('→')}`;
       } else if (tc.expectThrowExec) {
-        pass = this.observedThrowExec;
-        r.detail = pass ? '投げ成立 OK' : `未成立 (${this.observedSeq.join('→') || 'なし'})`;
+        pass =
+          this.observedThrowExec &&
+          (!tc.expectThrowSlot || this.observedThrowSlot === tc.expectThrowSlot);
+        r.detail = pass
+          ? `投げ成立 OK (${this.observedThrowSlot ?? 'throw'})`
+          : `未成立 (期待:${tc.expectThrowSlot ?? 'throw'} / 実測:${this.observedThrowSlot ?? this.observedSeq.join('→') ?? 'なし'})`;
       } else if (tc.expectDownHit) {
         pass = this.seqContainsSubsequence(this.observedSeq, tc.expectedSeq) && this.observedDownHit;
         r.detail = pass
