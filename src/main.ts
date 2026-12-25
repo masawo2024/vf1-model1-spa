@@ -27,7 +27,11 @@ import {
 } from './model1/motionDecoder';
 import { MODEL1_PALETTES, type Model1PalettePreset } from './model1/palettes';
 import type { Model1ShadingMode } from './model1/model1Shader';
-import { Model1Viewer, type AxisOrientation } from './viewer/Model1Viewer';
+import {
+  Model1Viewer,
+  type AxisOrientation,
+  type GraphicsQualityPreset,
+} from './viewer/Model1Viewer';
 import {
   Vf1CombatEngine,
   type CombatSfxEvent,
@@ -40,15 +44,22 @@ import { Vf1InputController } from './game/inputController';
 type VPadWidgetId = 'stick' | 'g' | 'p' | 'k' | 'throw';
 
 interface VPadWidgetGeom {
-  x: number;     // % from left (5..95)
-  y: number;     // % from bottom (5..90)
-  scale: number; // 0.55..1.80
+  x: number;     // % from left (2..98)
+  y: number;     // % from bottom (2..95)
+  scale: number; // 0.35..2.50
 }
 
 type VPadLayout = Record<VPadWidgetId, VPadWidgetGeom>;
 
 const VPAD_WIDGET_IDS: VPadWidgetId[] = ['stick', 'g', 'p', 'k', 'throw'];
 const VPAD_LAYOUT_STORAGE_KEY = 'vf1_vpad_layout_v2';
+const QUALITY_STORAGE_KEY = 'vf1_graphics_quality_v1';
+const VPAD_X_MIN = 2;
+const VPAD_X_MAX = 98;
+const VPAD_Y_MIN = 2;
+const VPAD_Y_MAX = 95;
+const VPAD_SCALE_MIN = 0.35;
+const VPAD_SCALE_MAX = 2.5;
 const DEFAULT_VPAD_LAYOUT: VPadLayout = {
   stick: { x: 15, y: 20, scale: 1.0 },
   g: { x: 71, y: 15, scale: 1.0 },
@@ -222,6 +233,15 @@ class Vf1ViewerApp {
               <label class="field">
                 Stage Ring (8m×8m Ring Out)
                 <select id="play-ring-select"></select>
+              </label>
+
+              <label class="field">
+                画質 / パフォーマンス (Quality / FPS)
+                <select id="play-quality-select">
+                  <option value="high">高画質 (High — DPR 2.0x / 実影)</option>
+                  <option value="balanced" selected>標準・高効率 (Balanced — 高画質維持・軽量)</option>
+                  <option value="low">軽量・60FPS優先 (Low — 低スペック向け)</option>
+                </select>
               </label>
 
               <div class="toggle-grid">
@@ -878,6 +898,34 @@ class Vf1ViewerApp {
       this.el<HTMLSelectElement>('stage-ring-select').value = this.stageRingId;
       this.enterPlayMode(true);
     });
+    const applyQuality = (q: GraphicsQualityPreset, persist = true) => {
+      this.viewer.setQualityPreset(q);
+      this.el<HTMLSelectElement>('play-quality-select').value = q;
+      const dpr = q === 'high' ? 2 : q === 'balanced' ? 1.5 : 1;
+      const dprSel = this.el<HTMLSelectElement>('dpr-cap');
+      if (Array.from(dprSel.options).some((o) => Number(o.value) === dpr)) {
+        dprSel.value = String(dpr);
+      }
+      if (persist) {
+        try {
+          window.localStorage.setItem(QUALITY_STORAGE_KEY, q);
+        } catch {
+          // ignore
+        }
+      }
+    };
+    this.el<HTMLSelectElement>('play-quality-select').addEventListener('change', (e) => {
+      const q = (e.target as HTMLSelectElement).value as GraphicsQualityPreset;
+      applyQuality(q, true);
+    });
+    try {
+      const savedQ = window.localStorage.getItem(QUALITY_STORAGE_KEY);
+      if (savedQ === 'high' || savedQ === 'balanced' || savedQ === 'low') {
+        applyQuality(savedQ, false);
+      }
+    } catch {
+      // ignore
+    }
     this.el<HTMLInputElement>('chk-play-sfx').addEventListener('change', (e) => {
       this.playSfxEnabled = (e.target as HTMLInputElement).checked;
       this.updateAudioPillUi();
@@ -2128,9 +2176,9 @@ class Vf1ViewerApp {
         const d = DEFAULT_VPAD_LAYOUT[id];
         if (p) {
           out[id] = {
-            x: clamp(p.x, 5, 95, d.x),
-            y: clamp(p.y, 5, 90, d.y),
-            scale: clamp(p.scale, 0.55, 1.8, d.scale),
+            x: clamp(p.x, VPAD_X_MIN, VPAD_X_MAX, d.x),
+            y: clamp(p.y, VPAD_Y_MIN, VPAD_Y_MAX, d.y),
+            scale: clamp(p.scale, VPAD_SCALE_MIN, VPAD_SCALE_MAX, d.scale),
           };
         }
       }
@@ -2204,11 +2252,11 @@ class Vf1ViewerApp {
   private stepVPadProp(prop: 'x' | 'y' | 'scale', delta: number): void {
     const g = this.vpadLayout[this.vpadEditTarget];
     if (prop === 'x') {
-      g.x = Math.max(5, Math.min(95, Math.round((g.x + delta) * 10) / 10));
+      g.x = Math.max(VPAD_X_MIN, Math.min(VPAD_X_MAX, Math.round((g.x + delta) * 10) / 10));
     } else if (prop === 'y') {
-      g.y = Math.max(5, Math.min(90, Math.round((g.y + delta) * 10) / 10));
+      g.y = Math.max(VPAD_Y_MIN, Math.min(VPAD_Y_MAX, Math.round((g.y + delta) * 10) / 10));
     } else if (prop === 'scale') {
-      g.scale = Math.max(0.55, Math.min(1.8, Math.round((g.scale + delta) * 100) / 100));
+      g.scale = Math.max(VPAD_SCALE_MIN, Math.min(VPAD_SCALE_MAX, Math.round((g.scale + delta) * 100) / 100));
     }
     this.applyVPadLayout();
     this.saveVPadLayout();
@@ -2256,6 +2304,8 @@ class Vf1ViewerApp {
     });
 
     // Independent Swipe-to-Move & Corner Swipe-to-Resize on EVERY widget (stick, g, p, k, throw!)
+    // Uses signed radial projection along the grab direction so dragging inward/outward past min/max
+    // stays smoothly clamped at the boundary and NEVER bounces or resets to default!
     const vpadRoot = this.el('virtual-pad');
     let dragMode: null | {
       kind: 'move' | 'resize';
@@ -2269,6 +2319,8 @@ class Vf1ViewerApp {
       centerClientX: number;
       centerClientY: number;
       startRadius: number;
+      dirX: number;
+      dirY: number;
     } = null;
 
     for (const target of VPAD_WIDGET_IDS) {
@@ -2280,12 +2332,21 @@ class Vf1ViewerApp {
           e.preventDefault();
           e.stopPropagation();
           this.selectVPadEditTarget(target);
+          try {
+            widgetEl.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore if synthetic/unsupported
+          }
 
           const isResize = !!(e.target as HTMLElement)?.closest('[data-vpad-resize]');
           const rect = widgetEl.getBoundingClientRect();
           const cx = rect.left + rect.width * 0.5;
           const cy = rect.top + rect.height * 0.5;
           const g = this.vpadLayout[target];
+          const vx = e.clientX - cx;
+          const vy = e.clientY - cy;
+          const r0 = Math.max(20, Math.hypot(vx, vy));
+          const len = Math.hypot(vx, vy);
 
           dragMode = {
             kind: isResize ? 'resize' : 'move',
@@ -2298,7 +2359,9 @@ class Vf1ViewerApp {
             startScale: g.scale,
             centerClientX: cx,
             centerClientY: cy,
-            startRadius: Math.max(20, Math.hypot(e.clientX - cx, e.clientY - cy)),
+            startRadius: r0,
+            dirX: len > 1 ? vx / len : Math.SQRT1_2,
+            dirY: len > 1 ? vy / len : Math.SQRT1_2,
           };
         },
         { passive: false }
@@ -2318,12 +2381,20 @@ class Vf1ViewerApp {
         if (dragMode.kind === 'move') {
           const dxPct = ((e.clientX - dragMode.startClientX) / padW) * 100;
           const dyPct = (-(e.clientY - dragMode.startClientY) / padH) * 100;
-          g.x = Math.max(5, Math.min(95, Math.round((dragMode.startValX + dxPct) * 2) / 2));
-          g.y = Math.max(5, Math.min(90, Math.round((dragMode.startValY + dyPct) * 2) / 2));
+          g.x = Math.max(VPAD_X_MIN, Math.min(VPAD_X_MAX, Math.round((dragMode.startValX + dxPct) * 2) / 2));
+          g.y = Math.max(VPAD_Y_MIN, Math.min(VPAD_Y_MAX, Math.round((dragMode.startValY + dyPct) * 2) / 2));
         } else {
-          const curRadius = Math.max(14, Math.hypot(e.clientX - dragMode.centerClientX, e.clientY - dragMode.centerClientY));
-          const ratio = curRadius / dragMode.startRadius;
-          g.scale = Math.max(0.55, Math.min(1.8, Math.round(dragMode.startScale * ratio * 100) / 100));
+          // Signed radial projection along the handle direction: dragging past center yields <= 0
+          // and stays firmly clamped at VPAD_SCALE_MIN instead of bouncing back up!
+          const signedProj =
+            (e.clientX - dragMode.centerClientX) * dragMode.dirX +
+            (e.clientY - dragMode.centerClientY) * dragMode.dirY;
+          const ratio = signedProj / dragMode.startRadius;
+          const nextScale = dragMode.startScale * ratio;
+          g.scale = Math.max(
+            VPAD_SCALE_MIN,
+            Math.min(VPAD_SCALE_MAX, Math.round(nextScale * 100) / 100)
+          );
         }
         this.applyVPadLayout();
       },

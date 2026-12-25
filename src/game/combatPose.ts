@@ -838,7 +838,9 @@ export function applyCombatRigPose(
 
   const [openL, openR, handRate] = computeCombatHandOpenness(rig, f, timeSec);
   setRigHandOpenness(rig, openL, openR, handRate);
-  stepFighterHairPhysics(rig, dtSec);
+  if (dtSec > 0) {
+    stepFighterHairPhysics(rig, dtSec);
+  }
 }
 
 const _tmpForward = new THREE.Vector3();

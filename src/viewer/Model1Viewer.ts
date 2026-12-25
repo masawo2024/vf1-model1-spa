@@ -43,6 +43,7 @@ export interface PerformanceTelemetry {
 }
 
 export type AxisOrientation = 'model1-ydown' | 'raw-yup' | 'bone-xup' | 'bone-zup';
+export type GraphicsQualityPreset = 'high' | 'balanced' | 'low';
 
 export interface ViewerOptions {
   shadingMode: Model1ShadingMode;
@@ -56,6 +57,7 @@ export interface ViewerOptions {
   /** 0 = uncapped (60/120Hz), 30 = authentic 1993 VF1 Arcade 30 FPS */
   fpsCap: 0 | 30;
   dprCap: number;
+  qualityPreset: GraphicsQualityPreset;
 }
 
 export interface ArenaBuildStats {
@@ -113,6 +115,13 @@ export class Model1Viewer {
   private camDesiredPos = new THREE.Vector3(0.25, 1.55, 4.55);
   private camDesiredLook = new THREE.Vector3(0, 0.92, 0);
   private camAxisSide = 1;
+  private _camWp1 = new THREE.Vector3();
+  private _camWp2 = new THREE.Vector3();
+
+  // Ultra-lightweight contact shadow discs used in 'low' (60FPS Performance) mode instead of full planar shadow pass
+  private p1DiscShadow: THREE.Mesh;
+  private p2DiscShadow: THREE.Mesh;
+  private renderFrameParity = 0;
 
   private tgpSinLut: Float32Array | null = null;
   private rotAngle = 0;
@@ -127,7 +136,8 @@ export class Model1Viewer {
     autoRotate: false,
     orientation: 'model1-ydown',
     fpsCap: 0,
-    dprCap: 2,
+    dprCap: 1.5,
+    qualityPreset: 'balanced',
   };
 
   private rafId = 0;
@@ -143,14 +153,16 @@ export class Model1Viewer {
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
-      alpha: true,
+      alpha: false,
       powerPreference: 'high-performance',
     });
+    this.renderer.setClearColor(0x0b1222, 1);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.options.dprCap));
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x0b1222);
 
     this.camera = new THREE.PerspectiveCamera(
       42,
@@ -198,15 +210,63 @@ export class Model1Viewer {
     this.gridHelper.position.y = -0.002;
     this.scene.add(this.gridHelper);
 
+    // Ultra-fast 2-triangle/12-seg ground contact shadow discs for 'low' quality preset (zero planar shadow pass overhead!)
+    const discGeo = new THREE.CircleGeometry(0.56, 16);
+    discGeo.rotateX(-Math.PI * 0.5);
+    const discMat = new THREE.MeshBasicMaterial({
+      color: 0x04070e,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    this.p1DiscShadow = new THREE.Mesh(discGeo, discMat);
+    this.p2DiscShadow = new THREE.Mesh(discGeo, discMat);
+    this.p1DiscShadow.position.y = 0.019;
+    this.p2DiscShadow.position.y = 0.019;
+    this.p1DiscShadow.visible = false;
+    this.p2DiscShadow.visible = false;
+    this.p1DiscShadow.frustumCulled = false;
+    this.p2DiscShadow.frustumCulled = false;
+    this.scene.add(this.p1DiscShadow, this.p2DiscShadow);
+
     window.addEventListener('resize', this.handleResize);
     this.startLoop();
   }
 
   private syncMaterialSide(): void {
     const side = this.options.doubleSided ? THREE.DoubleSide : THREE.FrontSide;
-    for (const mat of [this.mainMaterial, this.p2Material, this.stageMaterial]) {
-      mat.side = side;
-      mat.needsUpdate = true;
+    this.mainMaterial.side = side;
+    this.mainMaterial.needsUpdate = true;
+    this.p2Material.side = side;
+    this.p2Material.needsUpdate = true;
+    // Stage floor/platform polygons face upward; FrontSide in 'low' mode halves stage fragment overdraw!
+    this.stageMaterial.side =
+      this.options.qualityPreset === 'low' ? THREE.FrontSide : side;
+    this.stageMaterial.needsUpdate = true;
+  }
+
+  public setQualityPreset(preset: GraphicsQualityPreset): void {
+    if (preset === 'high') {
+      this.updateOptions({
+        qualityPreset: 'high',
+        dprCap: 2,
+        showShadow: true,
+        doubleSided: true,
+      });
+    } else if (preset === 'balanced') {
+      this.updateOptions({
+        qualityPreset: 'balanced',
+        dprCap: 1.5,
+        showShadow: true,
+        doubleSided: true,
+      });
+    } else {
+      this.updateOptions({
+        qualityPreset: 'low',
+        dprCap: 1,
+        showShadow: true,
+        doubleSided: true,
+      });
     }
   }
 
@@ -301,13 +361,17 @@ export class Model1Viewer {
     if (this.activeNormals) this.activeNormals.visible = this.options.showNormals;
     if (this.activeShadow) this.activeShadow.visible = this.options.showShadow;
 
-    // Update arena rig visibility
+    // Update arena rig visibility (in 'low' preset, use lightweight contact shadow discs instead of per-polygon planar shadows!)
+    const usePlanarShadows = this.options.showShadow && this.options.qualityPreset !== 'low';
+    const useDiscShadows = this.options.showShadow && this.options.qualityPreset === 'low';
     for (const rig of [this.p1Rig, this.p2Rig]) {
       if (!rig) continue;
       for (const m of rig.wireMeshes) m.visible = this.options.wireframe;
-      for (const m of rig.shadowMeshes) m.visible = this.options.showShadow;
+      for (const m of rig.shadowMeshes) m.visible = usePlanarShadows;
       for (const m of rig.normalLines) m.visible = this.options.showNormals;
     }
+    this.p1DiscShadow.visible = useDiscShadows && !!this.p1Rig && this.sceneMode !== 'single';
+    this.p2DiscShadow.visible = useDiscShadows && !!this.p2Rig && this.sceneMode !== 'single';
     for (const m of this.stageWireMeshes) {
       m.visible = this.options.wireframe;
     }
@@ -396,17 +460,23 @@ export class Model1Viewer {
         } else {
           mesh.position.y = -0.01;
         }
+        mesh.matrixAutoUpdate = false;
+        mesh.updateMatrix();
         stageHolder.add(mesh);
 
         const wire = new THREE.Mesh(decoded.geometry, this.wireframeMaterial);
         wire.visible = this.options.wireframe;
         wire.position.y = mesh.position.y;
+        wire.matrixAutoUpdate = false;
+        wire.updateMatrix();
         stageHolder.add(wire);
         this.stageWireMeshes.push(wire);
       }
 
-      // Shift stage so its top deck sits cleanly at Y = 0
+      // Shift stage so its top deck sits cleanly at Y = 0 and freeze static stage transform
       stageHolder.position.y = -ringTopY;
+      stageHolder.matrixAutoUpdate = false;
+      stageHolder.updateMatrix();
       this.arenaGroup.add(stageHolder);
     }
 
@@ -414,6 +484,7 @@ export class Model1Viewer {
     this.gridHelper.position.y = stageRingIds ? -0.52 : -0.004;
 
     // Build 1P Fighter Rig
+    const usePlanarShadows = this.options.showShadow && this.options.qualityPreset !== 'low';
     this.p1Rig = buildFighterRig(
       romSet,
       catalog,
@@ -424,7 +495,7 @@ export class Model1Viewer {
       this.wireframeMaterial,
       this.normalLineMaterial,
       this.options.wireframe,
-      this.options.showShadow,
+      usePlanarShadows,
       this.options.showNormals
     );
 
@@ -444,7 +515,7 @@ export class Model1Viewer {
         this.wireframeMaterial,
         this.normalLineMaterial,
         this.options.wireframe,
-        this.options.showShadow,
+        usePlanarShadows,
         this.options.showNormals
       );
       this.p2Rig.root.position.set(0.95, 0, 0);
@@ -456,6 +527,9 @@ export class Model1Viewer {
       this.p1Rig.root.rotation.y = 0;
       this.arenaGroup.add(this.p1Rig.root);
     }
+    const useDisc = this.options.showShadow && this.options.qualityPreset === 'low';
+    this.p1DiscShadow.visible = useDisc;
+    this.p2DiscShadow.visible = useDisc && !!this.p2Rig;
 
     // Apply initial authentic ROM pose immediately
     applyFighterPose(
@@ -665,6 +739,13 @@ export class Model1Viewer {
 
         if (this.latestPlayFrame) {
           const { p1, p2, phase, cameraShake } = this.latestPlayFrame;
+          this.renderFrameParity ^= 1;
+          const hairDt =
+            this.options.qualityPreset === 'low'
+              ? this.renderFrameParity === 0
+                ? dtSec * 2
+                : 0
+              : dtSec;
           if (this.p1Rig) {
             this.p1Rig.root.position.set(p1.x, p1.y, p1.z);
             this.p1Rig.root.rotation.y = p1.facingYaw;
@@ -674,7 +755,7 @@ export class Model1Viewer {
               this.animTimeSec,
               this.tgpSinLut,
               this.motionCatalog,
-              dtSec
+              hairDt
             );
             this.syncHeadProp(this.p1Rig, p1, dtSec);
           }
@@ -687,9 +768,26 @@ export class Model1Viewer {
               this.animTimeSec + 0.7,
               this.tgpSinLut,
               this.motionCatalog,
-              dtSec
+              hairDt
             );
             this.syncHeadProp(this.p2Rig, p2, dtSec);
+          }
+          const showDisc = this.options.showShadow && this.options.qualityPreset === 'low';
+          if (showDisc && this.p1Rig) {
+            const s1 = Math.max(0.45, 1.0 - Math.max(0, p1.y) * 0.22);
+            this.p1DiscShadow.position.set(p1.x, 0.019, p1.z);
+            this.p1DiscShadow.scale.setScalar(s1);
+            this.p1DiscShadow.visible = p1.y > -0.4;
+          } else {
+            this.p1DiscShadow.visible = false;
+          }
+          if (showDisc && this.p2Rig) {
+            const s2 = Math.max(0.45, 1.0 - Math.max(0, p2.y) * 0.22);
+            this.p2DiscShadow.position.set(p2.x, 0.019, p2.z);
+            this.p2DiscShadow.scale.setScalar(s2);
+            this.p2DiscShadow.visible = p2.y > -0.4;
+          } else {
+            this.p2DiscShadow.visible = false;
           }
           this.updatePlayCamera(p1, p2, phase, cameraShake, dtSec);
         }
@@ -778,14 +876,12 @@ export class Model1Viewer {
     ) {
       this.p1Rig.root.updateMatrixWorld(true);
       this.p2Rig.root.updateMatrixWorld(true);
-      const wp1 = new THREE.Vector3();
-      const wp2 = new THREE.Vector3();
-      this.p1Rig.joints.pelvis.getWorldPosition(wp1);
-      this.p2Rig.joints.pelvis.getWorldPosition(wp2);
-      p1x = wp1.x;
-      p1z = wp1.z;
-      p2x = wp2.x;
-      p2z = wp2.z;
+      this.p1Rig.joints.pelvis.getWorldPosition(this._camWp1);
+      this.p2Rig.joints.pelvis.getWorldPosition(this._camWp2);
+      p1x = this._camWp1.x;
+      p1z = this._camWp1.z;
+      p2x = this._camWp2.x;
+      p2z = this._camWp2.z;
     }
 
     const midX = (p1x + p2x) * 0.5;

@@ -184,6 +184,8 @@ const _limbPos = new THREE.Vector3();
 const _hurtHead = new THREE.Vector3();
 const _hurtTorso = new THREE.Vector3();
 const _hurtPelvis = new THREE.Vector3();
+const _capBase = new THREE.Vector3();
+const _capTip = new THREE.Vector3();
 
 function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterState {
   return {
@@ -424,24 +426,35 @@ export class Vf1CombatEngine {
     }
 
     if (this.phase === 'round_end') {
-      // Keep physics running so KO / Ring-Out tumble completes cleanly!
-      this.stepFighterPhysicsOnly(this.p1);
-      this.stepFighterPhysicsOnly(this.p2);
+      // Keep physics AND active attacker/throw animations running smoothly so the winner NEVER freezes mid-strike on Ring Out / KO!
+      if (this.activeThrow) {
+        this.stepActiveThrow();
+      } else {
+        this.stepFighterPhysicsOnly(this.p1);
+        this.stepFighterPhysicsOnly(this.p2);
+      }
 
-      // Right after KO tumble lands, trigger authentic Victory pose + Per-Fighter ROM Victory Voice!
-      if (!this.roundVictoryTriggered && this.phaseFrame >= 44 && this.roundWinnerSlot !== -1) {
-        this.roundVictoryTriggered = true;
+      // Wait until KO/Ring-Out tumble settles AND the winner finishes their active strike/throw before Victory Pose!
+      if (!this.roundVictoryTriggered && this.roundWinnerSlot !== -1) {
         const roundWinner = this.roundWinnerSlot === 0 ? this.p1 : this.p2;
-        roundWinner.state = 'victory';
-        roundWinner.stateFrame = 0;
-        roundWinner.victoryVariant = ((this.roundNumber - 1) & 1) as 0 | 1;
-        roundWinner.vx = 0;
-        roundWinner.vz = 0;
-        this.sfxQueue.push({
-          kind: 'victory',
-          fighterId: roundWinner.fighterId,
-          victoryVariant: roundWinner.victoryVariant,
-        });
+        const winnerFinishedAction =
+          roundWinner.state !== 'attack' &&
+          roundWinner.state !== 'throw_exec' &&
+          roundWinner.y <= 0.01;
+        if ((this.phaseFrame >= 44 && winnerFinishedAction) || this.phaseFrame >= 84) {
+          this.roundVictoryTriggered = true;
+          roundWinner.state = 'victory';
+          roundWinner.stateFrame = 0;
+          roundWinner.moveId = null;
+          roundWinner.victoryVariant = ((this.roundNumber - 1) & 1) as 0 | 1;
+          roundWinner.vx = 0;
+          roundWinner.vz = 0;
+          this.sfxQueue.push({
+            kind: 'victory',
+            fighterId: roundWinner.fighterId,
+            victoryVariant: roundWinner.victoryVariant,
+          });
+        }
       }
 
       if (this.phaseFrame >= 175) {
@@ -573,8 +586,13 @@ export class Vf1CombatEngine {
         }
       }
 
-      // Apply VF1 floaty gravity
+      // Apply VF1 floaty gravity + authentic Model 1 airborne horizontal damping during juggle/knockback
+      // (prevents launched fighters from flying 5-6m across the entire 8m ring like a frictionless hockey puck!)
       f.vy += VF1_GRAVITY * DT;
+      if (f.state === 'juggle') {
+        f.vx *= 0.968;
+        f.vz *= 0.968;
+      }
       f.x += f.vx * DT;
       f.y += f.vy * DT;
       f.z += f.vz * DT;
@@ -878,8 +896,41 @@ export class Vf1CombatEngine {
 
   private stepFighterPhysicsOnly(f: FighterState): void {
     f.stateFrame++;
+
+    // Keep winner's in-progress attack / dash / getup animating naturally during Ring Out & KO
+    // instead of freezing mid-kick like a statue!
+    if (f.state === 'attack' && f.moveId) {
+      f.moveFrame++;
+      const spec = VF1_MOVES[f.moveId];
+      const timing = getFighterMoveTiming(f.fighterId, f.moveId);
+      if (f.moveFrame <= timing.activeEnd60 && spec.lungeSpeed > 0 && f.y <= 0.01) {
+        const fwdX = Math.sin(f.facingYaw);
+        const fwdZ = Math.cos(f.facingYaw);
+        const lunge = spec.lungeSpeed * 0.45 * (1 - f.moveFrame / (timing.activeEnd60 + 4));
+        const lim = this.ringHalfExtent - 0.16;
+        f.x = Math.max(-lim, Math.min(lim, f.x + fwdX * lunge * DT));
+        f.z = Math.max(-lim, Math.min(lim, f.z + fwdZ * lunge * DT));
+      }
+      if (f.moveFrame >= timing.total60) {
+        f.state = f.y > 0.01 ? 'jump' : 'idle';
+        f.moveId = null;
+        f.stateFrame = 0;
+      }
+    } else if (f.state === 'dash_fwd' && f.stateFrame >= 14) {
+      f.state = 'idle';
+      f.stateFrame = 0;
+    } else if (f.state === 'backstep' && f.stateFrame >= 15) {
+      f.state = 'idle';
+      f.stateFrame = 0;
+    } else if (f.state === 'getup' && f.stateFrame >= 22) {
+      f.state = 'idle';
+      f.stateFrame = 0;
+    }
+
     if (f.state === 'ringout') {
       f.vy += VF1_GRAVITY * 1.15 * DT;
+      f.vx *= 0.985;
+      f.vz *= 0.985;
       f.x += f.vx * DT;
       f.y += f.vy * DT;
       f.z += f.vz * DT;
@@ -893,15 +944,23 @@ export class Vf1CombatEngine {
     }
     if (f.y > 0 || f.vy !== 0) {
       f.vy += VF1_GRAVITY * DT;
+      if (f.state === 'juggle') {
+        f.vx *= 0.968;
+        f.vz *= 0.968;
+      }
       f.x += f.vx * DT;
       f.y += f.vy * DT;
       f.z += f.vz * DT;
       if (f.y <= 0) {
         f.y = 0;
         f.vy = 0;
-        f.vx *= 0.35;
-        f.vz *= 0.35;
+        f.vx *= 0.25;
+        f.vz *= 0.25;
         if (f.hp <= 0) f.state = 'ko';
+        else if (f.state === 'jump') {
+          f.state = 'idle';
+          f.stateFrame = 0;
+        }
       }
     } else {
       f.x += f.vx * DT;
@@ -1117,31 +1176,29 @@ export class Vf1CombatEngine {
               ]
             : [['pelvis', 'torso']];
 
-      const basePos = new THREE.Vector3();
-      const tipPos = new THREE.Vector3();
       let bestDist = Infinity;
 
       for (const [bKey, tKey] of pairs) {
-        attRig.joints[bKey].getWorldPosition(basePos);
-        getRigLimbWorldPos(attRig, tKey as 'wristL' | 'wristR' | 'ankleL' | 'ankleR' | 'torso', spec.reachOffset, att.facingYaw, tipPos);
+        attRig.joints[bKey].getWorldPosition(_capBase);
+        getRigLimbWorldPos(attRig, tKey as 'wristL' | 'wristR' | 'ankleL' | 'ankleR' | 'torso', spec.reachOffset, att.facingYaw, _capTip);
 
-        const dH = distPtSeg(_hurtHead, basePos, tipPos);
-        const dT = distPtSeg(_hurtTorso, basePos, tipPos);
-        const dP = distPtSeg(_hurtPelvis, basePos, tipPos);
+        const dH = distPtSeg(_hurtHead, _capBase, _capTip);
+        const dT = distPtSeg(_hurtTorso, _capBase, _capTip);
+        const dP = distPtSeg(_hurtPelvis, _capBase, _capTip);
         const minD = Math.min(dH, dT, dP);
         if (minD < bestDist) {
           bestDist = minD;
-          _limbPos.copy(tipPos);
+          _limbPos.copy(_capTip);
         }
 
         const hitH = dH < rHit + 0.24;
         const hitT = dT < rHit + 0.32;
         const hitP = dP < rHit + 0.32;
-        const horizDist = Math.hypot(tipPos.x - def.x, tipPos.z - def.z);
+        const horizDist = Math.hypot(_capTip.x - def.x, _capTip.z - def.z);
         const hitLow = spec.hitLevel === 'low' && def.y < 0.35 && horizDist < rHit + 0.42;
         if (hitH || hitT || hitP || hitLow) {
           hitConnected = true;
-          _limbPos.copy(tipPos);
+          _limbPos.copy(_capTip);
           break;
         }
       }
@@ -1231,15 +1288,16 @@ export class Vf1CombatEngine {
       kind: spec.sfxHeavy || isCounter ? 'heavy' : 'hit',
     });
 
-    // K.O. check! (No KO hitstop freeze — smooth arcade VF1 finish!)
+    // K.O. check! (No KO hitstop freeze — authentic ROM VF1 ~1.3-1.9m KO blowback arc!)
     if (def.hp <= 0) {
       this.hitstopFrames = 0;
       def.state = 'juggle';
       def.stateFrame = 0;
-      def.vx = pushDirX * Math.max(4.5, spec.knockback * 1.1);
-      def.vz = pushDirZ * Math.max(4.5, spec.knockback * 1.1);
-      def.vy = Math.max(4.2, spec.launchY);
-      this.dropHeadgearOnKnockdown(def, pushDirX * 3.0, 5.0, pushDirZ * 3.0);
+      const koKb = Math.min(4.2, Math.max(2.2, spec.knockback * 0.95));
+      def.vx = pushDirX * koKb;
+      def.vz = pushDirZ * koKb;
+      def.vy = Math.min(5.2, Math.max(3.6, spec.launchY));
+      this.dropHeadgearOnKnockdown(def, pushDirX * 2.4, 4.4, pushDirZ * 2.4);
       this.triggerKo(att, def);
       return;
     }
@@ -1264,9 +1322,10 @@ export class Vf1CombatEngine {
       def.stateFrame = 0;
       def.juggleCount = isAirJuggle ? def.juggleCount + 1 : 1;
       const launchScale = isAirJuggle ? Math.max(0.55, 1 - def.juggleCount * 0.14) : 1.0;
-      def.vy = Math.max(3.6, effLaunchY > 0 ? effLaunchY : 4.8) * launchScale;
-      def.vx = pushDirX * effKnockback * (isAirJuggle ? 0.75 : 0.9);
-      def.vz = pushDirZ * effKnockback * (isAirJuggle ? 0.75 : 0.9);
+      def.vy = Math.max(2.6, effLaunchY > 0 ? effLaunchY : 4.2) * launchScale;
+      const airKb = isAirJuggle ? Math.min(2.2, effKnockback * 0.65) : effKnockback;
+      def.vx = pushDirX * airKb;
+      def.vz = pushDirZ * airKb;
       if (def.y < 0.08) def.y = 0.08;
     } else {
       def.state = 'hitstun';
