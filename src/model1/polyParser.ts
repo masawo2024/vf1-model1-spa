@@ -377,7 +377,7 @@ export function decodeModel1Object(
       s1z = v1z;
       seedRecords++;
     } else {
-      const yLift = isFlatStageFloor ? recIdx * 0.000025 : 0;
+      const yLift = isFlatStageFloor ? -recIdx * 0.000025 : 0;
       let r: number;
       let g: number;
       let b: number;

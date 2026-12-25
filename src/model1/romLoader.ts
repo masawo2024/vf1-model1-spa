@@ -63,6 +63,11 @@ export interface Model1RomSet {
    * Contains 593 extended/character-specific VF1 motions (43 channels: int16/5000 root XYZ + 40 x int16 angles).
    */
   motionBank2: Uint8Array | null;
+  /**
+   * Byte-interleaved Sega System 24 / Model 1 2D Stage Background ROM (mpr-16086.8 + mpr-16087.9, 1 MB).
+   * Contains all 11 authentic 1993 VF1 2D panoramic tilemap/palette/4bpp-tile stage background packs!
+   */
+  stageBgRom: Uint8Array | null;
   /** Authentic 65,536-entry IEEE-754 float32 sin(2*pi*i/65536) LUT from opr14742+14743 */
   tgpSinLut: Float32Array | null;
   /** Raw V60 main CPU ROMs (epr-16080.4 + epr-16081.5) */
@@ -278,6 +283,14 @@ export function loadModel1RomZip(arrayBuffer: ArrayBuffer, archiveName: string):
     polyColorIndices = new Uint16Array(bi.buffer);
   }
 
+  // Decode Sega System 24 / Model 1 2D Stage Background ROM (mpr-16086.8 + mpr-16087.9, 1 MB)
+  let stageBgRom: Uint8Array | null = null;
+  const bgLo = fileMap.get('mpr-16086.8');
+  const bgHi = fileMap.get('mpr-16087.9');
+  if (bgLo && bgHi) {
+    stageBgRom = interleaveBytes16(bgLo, bgHi);
+  }
+
   // Decode AM2 Skeletal Motion Bank 1 (mpr-16088.10 + mpr-16089.11 @ V60 0x100000)
   let motionBank1: Uint8Array | null = null;
   const m1Lo = fileMap.get('mpr-16088.10');
@@ -315,6 +328,7 @@ export function loadModel1RomZip(arrayBuffer: ArrayBuffer, archiveName: string):
     romPaletteRgb555,
     motionBank1,
     motionBank2,
+    stageBgRom,
     tgpSinLut,
     mainCpuRom,
     detectedRoster,

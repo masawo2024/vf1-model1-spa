@@ -403,6 +403,8 @@ export class MoveTestController {
 
   public lastFrameInput: FighterInput = createEmptyInput();
   public isAutoRunning = false;
+  public loopAll = false;
+  public loopCount = 0;
   public activeAutoLabel = '';
   public onStatusChange: (() => void) | null = null;
 
@@ -423,6 +425,8 @@ export class MoveTestController {
     this.queue = [];
     this.activeCase = null;
     this.isAutoRunning = false;
+    this.loopAll = false;
+    this.loopCount = 0;
     this.activeAutoLabel = '';
     this.lastFrameInput = createEmptyInput();
     this.onStatusChange?.();
@@ -432,6 +436,7 @@ export class MoveTestController {
     const tc = this.cases.find((c) => c.id === caseId);
     if (!tc) return;
     this.stopAuto();
+    this.loopAll = false;
     this.queue = [tc];
     this.startNextCase(engine);
   }
@@ -445,15 +450,23 @@ export class MoveTestController {
         r.detail = '';
       }
     }
+    this.loopAll = true;
+    this.loopCount = 1;
     this.queue = [...this.cases];
     this.startNextCase(engine);
   }
 
   private startNextCase(engine: Vf1CombatEngine): void {
-    const next = this.queue.shift() ?? null;
+    let next = this.queue.shift() ?? null;
+    if (!next && this.loopAll && this.cases.length > 0) {
+      this.loopCount++;
+      this.queue = [...this.cases];
+      next = this.queue.shift() ?? null;
+    }
     if (!next) {
       this.activeCase = null;
       this.isAutoRunning = false;
+      this.loopAll = false;
       this.activeAutoLabel = '';
       this.lastFrameInput = createEmptyInput();
       this.onStatusChange?.();
@@ -462,7 +475,9 @@ export class MoveTestController {
 
     this.activeCase = next;
     this.isAutoRunning = true;
-    this.activeAutoLabel = `${next.name} [${next.command}]`;
+    this.activeAutoLabel = this.loopAll
+      ? `[∞ #${this.loopCount}] ${next.name} [${next.command}]`
+      : `${next.name} [${next.command}]`;
     this.steps = next.buildSteps(this.fighterId);
     this.stepIdx = 0;
     this.stepFrame = 0;
@@ -482,6 +497,7 @@ export class MoveTestController {
     engine.abortActiveThrow();
     engine.phase = 'fighting';
     engine.phaseFrame = 60;
+    engine.timerFrames = 30 * 60; // Unlimited time during auto-test!
     engine.hitstopFrames = 0;
     engine.bannerTitle = '';
     engine.bannerSub = '';
@@ -524,7 +540,12 @@ export class MoveTestController {
       return out;
     }
 
-    // Keep P2 alive during multi-hit combo tests so KO doesn't abort the test early!
+    // Unlimited timer + keep both fighters alive during endless auto-test loops!
+    engine.timerFrames = 30 * 60;
+    if (engine.p1.hp < 50) {
+      engine.p1.hp = engine.p1.maxHp;
+      engine.p1.trailHp = engine.p1.maxHp;
+    }
     if (engine.p2.hp < 50) {
       engine.p2.hp = engine.p2.maxHp;
       engine.p2.trailHp = engine.p2.maxHp;

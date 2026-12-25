@@ -116,6 +116,7 @@ class Vf1ViewerApp {
   private moveTester = new MoveTestController();
   private showInputMonitor = true;
   private lastInputHudKey = '';
+  private wasAutoTesting = false;
 
   // Playable 1v1 state (Milestone 3)
   private isPlayMode = true;
@@ -1080,15 +1081,24 @@ class Vf1ViewerApp {
     });
     this.el('btn-mt-run-all').addEventListener('click', () => {
       if (!this.isPlayMode) return;
-      // Automatically switch 2P to Standing Dummy so auto-input tests run cleanly without AI interference!
+      // Automatically switch 2P to Standing Dummy & reveal Virtual Controller so auto-test inputs are mirrored live!
       this.cpuDifficulty = 'dummy';
       this.el<HTMLSelectElement>('play-diff-select').value = 'dummy';
       this.combat.setDifficulty('dummy');
       this.input.setLocal2P(false);
+      if (!this.showTouchPad) {
+        this.showTouchPad = true;
+        this.el<HTMLInputElement>('chk-touch-pad').checked = true;
+        this.el('virtual-pad').classList.add('visible');
+        this.el('btn-vpad-quick-edit').classList.add('visible');
+        this.updatePlayBottomHint();
+      }
       this.moveTester.runAll(this.combat);
     });
     this.el('btn-mt-stop').addEventListener('click', () => {
       this.moveTester.stopAuto();
+      this.input.resetExternalPadState();
+      this.wasAutoTesting = false;
     });
 
     // Fixed 60 Hz VF1 combat simulation tick driven by Model1Viewer
@@ -1101,6 +1111,14 @@ class Vf1ViewerApp {
       const p1In = autoIn ?? manualIn!;
       const p2In =
         this.cpuDifficulty === 'human' && !autoIn ? this.input.sampleP2(!p1FacingRight) : null;
+
+      if (autoIn) {
+        this.input.renderExternalPadState(autoIn, p1FacingRight);
+        this.wasAutoTesting = true;
+      } else if (this.wasAutoTesting) {
+        this.input.resetExternalPadState();
+        this.wasAutoTesting = false;
+      }
 
       this.combat.step(p1In, p2In, rigs.p1, rigs.p2);
       this.moveTester.observeAfterStep(this.combat.p1, manualIn);
@@ -1516,7 +1534,9 @@ class Vf1ViewerApp {
       bgmSel.appendChild(opt);
     }
     if (this.bgm.tracks.length > 0) {
-      this.selectedBgmSlot = this.bgm.tracks[0].slotId;
+      const defStage = STAGE_RINGS.find((r) => r.id === this.stageRingId) ?? STAGE_RINGS[0];
+      const matchTrack = this.bgm.tracks.find((t) => t.slotId === defStage.bgmSlot);
+      this.selectedBgmSlot = matchTrack ? matchTrack.slotId : this.bgm.tracks[0].slotId;
       bgmSel.value = String(this.selectedBgmSlot);
     }
 
@@ -1580,13 +1600,13 @@ class Vf1ViewerApp {
       p1Pal,
       p2Def,
       p2Pal,
-      ringSpec.pair,
+      ringSpec.ringIds,
       this.getPalette('vf1-arcade'),
       false,
       ringSpec.id
     );
 
-    this.combat.setRingBounds(ringSpec.pair !== null);
+    this.combat.setRingBounds(ringSpec.ringIds !== null);
     this.combat.setDifficulty(this.cpuDifficulty);
     if (resetMatch) {
       this.combat.resetMatch(
@@ -1620,7 +1640,7 @@ class Vf1ViewerApp {
       <span class="k">ROM Motions</span><span class="v">${this.motionCatalog?.totalDecoded ?? 0} AM2 Clips (43-ch ROM)</span>
       <span class="k">ROM Audio</span><span class="v">${this.bgm.tracks.length} 68k BGM + ${this.pcmCatalog?.totalSamples ?? 0} MultiPCM</span>
       <span class="k">ROM Tris</span><span class="v">${stats.totalTriangles.toLocaleString()} tris (${stats.partCount} parts)</span>
-      <span class="k">Ring Out</span><span class="v">${ringSpec.pair ? 'Active (8m×8m Edge)' : 'Off (No Ring)'}</span>
+      <span class="k">Ring Out</span><span class="v">${ringSpec.ringIds ? 'Active (8m×8m Edge)' : 'Off (No Ring)'}</span>
     `;
     this.updatePlayBottomHint();
   }
@@ -1715,6 +1735,13 @@ class Vf1ViewerApp {
         this.el<HTMLSelectElement>('play-diff-select').value = 'dummy';
         this.combat.setDifficulty('dummy');
         this.input.setLocal2P(false);
+        if (!this.showTouchPad) {
+          this.showTouchPad = true;
+          this.el<HTMLInputElement>('chk-touch-pad').checked = true;
+          this.el('virtual-pad').classList.add('visible');
+          this.el('btn-vpad-quick-edit').classList.add('visible');
+          this.updatePlayBottomHint();
+        }
         this.moveTester.runSingle(c.id, this.combat);
       });
 
@@ -1759,6 +1786,7 @@ class Vf1ViewerApp {
     const p2Pct = Math.max(0, Math.min(100, (snap.p2.hp / snap.p2.maxHp) * 100));
     const p2Trail = Math.max(0, Math.min(100, (snap.p2.trailHp / snap.p2.maxHp) * 100));
 
+    const isInfTimer = this.moveTester.isAutoRunning;
     const key = [
       p1Pct.toFixed(1),
       p1Trail.toFixed(1),
@@ -1766,7 +1794,7 @@ class Vf1ViewerApp {
       p2Trail.toFixed(1),
       snap.p1.wins,
       snap.p2.wins,
-      snap.timerSec,
+      isInfTimer ? 'INF' : snap.timerSec,
       snap.roundNumber,
       snap.bannerTitle,
       snap.bannerSub,
@@ -1799,8 +1827,8 @@ class Vf1ViewerApp {
 
     this.el('hud-round-label').textContent = `ROUND ${snap.roundNumber}`;
     const timerEl = this.el('hud-timer');
-    timerEl.textContent = String(snap.timerSec).padStart(2, '0');
-    timerEl.classList.toggle('low', snap.timerSec <= 9);
+    timerEl.textContent = isInfTimer ? '∞' : String(snap.timerSec).padStart(2, '0');
+    timerEl.classList.toggle('low', !isInfTimer && snap.timerSec <= 9);
 
     this.el('hud-p1-move').textContent = snap.p1.lastMove;
     this.el('hud-p2-move').textContent = snap.p2.lastMove;
@@ -2018,7 +2046,7 @@ class Vf1ViewerApp {
       p1Pal,
       p2Def,
       p2Pal,
-      ringSpec.pair,
+      ringSpec.ringIds,
       stagePal,
       resetCamera,
       ringSpec.id
@@ -2027,7 +2055,7 @@ class Vf1ViewerApp {
     this.el('arena-kv').innerHTML = `
       <span class="k">1P Fighter</span><span class="v">${p1Def.name} (${stats.p1Triangles.toLocaleString()} tris)</span>
       <span class="k">2P Fighter</span><span class="v">${p2Def ? `${p2Def.name} (${stats.p2Triangles.toLocaleString()} tris)` : 'Solo Mode'}</span>
-      <span class="k">Stage Ring</span><span class="v">${ringSpec.pair ? `${stats.stageTriangles.toLocaleString()} tris (Bank 0)` : 'Disabled'}</span>
+      <span class="k">Stage Ring</span><span class="v">${ringSpec.ringIds ? `${stats.stageTriangles.toLocaleString()} tris (Bank 0 #${ringSpec.ringIds.join('+#')})` : 'Disabled'}</span>
       <span class="k">Total Scene</span><span class="v">${stats.totalTriangles.toLocaleString()} tris (${stats.partCount} ROM parts)</span>
       <span class="k">Hierarchy</span><span class="v">Pelvis → Torso → Head/Arms &amp; Legs</span>
     `;

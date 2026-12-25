@@ -27,6 +27,10 @@ export class Vf1InputController {
     g: false,
     throw: false,
   };
+  // Visual hold timers (frames @ 60Hz) so 1-frame auto-test taps are clearly visible on the Astro City pad
+  private extBtnHold: Record<ActionButton, number> = { p: 0, k: 0, g: 0, throw: 0 };
+  private extDirHoldFrames = 0;
+  private extLastDir = { dx: 0, dy: 0, tag: '' };
 
   // Pause gameplay touch input while user is dragging/resizing virtual pad layout
   private editMode = false;
@@ -335,6 +339,95 @@ export class Vf1InputController {
     this.resetStickVisual();
     this.actionPointers.clear();
     this.recomputeActionButtons();
+  }
+
+  /**
+   * Mirror external/automated FighterInput (e.g. Move & Combo Auto-Test) directly onto the
+   * Astro City 8-Way Joystick & Action Buttons so the user sees every lever tilt & button press live!
+   */
+  public renderExternalPadState(inp: FighterInput, facingRight: boolean): void {
+    const left = facingRight ? inp.back : inp.forward;
+    const right = facingRight ? inp.forward : inp.back;
+    const up = inp.up;
+    const down = inp.down;
+
+    let dx = (right ? 1 : 0) - (left ? 1 : 0);
+    let dy = (down ? 1 : 0) - (up ? 1 : 0);
+    let dirTag = '';
+    if (up && left) dirTag = 'nw';
+    else if (up && right) dirTag = 'ne';
+    else if (down && left) dirTag = 'sw';
+    else if (down && right) dirTag = 'se';
+    else if (up) dirTag = 'n';
+    else if (down) dirTag = 's';
+    else if (left) dirTag = 'w';
+    else if (right) dirTag = 'e';
+
+    if (dirTag) {
+      this.extLastDir = { dx, dy, tag: dirTag };
+      this.extDirHoldFrames = 6;
+    } else if (this.extDirHoldFrames > 0) {
+      this.extDirHoldFrames--;
+      dx = this.extLastDir.dx;
+      dy = this.extLastDir.dy;
+      dirTag = this.extLastDir.tag;
+    }
+
+    const gate = this.stickGateEl;
+    if (gate) {
+      const localRadius = Math.max(24, (gate.offsetWidth || 120) * 0.5);
+      const travel = localRadius * 0.68;
+      const mag = Math.hypot(dx, dy);
+      const localDx = mag > 0 ? (dx / mag) * travel : 0;
+      const localDy = mag > 0 ? (dy / mag) * travel : 0;
+      if (this.stickBallEl) {
+        this.stickBallEl.classList.toggle('active', mag > 0);
+        this.stickBallEl.style.transform =
+          mag > 0
+            ? `translate(calc(-50% + ${localDx.toFixed(1)}px), calc(-50% + ${localDy.toFixed(1)}px))`
+            : 'translate(-50%, -50%)';
+      }
+      if (this.stickShaftEl) {
+        const shaftLen = Math.hypot(localDx, localDy);
+        const shaftDeg = (Math.atan2(localDy, localDx) * 180) / Math.PI;
+        this.stickShaftEl.style.width = `${shaftLen.toFixed(1)}px`;
+        this.stickShaftEl.style.transform = `translateY(-50%) rotate(${shaftDeg.toFixed(1)}deg)`;
+        this.stickShaftEl.style.opacity = shaftLen > 2 ? '1' : '0';
+      }
+      if (this.stickDirDots) {
+        this.stickDirDots.forEach((dot) => {
+          dot.classList.toggle('lit', dirTag !== '' && dot.dataset.stickDir === dirTag);
+        });
+      }
+    }
+
+    const pOn = inp.p || inp.pPressed;
+    const kOn = inp.k || inp.kPressed;
+    const gOn = inp.g || inp.gPressed;
+    const thrOn = inp.throwPressed || (pOn && gOn);
+
+    // 6-frame visual persistence (~100ms) so single-frame auto-inputs flash visibly on the buttons
+    const HOLD = 6;
+    this.extBtnHold.p = pOn ? HOLD : Math.max(0, this.extBtnHold.p - 1);
+    this.extBtnHold.k = kOn ? HOLD : Math.max(0, this.extBtnHold.k - 1);
+    this.extBtnHold.g = gOn ? HOLD : Math.max(0, this.extBtnHold.g - 1);
+    this.extBtnHold.throw = thrOn ? HOLD : Math.max(0, this.extBtnHold.throw - 1);
+
+    for (const el of this.actionButtonsEl) {
+      const name = el.dataset.vbtn as ActionButton;
+      el.classList.toggle('pressed', this.extBtnHold[name] > 0);
+    }
+  }
+
+  /** Clear visual overlay on Virtual Pad when returning from auto-test to manual control. */
+  public resetExternalPadState(): void {
+    this.extBtnHold = { p: 0, k: 0, g: 0, throw: 0 };
+    this.extDirHoldFrames = 0;
+    this.resetStickVisual();
+    for (const el of this.actionButtonsEl) {
+      const name = el.dataset.vbtn as ActionButton;
+      el.classList.toggle('pressed', !!this.activeActions[name]);
+    }
   }
 
   /**

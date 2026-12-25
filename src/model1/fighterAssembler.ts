@@ -33,6 +33,8 @@ export interface HairChainDef {
   stiffness?: number;
   damping?: number;
   inertia?: number;
+  /** Upward-springing hair tuft (e.g. Jeffry's 3x ROM B0#89 dreadlock crest tufts) */
+  springUp?: boolean;
 }
 
 export interface HandMorphDef {
@@ -192,7 +194,7 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     bankIndex: 0,
     baseObjectIndex: 51,
     defaultPaletteId: 'vf1-arcade',
-    description: 'Bank 0 #51–#66 + 辮髪チェーン(#68–#72) — 虎燕拳',
+    description: 'Bank 0 #51–#66 + 辮髪チェーン(#67×5+#72) — 虎燕拳',
     // ROM audit proved Lau's Bank 0 UpperArm #57(+6) & #58(+7) have inverted shoulder-cap Z slant
     // relative to every other fighter (+0.0056 vs -0.004..-0.021). Swapping +6/+7 fixes his deltoid/sleeve!
     partFallback: {
@@ -203,13 +205,14 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     hairChains: [
       {
         attachTo: 'head',
-        anchor: [0, 0.005, -0.185],
-        basePitchX: 0.28,
-        // Authentic ROM 5-link black braid (#67,#68,#70,#71) ending with small yellow tip ribbon (#72);
-        // excludes oversized stray yellow ribbon #69 (13.8cm wide)!
-        objectIds: [67, 68, 70, 71, 72],
-        stiffness: 15,
-        damping: 1.9,
+        // Anchored right at Lau Head #56's hairline root after stripping its rigid 3-ball rear stub (cx < -0.108)
+        // so the ENTIRE braid swings fluidly from the very root (ROM 0x1aa68 uses B0#67 links + small yellow tip #72)!
+        anchor: [0, 0.145, -0.105],
+        basePitchX: 0.34,
+        objectIds: [67, 67, 67, 67, 67, 72],
+        segSpacingScale: 0.86,
+        stiffness: 14,
+        damping: 1.85,
         inertia: 5.2,
       },
     ],
@@ -222,16 +225,20 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     bankIndex: 0,
     baseObjectIndex: 158,
     defaultPaletteId: 'vf1-arcade',
-    description: 'Bank 0 #158–#173 + 後ろ髪(#176–#177) — プロレス',
+    description: 'Bank 0 #158–#173 + 後ろ髪(#176×2+#177) — プロレス',
     hairChains: [
       {
         attachTo: 'head',
-        anchor: [0, 0.01, -0.165],
-        basePitchX: 0.28,
-        objectIds: [176, 177],
-        stiffness: 20,
-        damping: 2.3,
-        inertia: 4.2,
+        // Exact V60 ROM 0x1b1c0 3-link ponytail (#176, #176, #177) anchored right at Wolf Head #163's red hair-tie
+        // after stripping its rigid static brown stub (cx < -0.108 && !isRedBand) so it swings from the very root!
+        anchor: [0, 0.148, -0.106],
+        basePitchX: 0.36,
+        objectIds: [176, 176, 177],
+        segSpacingScale: 0.92,
+        meshScale: 1.05,
+        stiffness: 16,
+        damping: 2.0,
+        inertia: 4.8,
       },
     ],
     handMorphBank1: { rightStart: 374, leftStart: 406, frameCount: 32 },
@@ -243,7 +250,40 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     bankIndex: 0,
     baseObjectIndex: 73,
     defaultPaletteId: 'vf1-arcade',
-    description: 'Bank 0 #73–#88 — 褐色肌・髭・大柄体格・パンクラチオン',
+    description: 'Bank 0 #73–#88 + ドレッド房(#89×3) — 褐色肌・髭・パンクラチオン',
+    // Exact V60 ROM 0x1b262 / 0x1b288 / 0x1b2ae 3-tuft dynamic dreadlock crest (Bank 0 #89 x 3)!
+    hairChains: [
+      {
+        attachTo: 'head',
+        anchor: [0, 0.152, -0.075],
+        basePitchX: 2.05,
+        objectIds: [89],
+        springUp: true,
+        stiffness: 42,
+        damping: 0.84,
+        inertia: 0.4,
+      },
+      {
+        attachTo: 'head',
+        anchor: [0, 0.207, -0.04],
+        basePitchX: 2.48,
+        objectIds: [89],
+        springUp: true,
+        stiffness: 44,
+        damping: 0.84,
+        inertia: 0.4,
+      },
+      {
+        attachTo: 'head',
+        anchor: [0, 0.242, -0.005],
+        basePitchX: 2.86,
+        objectIds: [89],
+        springUp: true,
+        stiffness: 46,
+        damping: 0.84,
+        inertia: 0.4,
+      },
+    ],
     handMorphBank1: { rightStart: 502, leftStart: 534, frameCount: 32 },
     stanceHandOpen: [0.2, 0.2],
   },
@@ -298,17 +338,18 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     bankIndex: 0,
     baseObjectIndex: 121,
     defaultPaletteId: 'vf1-arcade',
-    description: 'Bank 0 #121–#136 + ポニーテール(#137–#141) — マーシャルアーツ',
+    description: 'Bank 0 #121–#136 + ポニーテール(#137–#141×6節) — マーシャルアーツ',
     hairChains: [
       {
         attachTo: 'head',
-        // Anchored directly at Sarah Head #126's ROM blue hair-tie (X=-0.097, Z_up=0.195 -> [0, 0.190, -0.106])
-        // with static fallback tail tris stripped from #126 so the ENTIRE ponytail flexes naturally from its root!
-        anchor: [0, 0.19, -0.106],
-        basePitchX: 0.58,
-        objectIds: [137, 138, 139, 140, 141],
-        segSpacingScale: 0.64,
-        meshScale: 0.86,
+        // Exact V60 ROM 0x1b350 6-link ponytail (#137,#138,#139,#140,#140,#141) anchored at Sarah Head #126's
+        // blue hair-tie ([0, 0.194, -0.112]) with static fallback tail tris stripped from #126!
+        // Restores full authentic 1993 arcade mid-to-lower back ponytail length (~0.45m)!
+        anchor: [0, 0.194, -0.112],
+        basePitchX: 0.62,
+        objectIds: [137, 138, 139, 140, 140, 141],
+        segSpacingScale: 0.85,
+        meshScale: 0.96,
         stiffness: 11.0,
         damping: 0.89,
         inertia: 1.0,
@@ -429,6 +470,7 @@ export interface HairPhysicsLink {
   stiffness: number;
   damping: number;
   inertia: number;
+  springUp: boolean;
 }
 
 export interface HandMorphSlot {
@@ -586,27 +628,40 @@ export function buildFighterRig(
         cols.needsUpdate = true;
       }
     }
-    // Strip static/immobile fallback blonde ponytail triangles (73 tris behind X < -0.115) from Sarah Head #126
-    // while preserving her entire head & blue hair-tie (X ≈ -0.097, Z_up ≈ 0.195), so the articulated Verlet
-    // ponytail (#137..#141) attaches cleanly right at the blue hair-tie with zero stiff upper stub!
-    if (def.id === 'sarah' && bankIdx === 0 && meta.objectIndex === 126) {
+    // Strip static/immobile fallback rear hair stubs baked into Bank 0 heads so articulated Verlet
+    // chains swing cleanly from the hairline root with zero rigid upper half:
+    //   - Sarah Head #126: blonde rear stub (cx < -0.115 && !isBlueTie)
+    //   - Lau   Head #56 : 3-ball rigid black braid stub (cx < -0.108)
+    //   - Wolf  Head #163: rigid brown ponytail stub behind red tie (cx < -0.108 && !isRedTie)
+    const isSarahStub = def.id === 'sarah' && bankIdx === 0 && meta.objectIndex === 126;
+    const isLauStub = def.id === 'lau' && bankIdx === 0 && meta.objectIndex === 56;
+    const isWolfStub = def.id === 'wolf' && bankIdx === 0 && meta.objectIndex === 163;
+    if (isSarahStub || isLauStub || isWolfStub) {
       const geo = decoded.geometry;
       const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
       const normAttr = geo.getAttribute('normal') as THREE.BufferAttribute | undefined;
       const colAttr = geo.getAttribute('color') as THREE.BufferAttribute | undefined;
-      const flagAttr = geo.getAttribute('aFlag') as THREE.BufferAttribute | undefined;
+      const flagAttr = geo.getAttribute('aM1Flags') as THREE.BufferAttribute | undefined;
       if (posAttr && colAttr) {
         const triCount = Math.floor(posAttr.count / 3);
         const keepTris: number[] = [];
         for (let t = 0; t < triCount; t++) {
           const i0 = t * 3;
           const cx = (posAttr.getX(i0) + posAttr.getX(i0 + 1) + posAttr.getX(i0 + 2)) / 3;
-          let isBlueTie = false;
-          for (let k = 0; k < 3; k++) {
-            const idx = i0 + k;
-            if (colAttr.getZ(idx) > 0.7 && colAttr.getX(idx) < 0.65) isBlueTie = true;
+          if (isSarahStub) {
+            let isBlueTie = false;
+            for (let k = 0; k < 3; k++) {
+              const idx = i0 + k;
+              if (colAttr.getZ(idx) > 0.7 && colAttr.getX(idx) < 0.65) isBlueTie = true;
+            }
+            if (cx < -0.115 && !isBlueTie) continue;
+          } else if (isLauStub) {
+            if (cx < -0.108) continue;
+          } else if (isWolfStub) {
+            // Wolf's reddish-brown hair shares high R with his red hair-tie; his red tie sits at cx >= -0.112
+            // while the entire rigid brown ponytail stub sits strictly behind cx < -0.112!
+            if (cx < -0.112) continue;
           }
-          if (cx < -0.115 && !isBlueTie) continue;
           keepTris.push(t);
         }
         if (keepTris.length < triCount) {
@@ -643,7 +698,7 @@ export function buildFighterRig(
           geo.setAttribute('position', new THREE.BufferAttribute(newPos, 3));
           if (newNorm) geo.setAttribute('normal', new THREE.BufferAttribute(newNorm, 3));
           geo.setAttribute('color', new THREE.BufferAttribute(newCol, 3));
-          if (newFlag) geo.setAttribute('aFlag', new THREE.BufferAttribute(newFlag, fSize));
+          if (newFlag) geo.setAttribute('aM1Flags', new THREE.BufferAttribute(newFlag, fSize));
           geo.computeBoundingSphere();
         }
       }
@@ -1014,6 +1069,7 @@ export function buildFighterRig(
           stiffness: rootStiff,
           damping: rootDamp,
           inertia: rootInertia,
+          springUp: chain.springUp ?? false,
         });
         parentNode = linkPivot;
       }
@@ -1350,13 +1406,18 @@ export function stepFighterHairPhysics(rig: FighterRig, dtSec: number): void {
       hl.prevTipWorld.copy(hl.tipWorld);
       hl.tipWorld.add(_vVelW);
 
-      // Gravity (authentic VF1 arcade weight: light ribbon/hair floats slightly longer than heavy belt)
-      const grav = isBelt ? 13.5 : 10.2;
-      hl.tipWorld.y -= grav * dtSq;
+      // Gravity & elastic rest posture (springUp tufts like Jeffry's 3x B0#89 dreadlocks bounce upright!)
+      if (hl.springUp) {
+        hl.tipWorld.y -= 2.2 * dtSq;
+        hl.tipWorld.addScaledVector(_vRestDirW, 48.0 * dtSq);
+      } else {
+        const grav = isBelt ? 13.5 : 10.2;
+        hl.tipWorld.y -= grav * dtSq;
 
-      // Gentle elastic pull toward natural rest silhouette (keeps root tie lifting slightly off the neck!)
-      const restPull = isRoot ? 7.2 : 2.6;
-      hl.tipWorld.addScaledVector(_vRestDirW, restPull * dtSq);
+        // Gentle elastic pull toward natural rest silhouette (keeps root tie lifting slightly off the neck!)
+        const restPull = isRoot ? 7.2 : 2.6;
+        hl.tipWorld.addScaledVector(_vRestDirW, restPull * dtSq);
+      }
     }
 
     // 1) Enforce exact link length from socket
@@ -1374,50 +1435,66 @@ export function stepFighterHairPhysics(rig: FighterRig, dtSec: number): void {
     _tmpParentQuat.invert();
     _vDirLocal.copy(_vDirW).applyQuaternion(_tmpParentQuat).normalize();
 
-    const maxBend = isRoot ? 1.48 : 0.78; // radians from parent's -Y hang axis
-    const cosAng = Math.max(-1, Math.min(1, -_vDirLocal.y));
-    const ang = Math.acos(cosAng);
-    if (ang > maxBend) {
-      const sinM = Math.sin(maxBend);
-      const cosM = Math.cos(maxBend);
-      const horizLen = Math.hypot(_vDirLocal.x, _vDirLocal.z);
-      if (horizLen > 1e-5) {
-        _vDirLocal.set(
-          (_vDirLocal.x / horizLen) * sinM,
-          -cosM,
-          (_vDirLocal.z / horizLen) * sinM
-        );
-      } else {
-        _vDirLocal.set(0, -cosM, -sinM);
+    if (hl.springUp) {
+      // Clamp upward dreadlock tufts tightly around their ROM rest direction (max ±28° elastic bounce)
+      const cosR = Math.max(-1, Math.min(1, _vDirLocal.dot(hl.restDirLocal)));
+      const angR = Math.acos(cosR);
+      const maxTuftBend = 0.48;
+      if (angR > maxTuftBend) {
+        const blend = maxTuftBend / angR;
+        _vDirLocal.lerpVectors(hl.restDirLocal, _vDirLocal, blend).normalize();
+        hl.parentNode.getWorldQuaternion(_qAnchorW);
+        _vDirW.copy(_vDirLocal).applyQuaternion(_qAnchorW).normalize();
+        hl.tipWorld.copy(_vSocketW).addScaledVector(_vDirW, hl.segLen);
       }
-      hl.parentNode.getWorldQuaternion(_qAnchorW);
-      _vDirW.copy(_vDirLocal).applyQuaternion(_qAnchorW).normalize();
-      hl.tipWorld.copy(_vSocketW).addScaledVector(_vDirW, hl.segLen);
+    } else {
+      const maxBend = isRoot ? 1.48 : 0.78; // radians from parent's -Y hang axis
+      const cosAng = Math.max(-1, Math.min(1, -_vDirLocal.y));
+      const ang = Math.acos(cosAng);
+      if (ang > maxBend) {
+        const sinM = Math.sin(maxBend);
+        const cosM = Math.cos(maxBend);
+        const horizLen = Math.hypot(_vDirLocal.x, _vDirLocal.z);
+        if (horizLen > 1e-5) {
+          _vDirLocal.set(
+            (_vDirLocal.x / horizLen) * sinM,
+            -cosM,
+            (_vDirLocal.z / horizLen) * sinM
+          );
+        } else {
+          _vDirLocal.set(0, -cosM, -sinM);
+        }
+        hl.parentNode.getWorldQuaternion(_qAnchorW);
+        _vDirW.copy(_vDirLocal).applyQuaternion(_qAnchorW).normalize();
+        hl.tipWorld.copy(_vSocketW).addScaledVector(_vDirW, hl.segLen);
+      }
     }
 
     // 3) Torso-capsule / Head / Pelvis / Floor collision exclusion (3 PBD relaxation passes — NEVER clips skull or torso!)
-    for (let iter = 0; iter < 3; iter++) {
-      if (!isBelt) {
-        pushOutOfSphere(hl.tipWorld, _vPelvisSphereW, 0.122);
-        pushOutOfSphere(hl.tipWorld, _vTorsoLowSphereW, 0.128);
-        pushOutOfSphere(hl.tipWorld, _vTorsoMidSphereW, 0.132);
-        pushOutOfSphere(hl.tipWorld, _vNeckSphereW, 0.124);
-        pushOutOfSphere(hl.tipWorld, _vHeadSphereW, 0.12);
-      } else {
-        pushOutOfSphere(hl.tipWorld, _vPelvisSphereW, 0.105);
+    if (!hl.springUp) {
+      for (let iter = 0; iter < 3; iter++) {
+        if (!isBelt) {
+          pushOutOfSphere(hl.tipWorld, _vPelvisSphereW, 0.122);
+          pushOutOfSphere(hl.tipWorld, _vTorsoLowSphereW, 0.128);
+          pushOutOfSphere(hl.tipWorld, _vTorsoMidSphereW, 0.132);
+          pushOutOfSphere(hl.tipWorld, _vNeckSphereW, 0.124);
+          pushOutOfSphere(hl.tipWorld, _vHeadSphereW, 0.12);
+        } else {
+          pushOutOfSphere(hl.tipWorld, _vPelvisSphereW, 0.105);
+        }
+        if (hl.tipWorld.y < floorY) {
+          hl.tipWorld.y = floorY;
+        }
+        // Re-enforce exact link length after collision push
+        _vDirW.subVectors(hl.tipWorld, _vSocketW);
+        const len2 = _vDirW.length();
+        if (len2 > 1e-5) {
+          _vDirW.multiplyScalar(1 / len2);
+        } else {
+          _vDirW.copy(_vRestDirW);
+        }
+        hl.tipWorld.copy(_vSocketW).addScaledVector(_vDirW, hl.segLen);
       }
-      if (hl.tipWorld.y < floorY) {
-        hl.tipWorld.y = floorY;
-      }
-      // Re-enforce exact link length after collision push
-      _vDirW.subVectors(hl.tipWorld, _vSocketW);
-      const len2 = _vDirW.length();
-      if (len2 > 1e-5) {
-        _vDirW.multiplyScalar(1 / len2);
-      } else {
-        _vDirW.copy(_vRestDirW);
-      }
-      hl.tipWorld.copy(_vSocketW).addScaledVector(_vDirW, hl.segLen);
     }
 
     // 4) Direct quaternion swing-twist alignment from final collision-free world direction (ZERO gimbal lock!)

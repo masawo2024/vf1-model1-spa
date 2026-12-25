@@ -104,6 +104,7 @@ export class Model1Viewer {
   private p2Rig: FighterRig | null = null;
   private stageGeometries: THREE.BufferGeometry[] = [];
   private stageBackdropMaterials: THREE.Material[] = [];
+  private stageBackdropTextures: THREE.Texture[] = [];
   private stageWireMeshes: THREE.Mesh[] = [];
   private p1Pose: FighterPoseMode = 'stance';
   private p2Pose: FighterPoseMode = 'stance';
@@ -416,7 +417,7 @@ export class Model1Viewer {
     p1Palette: Model1PalettePreset,
     p2Def: FighterBlockDef | null,
     p2Palette: Model1PalettePreset,
-    stageRingIds: [number, number] | null,
+    stageRingIds: number[] | null,
     stagePalette: Model1PalettePreset,
     resetCamera = true,
     stageThemeId: ArcadeStageThemeId = 'akira'
@@ -426,13 +427,14 @@ export class Model1Viewer {
     this.sceneMode = 'arena';
     this.controls.enabled = true;
 
-    // Build authentic 1993 Sega Model 1 3D Stage Background (Sky Dome + Horizon + Landmarks)
+    // Build 100% authentic 1993 Sega Model 1 ROM-decoded 2D panoramic Stage Background (mpr-16086+87)!
     if (stageThemeId !== 'none') {
-      const backdrop = buildArcadeStageBackdrop(stageThemeId);
+      const backdrop = buildArcadeStageBackdrop(stageThemeId, romSet);
       this.arenaGroup.add(backdrop.group);
       this.stageGeometries.push(...backdrop.geometries);
       this.stageBackdropMaterials.push(...backdrop.materials);
-      this.scene.fog = new THREE.Fog(backdrop.fogColor, 44, 125);
+      this.stageBackdropTextures.push(...backdrop.textures);
+      this.scene.fog = null;
     } else {
       this.scene.fog = null;
     }
@@ -442,24 +444,25 @@ export class Model1Viewer {
     this.applyPalette(stagePalette, 'stage');
 
     let stageTriangles = 0;
-    let ringTopY = 0;
 
-    if (stageRingIds) {
+    if (stageRingIds && stageRingIds.length > 0) {
       const bank0 = romSet.polyBanks[0];
       const bankObjs = catalog.byBank[0];
       const stageHolder = new THREE.Group();
-
-      // Stage Ring Floor (#0) sits at Y = 0; align top deck squarely at Y = 0
-      const floorMeta = bankObjs[stageRingIds[0]];
-      if (floorMeta) {
-        ringTopY = floorMeta.maxY;
-      }
+      // Sega Model 1 Bank 0 stage rings (#0..#20) are stored in native Model 1 Y-down space:
+      //   Y = 0.000 is the top fighting deck, Y = +0.500 is the bottom of the 50cm thick pedestal!
+      // Rotating by Rx(PI) aligns the fighting deck cleanly at Three.js Y = 0 with the 50cm pedestal hanging DOWN!
+      stageHolder.rotation.x = Math.PI;
 
       const romColorSrc = {
         polyColorIndices: romSet.polyColorIndices,
         romPaletteRgb555: romSet.romPaletteRgb555,
         useTrueRomColors: true,
       };
+      // Classify thin top floor/decal layers (sizeY < 0.12m) vs thick 50cm base platforms (maxY > 0.25m)
+      // so multi-layer ROM rings (#14+#15+#16 helipad, #11+#12+#13 neon grid, #6+#7+#8 pebbles, #17+#18+#19 slate)
+      // render in crisp depth order with ZERO Z-fighting!
+      let decalOrder = 0;
       for (let si = 0; si < stageRingIds.length; si++) {
         const objId = stageRingIds[si];
         const meta = bankObjs[objId];
@@ -469,13 +472,16 @@ export class Model1Viewer {
         stageTriangles += decoded.emittedTriangles;
 
         const mesh = new THREE.Mesh(decoded.geometry, this.stageMaterial);
-        // Prevent GPU Z-fighting between coplanar inner tile deck (#0/#2/#4/#11, with 0.025mm painter's lift)
-        // and outer stone platform (#1/#3/#5/#12 top face at Y=0)!
-        if (si === 0) {
-          mesh.position.y = 0.004;
-          mesh.renderOrder = 1;
+        const isBasePlatform = meta.maxY > 0.25;
+        if (isBasePlatform) {
+          // Inside Rx(PI) stageHolder, +Y shifts DOWN in world space (-6mm below Y=0)
+          mesh.position.y = 0.006;
+          mesh.renderOrder = 0;
         } else {
-          mesh.position.y = -0.01;
+          // Inside Rx(PI) stageHolder, -Y shifts UP in world space; earlier decals sit highest (e.g. #14 helipad over #15 concrete!)
+          mesh.position.y = -0.004 + decalOrder * 0.0025;
+          mesh.renderOrder = 2 - Math.min(decalOrder, 1);
+          decalOrder++;
         }
         mesh.matrixAutoUpdate = false;
         mesh.updateMatrix();
@@ -490,8 +496,7 @@ export class Model1Viewer {
         this.stageWireMeshes.push(wire);
       }
 
-      // Shift stage so its top deck sits cleanly at Y = 0 and freeze static stage transform
-      stageHolder.position.y = -ringTopY;
+      stageHolder.position.y = 0;
       stageHolder.matrixAutoUpdate = false;
       stageHolder.updateMatrix();
       this.arenaGroup.add(stageHolder);
@@ -694,6 +699,8 @@ export class Model1Viewer {
     this.stageGeometries = [];
     for (const m of this.stageBackdropMaterials) m.dispose();
     this.stageBackdropMaterials = [];
+    for (const t of this.stageBackdropTextures) t.dispose();
+    this.stageBackdropTextures = [];
     this.stageWireMeshes = [];
     this.scene.fog = null;
   }
