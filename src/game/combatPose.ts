@@ -235,8 +235,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     sigPK: { bank: 1, id: 8 },       // k=134   (33f) 燕青連脚 Ensei Spin Kick (P+K)!
     sigKG: { bank: 1, id: 193 },     // k=94    (30f) 燕青脚 Ensei Rising Kick (K+G)!
     somersault: { bank: 2, id: 538 }, // ↖+K   (30f) バック宙蹴り True Backflip Somersault (footY=2.44m)!
-    pppk: { bank: 2, id: 525 },      // V60 chain (37f) Pai P-P-P-K Finisher!
-    pppkLow: { bank: 2, id: 136 },   // V60 @0x50aa (35f) Pai P-P-P-↓+K TRUE Deep Crouching 410° Low Spin Sweep (pelY=0.57m, footY=0.44m)!
+    pppk: { bank: 2, id: 525 },      // V60 chain @0x5428 (37f) Pai P-P-P-K High 360° Spin Kick Finisher!
+    pppkLow: { bank: 2, id: 131 },   // V60 chain @0x5428 (0x0175 = vid 373, 38f) Pai P-P-P-↓+K TRUE Full-Body 360° Low Spin Sweep!
     kk: { bank: 2, id: 449 },        // k=44    (37f) Pai Spin Kick
     throwAtk: { bank: 2, id: 6 },    // Cmd[39] (60f) 背負い投げ Pai Standing Throw!
     throwDef: { bank: 2, id: 7 },    // Paired victim motion (V60 u16@13 = vid 249)
@@ -637,8 +637,6 @@ function selectRomClip(
   loop: boolean;
   useRomY: boolean;
   addRootXZ?: [number, number];
-  /** Smooth upright two-hand grab reach intensity [0..1] for non-Akira throw whiff */
-  twoHandGrabBlend?: number;
   /** Allow ROM rootY < 0 for grounded Ring-Out edge-drop animations (B2#590 / B1#72) */
   allowNegativeRootY?: boolean;
 } {
@@ -758,34 +756,9 @@ function selectRomClip(
       else if (moveId === 'ppbpK') clip = getMotion(catalog, tbl.ppbpK ?? tbl.ppk);
       else if (moveId === 'kk') clip = getMotion(catalog, tbl.kk);
       else if (moveId === 'throw' || moveId === 'throwF' || moveId === 'throwB' || moveId === 'throwBF') {
-        const isAkira = normalizeFighterBaseId(f.fighterId) === 'akira';
-        const reachFrac = Math.min(1, f.moveFrame / totalSimFrames);
-        if (isAkira) {
-          const grabClip = catalog.bank2.get(572) ?? getMotion(catalog, tbl.throwAtk);
-          const reachFrame = reachFrac < 0.5 ? reachFrac * 2 * 9 : (1 - reachFrac) * 2 * 9;
-          return {
-            clip: grabClip,
-            frameFloat: grabClip ? Math.min(grabClip.frameCount - 1, Math.max(0, reachFrame)) : 0,
-            loop: false,
-            useRomY: true,
-          };
-        }
-        // Upright standing two-hand grapple reach & recoil (never crouching down like B1#35!):
-        // Smooth bell curve peaking at 0.30..0.55 of whiff duration with both hands open reaching forward!
-        const idleClip = getMotion(catalog, tbl.idle) ?? b1.get(VF1_BANK1_MOTIONS.idle);
-        const grabBlend =
-          reachFrac < 0.28
-            ? reachFrac / 0.28
-            : reachFrac < 0.54
-              ? 1.0
-              : Math.max(0, 1 - (reachFrac - 0.54) / 0.46);
-        return {
-          clip: idleClip,
-          frameFloat: 0,
-          loop: false,
-          useRomY: true,
-          twoHandGrabBlend: grabBlend,
-        };
+        // Authentic 1993 VF1 V60 ROM (0x2ab5d): VF1 has NO separate throw-whiff clip in Bank 1/2;
+        // out-of-range P+G falls through to normal Standing Punch (k=4) in combatEngine!
+        clip = getMotion(catalog, tbl.p1) ?? b1.get(VF1_BANK1_MOTIONS.p1);
       }
       else if (moveId === 'pounce') clip = getMotion(catalog, tbl.pounce) ?? b1.get(15);
       else if (moveId === 'lowDown') clip = getMotion(catalog, tbl.lowDown ?? tbl.cp);
@@ -1062,26 +1035,6 @@ export function applyCombatRigPose(
   if (sel.addRootXZ) {
     _romSample[0] += sel.addRootXZ[0];
     _romSample[2] += sel.addRootXZ[1];
-  }
-  if (sel.twoHandGrabBlend && sel.twoHandGrabBlend > 0.001) {
-    // Upright standing two-hand grab reach: raise & extend BOTH arms straight forward at chest/shoulder
-    // height (y ≈ 1.24m, z ≈ +0.62m, x ≈ ±0.16m) with open grabbing hands and zero crouching!
-    const t = sel.twoHandGrabBlend;
-    const lerp = (a: number, b: number) => a + (b - a) * t;
-    // Upright torso facing squarely forward toward opponent (pelvis stays upright at ~0.91m!)
-    _romSample[6] = lerp(_romSample[6], 0.08);
-    _romSample[7] = lerp(_romSample[7], Math.PI * 0.5);
-    _romSample[8] = lerp(_romSample[8], 0.0);
-    // Right arm (ArmA: ch12..18) & Left arm (ArmB: ch19..25) — in Model 1 XZY rig space,
-    // ch14/ch21 ≈ -0.15 lifts arm horizontally forward, ch13/ch20 aims both arms squarely forward (+Z)!
-    _romSample[12] = lerp(_romSample[12], 0.0);
-    _romSample[13] = lerp(_romSample[13], -0.20);
-    _romSample[14] = lerp(_romSample[14], -0.08);
-    _romSample[15] = lerp(_romSample[15], -0.25);
-    _romSample[19] = lerp(_romSample[19], 0.0);
-    _romSample[20] = lerp(_romSample[20], 0.20);
-    _romSample[21] = lerp(_romSample[21], -0.08);
-    _romSample[22] = lerp(_romSample[22], -0.25);
   }
 
   const isSyncThrow = f.state === 'throw_exec' || f.state === 'thrown';

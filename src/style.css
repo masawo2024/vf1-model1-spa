@@ -655,7 +655,7 @@ input[type='range'] {
   left: 14px;
   right: 14px;
   display: grid;
-  grid-template-columns: 1fr 94px 1fr;
+  grid-template-columns: 1fr 108px 1fr;
   align-items: start;
   gap: 8px;
 }
@@ -664,7 +664,7 @@ input[type='range'] {
   display: flex;
   flex-direction: column;
   gap: 0;
-  padding-top: 13px;
+  padding-top: 15px;
 }
 
 .vf-side.p2 {
@@ -821,48 +821,55 @@ input[type='range'] {
 
 .vf-time-tag {
   display: inline-block;
-  width: 72px;
+  width: 78px;
   text-align: center;
   padding: 0 4px;
   background: linear-gradient(180deg, #dc2626 0%, #991b1b 100%);
   border: 1.5px solid #1e3a8a;
   border-bottom: none;
   color: #ffffff;
-  font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-family: 'Impact', 'Arial Narrow', 'Roboto Condensed', var(--font-mono), sans-serif;
+  font-size: 11px;
   font-weight: 900;
-  line-height: 13px;
-  letter-spacing: 0.16em;
+  line-height: 14px;
+  letter-spacing: 0.14em;
   text-shadow: 1px 1px 0 #000;
 }
 
 .vf-timer-box {
   width: 100%;
+  min-height: 46px;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(180deg, #001870 0%, #000c3e 100%);
+  background: linear-gradient(180deg, #001878 0%, #000b3b 100%);
   border: 2px solid #2563eb;
   border-radius: 0;
-  padding: 3px 4px 4px;
-  box-shadow: 0 0 0 1px #020617, 0 4px 12px rgba(0, 0, 0, 0.78);
+  padding: 1px 4px 2px;
+  box-shadow: 0 0 0 1px #020617, 0 4px 12px rgba(0, 0, 0, 0.8);
 }
 
+/* Authentic 1993 VF1 Arcade Bold Condensed Pure-Yellow Timer Digits (28"56) */
 .vf-timer {
   display: inline-flex;
   align-items: flex-start;
   justify-content: center;
-  font-family: var(--font-mono);
+  font-family: 'Impact', 'Arial Black', 'Arial Narrow', 'Haettenschweiler', sans-serif;
   font-weight: 900;
-  line-height: 1;
-  color: #fde047;
-  text-shadow: 1px 2px 0 #000;
+  line-height: 0.92;
+  color: #ffff00;
+  text-shadow:
+    2px 2px 0 #000,
+    -1px -1px 0 #000,
+    1px -1px 0 #000,
+    -1px 1px 0 #000;
   font-variant-numeric: tabular-nums;
+  transform: scaleX(0.94);
 }
 
 .vf-timer-sec {
-  font-size: 29px;
-  letter-spacing: -0.04em;
+  font-size: 40px;
+  letter-spacing: -0.02em;
 }
 
 .vf-timer-cs-wrap {
@@ -870,25 +877,26 @@ input[type='range'] {
   flex-direction: column;
   align-items: flex-start;
   margin-left: 2px;
-  line-height: 0.95;
+  margin-top: 1px;
+  line-height: 0.88;
 }
 
 .vf-timer-quote {
-  font-size: 11px;
+  font-size: 15px;
   font-weight: 900;
-  color: #fde047;
+  color: #ffff00;
 }
 
 .vf-timer-cs {
-  font-size: 13px;
+  font-size: 19px;
   font-weight: 900;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.01em;
 }
 
 .vf-timer.low,
 .vf-timer.low .vf-timer-quote {
-  color: #ff5555;
-  text-shadow: 1px 2px 0 #000, 0 0 8px rgba(248, 113, 113, 0.7);
+  color: #ff3b30;
+  text-shadow: 2px 2px 0 #000, 0 0 8px rgba(255, 59, 48, 0.75);
 }
 
 .vf-round-label {
@@ -1648,7 +1656,7 @@ input[type='range'] {
 
 @media (max-width: 820px) {
   .vf-topbar {
-    grid-template-columns: 1fr 74px 1fr;
+    grid-template-columns: 1fr 84px 1fr;
     gap: 5px;
     left: 6px;
     right: 6px;
@@ -1656,7 +1664,7 @@ input[type='range'] {
   }
 
   .vf-side {
-    padding-top: 11px;
+    padding-top: 12px;
   }
 
   .vf-name-row {
@@ -1681,17 +1689,25 @@ input[type='range'] {
   }
 
   .vf-time-tag {
-    width: 58px;
-    font-size: 8.5px;
-    line-height: 11px;
+    width: 62px;
+    font-size: 9px;
+    line-height: 12px;
+  }
+
+  .vf-timer-box {
+    min-height: 35px;
   }
 
   .vf-timer-sec {
-    font-size: 22px;
+    font-size: 30px;
+  }
+
+  .vf-timer-quote {
+    font-size: 12px;
   }
 
   .vf-timer-cs {
-    font-size: 10.5px;
+    font-size: 14.5px;
   }
 
   .vf-replay-badge {

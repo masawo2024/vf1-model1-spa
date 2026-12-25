@@ -521,9 +521,9 @@ export class Vf1CombatEngine {
     }
 
     if (this.phase === 'replay') {
-      // Allow player to skip Instant Replay cleanly after 22 frames (0.36s) via any action button!
+      // Allow player to skip Instant Replay cleanly after 18 frames (0.30s) via any action button!
       const skipPressed =
-        this.phaseFrame >= 22 &&
+        this.phaseFrame >= 18 &&
         (p1Input.pPressed ||
           p1Input.kPressed ||
           p1Input.gPressed ||
@@ -534,8 +534,10 @@ export class Vf1CombatEngine {
               p2HumanInput.gPressed ||
               p2HumanInput.throwPressed)));
 
-      const maxSubTicks = Math.max(0, (this.replayClip.length - 1) * 2) + 18;
-      if (skipPressed || this.replaySubTick >= maxSubTicks) {
+      // Authentic 1993 VF1 Arcade Instant Replay plays at 1.0x normal speed (NOT slow-motion!),
+      // followed by a brief 16-frame hold on the final frame before cutting to the Winner's Victory Pose!
+      const maxTicks = Math.max(0, this.replayClip.length - 1) + 16;
+      if (skipPressed || this.replaySubTick >= maxTicks) {
         this.replayDone = true;
         this.phase = 'round_end';
         this.phaseFrame = 86;
@@ -670,7 +672,15 @@ export class Vf1CombatEngine {
 
     // Step fighter state machines & movement
     this.stepFighter(this.p1, this.p2, p1Input);
+    if (this.activeThrow) {
+      this.recordReplayFrame();
+      return;
+    }
     this.stepFighter(this.p2, this.p1, p2Input);
+    if (this.activeThrow) {
+      this.recordReplayFrame();
+      return;
+    }
 
     // Pushbox separation & ring boundaries
     this.resolveBodyCollision();
@@ -722,6 +732,7 @@ export class Vf1CombatEngine {
   }
 
   private stepFighter(f: FighterState, opp: FighterState, inp: FighterInput): void {
+    if (f.state === 'throw_exec' || f.state === 'thrown') return;
     f.stateFrame++;
 
     // Update short directional motion history for ←→+P+G and Wolf's ←↙↓↘→+P Giant Swing!
@@ -857,8 +868,8 @@ export class Vf1CombatEngine {
       f.vz *= 0.92;
       if (inp.throwPressed) {
         const tm = this.resolveThrowMove(f.fighterId, f.slot, inp, false);
-        if (tm) {
-          this.startAttack(f, tm);
+        if (tm && this.canThrowOpponent(f, opp)) {
+          this.startSynchronizedThrow(f, opp, tm);
           return;
         }
       }
@@ -922,8 +933,8 @@ export class Vf1CombatEngine {
       if (isBasicChordCancelable) {
         const cancelThrow =
           f.moveFrame <= 6 ? this.resolveThrowMove(f.fighterId, f.slot, inp, true) : null;
-        if (cancelThrow) {
-          this.startAttack(f, cancelThrow);
+        if (cancelThrow && this.canThrowOpponent(f, opp)) {
+          this.startSynchronizedThrow(f, opp, cancelThrow);
           return;
         }
         if (f.moveFrame <= 4 && (inp.pkPressed || (inp.p && inp.k))) {
@@ -972,12 +983,20 @@ export class Vf1CombatEngine {
     }
 
     // === FREE NEUTRAL / WALK / CROUCH / GUARD STATES ===
-    // 0. Check Throw & Command Throws BEFORE down attack / strikes so P+G or Wolf's ←↙↓↘→+P never misfires!
-    // Authentic V60 ROM rule (0x1b820): All fighters EXCEPT Akira have neutral P+G throw;
-    // directional command throws (→+P+G, ←+P+G, ←→+P+G, and Wolf's ←↙↓↘→+P Giant Swing!) take priority!
+    // 0. Authentic 1993 VF1 NEC V60 ROM Throw Handler (epr-16080+81 @ 0x2ab5d..0x2abf0, range 1.15m):
+    //    - If opponent is within throw range & standing/grounded -> launch synchronized 0x11 ROM throw immediately!
+    //    - If out of range / crouching / airborne (or Akira neutral P+G where Cmd[39] = 0xFFFF):
+    //      VF1 ROM has NO separate throw-whiff animation — falls straight through to normal Standing Punch (P)!
     const throwMove = this.resolveThrowMove(f.fighterId, f.slot, inp, false);
     if (throwMove) {
-      this.startAttack(f, throwMove);
+      if (this.canThrowOpponent(f, opp)) {
+        this.startSynchronizedThrow(f, opp, throwMove);
+        return;
+      }
+      // Out of throw range / unthrowable: authentic 1993 VF1 falls through to normal P strike!
+      if (inp.forward) this.startAttack(f, 'fp');
+      else if (inp.back) this.startAttack(f, 'bp');
+      else this.startAttack(f, 'p1');
       return;
     }
 
@@ -1210,6 +1229,28 @@ export class Vf1CombatEngine {
       f.vx *= 0.82;
       f.vz *= 0.82;
     }
+  }
+
+  /**
+   * Authentic 1993 VF1 V60 Throw Range & Target Check (0x2ab5d..0x2abf0, IEEE-754 1.15f):
+   * Opponent must be grounded, standing (not crouching/downed/thrown), and within grapple range.
+   */
+  private canThrowOpponent(att: FighterState, def: FighterState): boolean {
+    if (this.activeThrow) return false;
+    if (
+      def.y > 0.25 ||
+      def.state === 'knockdown' ||
+      def.state === 'ko' ||
+      def.state === 'ringout' ||
+      def.state === 'thrown' ||
+      def.state === 'throw_exec' ||
+      def.state === 'crouch' ||
+      def.state === 'guard_low' ||
+      (def.state === 'attack' && (def.moveId === 'cp' || def.moveId === 'ck'))
+    ) {
+      return false;
+    }
+    return Math.hypot(def.x - att.x, def.z - att.z) <= 1.24;
   }
 
   /**
@@ -1501,7 +1542,7 @@ export class Vf1CombatEngine {
         this.calloutP2 = calloutTxt;
         this.calloutTimerP2 = 55;
       }
-      this.hitstopFrames = isAkira2Hit ? 3 : spec.hitstop;
+      this.hitstopFrames = 0;
       this.cameraShake = 0.12;
       if (def.hp <= 0) {
         this.triggerKo(att, def);
@@ -1701,7 +1742,7 @@ export class Vf1CombatEngine {
       def.vx = pushDirX * spec.blockPush;
       def.vz = pushDirZ * spec.blockPush;
       def.stunFrames = spec.blockstun;
-      this.hitstopFrames = Math.max(3, Math.floor(spec.hitstop * 0.7));
+      this.hitstopFrames = 0;
       this.cameraShake = Math.max(this.cameraShake, 0.025);
       this.sparkQueue.push({
         x: _limbPos.x,
@@ -1745,19 +1786,11 @@ export class Vf1CombatEngine {
       }
     }
 
-    // Keep mid-chain combo hits (e.g. Pai/Lau/Sarah/Kage/Dural p3 right before PPPK!) ultra-snappy (2f hitstop)
-    // so there is ZERO stutter/pause right before the final combo kick!
-    const isMidChainComboHit =
-      (att.moveId === 'p3' &&
-        getFighterComboNext(att.fighterId, 'p3', 'k', { down: false, back: false }) !== null) ||
-      (att.moveId === 'fk' && att.bufferedChain === 'kk') ||
-      att.moveId === 'p1' ||
-      att.moveId === 'p2' ||
-      att.moveId === 'ppbp';
-    this.hitstopFrames = isMidChainComboHit ? 2 : spec.hitstop + (isCounter ? 2 : 0);
+    // Authentic 1993 VF1 flows continuously with ZERO hitstop freeze frames!
+    this.hitstopFrames = 0;
     this.cameraShake = Math.max(
       this.cameraShake,
-      !isMidChainComboHit && (spec.sfxHeavy || isCounter) ? 0.095 : 0.04
+      spec.sfxHeavy || isCounter ? 0.085 : 0.035
     );
 
     this.sparkQueue.push({
@@ -2276,24 +2309,21 @@ export class Vf1CombatEngine {
 
   /**
    * Returns the active render frame for Model1Viewer — during `phase === 'replay'`
-   * streams zero-GC 0.5× interpolated slow-motion replay snapshots!
+   * streams zero-GC 1.0x normal-speed arcade replay snapshots!
    */
   public getRenderFrame(): CombatRenderFrame {
     if (this.phase === 'replay' && this.replayClip.length > 0) {
       const last = this.replayClip.length - 1;
-      const idxA = Math.min(last, Math.floor(this.replaySubTick / 2));
-      const idxB = Math.min(last, idxA + 1);
-      const frac = idxA < last ? (this.replaySubTick & 1) * 0.5 : 0;
-      const fA = this.replayClip[idxA];
-      const fB = this.replayClip[idxB];
-      this.applyReplaySnap(this.replayP1, this.p1, fA.p1, fB.p1, frac);
-      this.applyReplaySnap(this.replayP2, this.p2, fA.p2, fB.p2, frac);
+      const idx = Math.min(last, this.replaySubTick);
+      const frame = this.replayClip[idx];
+      this.applyReplaySnap(this.replayP1, this.p1, frame.p1, frame.p1, 0);
+      this.applyReplaySnap(this.replayP2, this.p2, frame.p2, frame.p2, 0);
       return {
         p1: this.replayP1,
         p2: this.replayP2,
         phase: 'replay',
-        cameraShake: fA.cameraShake * 0.5,
-        replayProgress: last > 0 ? Math.min(1, (this.replaySubTick * 0.5) / last) : 1,
+        cameraShake: frame.cameraShake * 0.5,
+        replayProgress: last > 0 ? Math.min(1, idx / last) : 1,
         replayWinnerSlot: this.roundWinnerSlot,
       };
     }

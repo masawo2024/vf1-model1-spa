@@ -806,8 +806,12 @@ export class MoveTestController {
         }
       }
       if (p1.state === 'throw_exec') {
+        const slot = p1.activeThrowSlot ?? 'throw';
         this.observedThrowExec = true;
-        this.observedThrowSlot = p1.activeThrowSlot ?? 'throw';
+        this.observedThrowSlot = slot;
+        if (this.observedSeq[this.observedSeq.length - 1] !== slot) {
+          this.observedSeq.push(slot);
+        }
       }
       if (p2?.downHitTaken || (this.activeCase.expectDownHit && p1.moveHitCount > 0)) {
         this.observedDownHit = true;

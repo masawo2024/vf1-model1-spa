@@ -95,6 +95,7 @@ export class SegaModel1BgmPlayer {
 
   private ctx: AudioContext | null = null;
   private bgmGain: GainNode | null = null;
+  private bgmLowShelf: BiquadFilterNode | null = null;
   private bgmComp: DynamicsCompressorNode | null = null;
   private volume = 0.55;
   private enabled = true;
@@ -418,23 +419,35 @@ export class SegaModel1BgmPlayer {
     if (this.ctx !== ctx) {
       this.bufferCache.clear();
       this.bgmGain = null;
+      this.bgmLowShelf = null;
       this.bgmComp = null;
     }
     this.ctx = ctx;
     if (!this.bgmGain) {
       this.bgmGain = ctx.createGain();
       this.bgmGain.gain.value = this.volume;
+      // Authentic 1993 Sega Model 1 cabinet warm low-end presence (kick & bass body!) +
+      // transient-preserving mastering limiter (12ms attack so kick/snare punch never gets ducked by synth chords!)
+      let tail: AudioNode = this.bgmGain;
+      if (typeof ctx.createBiquadFilter === 'function') {
+        this.bgmLowShelf = ctx.createBiquadFilter();
+        this.bgmLowShelf.type = 'lowshelf';
+        this.bgmLowShelf.frequency.value = 145;
+        this.bgmLowShelf.gain.value = 4.5;
+        tail.connect(this.bgmLowShelf);
+        tail = this.bgmLowShelf;
+      }
       if (typeof ctx.createDynamicsCompressor === 'function') {
         this.bgmComp = ctx.createDynamicsCompressor();
-        this.bgmComp.threshold.value = -10;
-        this.bgmComp.knee.value = 14;
-        this.bgmComp.ratio.value = 3;
-        this.bgmComp.attack.value = 0.004;
-        this.bgmComp.release.value = 0.1;
-        this.bgmGain.connect(this.bgmComp);
+        this.bgmComp.threshold.value = -4.5;
+        this.bgmComp.knee.value = 8;
+        this.bgmComp.ratio.value = 2.5;
+        this.bgmComp.attack.value = 0.012;
+        this.bgmComp.release.value = 0.09;
+        tail.connect(this.bgmComp);
         this.bgmComp.connect(ctx.destination);
       } else {
-        this.bgmGain.connect(ctx.destination);
+        tail.connect(ctx.destination);
       }
     } else {
       this.bgmGain.gain.setValueAtTime(this.volume, ctx.currentTime);
@@ -590,8 +603,8 @@ export class SegaModel1BgmPlayer {
     const fnsHi = b1 & 0x0f;
     const rate = Math.max(0.15, Math.min(8.0, Math.pow(2, octSigned) * (1 + fnsHi / 16)));
     const pan = b0 === 0x80 ? this.chPan[ch] : decodeMultiPcmPan(b0);
-    // Hardware gate duration (b2 ticks at ~60Hz/40Hz) — keep snappy hi-hats tight & crashes ringing!
-    const gateSec = Math.max(0.08, b2 * 0.042);
+    // Hardware gate duration: preserve natural kick/snare/tom punch & cymbal decay while keeping tight hi-hats crisp!
+    const gateSec = Math.max(0.14, b2 * 0.068);
 
     return { sampleIdx, rate, pan, gateSec };
   }
@@ -600,14 +613,18 @@ export class SegaModel1BgmPlayer {
    * Exact Yamaha YMW-258-F (MultiPCM) TL volume calculation (`@0x07e0` + `@0x0af0..0x0b10`):
    *   velLut = rom[0x4efc + vel], effCh = (chVol255 * masterVol255) >> 8,
    *   TL = (~((velLut * effCh) >> 8) & 0xff) >> 1  (0..127 @ 0.375 dB / step!)
+   * Balanced for authentic 1993 Model 1 arcade soundboard punch: strong Drums (ch15) & Bass (ch0 / tr>=+36)
+   * sitting solidly beneath the bright melodic leads without being masked!
    */
   public computeHardwareGain(ch: number, velLut: number, isDrum: boolean): number {
     const effCh = (this.chVol255[ch] * this.masterVol255) >> 8;
     const prod = (velLut * effCh) >> 8;
     const tl = ((~prod) & 0xff) >> 1; // 0..127
     const lin = Math.pow(10, (-0.375 * tl) / 20);
-    // Slight headroom scaling so 7 melodic + drum channels sum cleanly without compressor pumping
-    return lin * (isDrum ? 0.56 : 0.44);
+    const isBass = !isDrum && (ch === 0 || this.chTranspose[ch] >= 36);
+    if (isDrum) return lin * 0.92;
+    if (isBass) return lin * 0.74;
+    return lin * 0.37;
   }
 
   private dispatchEvent(ev: BgmEvent, when: number): void {

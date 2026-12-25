@@ -127,6 +127,8 @@ export class Model1Viewer {
   private camAxisSide = 1;
   private stageVerticalOffsetPct = 0;
   private wasReplay = false;
+  private wasVictoryCam = false;
+  private victoryCamTime = 0;
   private replayBaseYaw = 0;
   private replayOrbitDir = 1;
   private _camWp1 = new THREE.Vector3();
@@ -1036,6 +1038,7 @@ export class Model1Viewer {
       // Hard-cuts to a dramatic reverse/diagonal low-angle close-up sweeping smoothly around the finishing blow / Ring Out!
       if (!this.wasReplay) {
         this.wasReplay = true;
+        this.wasVictoryCam = false;
         this.replayOrbitDir = -this.replayOrbitDir;
         const broadcastYaw = Math.atan2(perpX, perpZ);
         // Cut to the opposite/diagonal hero angle (~135 deg from broadcast camera)
@@ -1070,17 +1073,44 @@ export class Model1Viewer {
         this.wasReplay = false;
         hardCut = true;
       }
-      if (phase === 'match_end') {
-        // Dramatic victory orbit around winner!
-        const winner = p1.wins >= p2.wins ? p1 : p2;
-        const orbAngle = this.animTimeSec * 0.55;
-        this.camDesiredLook.set(winner.x, 1.05, winner.z);
+      // Authentic 1993 Sega Model 1 VF1 Victory Pose Close-Up Camera (BOTH on Round Win & Match Win!):
+      // Cuts directly to a tight front-3/4 low-angle hero close-up right in front of the winner's face & pose,
+      // gently sweeping across their front (~1.78m..2.05m close framing, NEVER spinning behind their back!)
+      const victoryWinner =
+        phase === 'match_end'
+          ? p1.wins >= p2.wins
+            ? p1
+            : p2
+          : phase === 'round_end' && (p1.state === 'victory' || p2.state === 'victory')
+            ? p1.state === 'victory'
+              ? p1
+              : p2
+            : null;
+      if (victoryWinner) {
+        if (!this.wasVictoryCam) {
+          this.wasVictoryCam = true;
+          this.victoryCamTime = 0;
+          hardCut = true;
+        } else {
+          this.victoryCamTime += dtSec;
+        }
+        // Smooth gentle front-hemisphere sweep across the winner's facing direction (facingYaw - 0.42 -> +0.46 rad)
+        const sweepT = Math.min(1, this.victoryCamTime / 3.4);
+        const smoothT = sweepT * sweepT * (3 - 2 * sweepT);
+        const camYaw = victoryWinner.facingYaw - 0.42 + smoothT * 0.88;
+        const closeDist = (1.78 + smoothT * 0.24) * Math.max(1.0, 1.25 / Math.max(0.65, this.camera.aspect));
+        const camH = 1.16 + smoothT * 0.14;
+        this.camDesiredLook.set(victoryWinner.x, 1.18, victoryWinner.z);
         this.camDesiredPos.set(
-          winner.x + Math.sin(orbAngle) * 2.85,
-          1.55,
-          winner.z + Math.cos(orbAngle) * 2.85
+          victoryWinner.x + Math.sin(camYaw) * closeDist,
+          camH,
+          victoryWinner.z + Math.cos(camYaw) * closeDist
         );
       } else {
+        if (this.wasVictoryCam) {
+          this.wasVictoryCam = false;
+          hardCut = true;
+        }
         // Slight subtle Model 1 broadcast lead angle
         const sideBias = 0.14 * this.camAxisSide;
         this.camDesiredLook.set(midX, midY, midZ);

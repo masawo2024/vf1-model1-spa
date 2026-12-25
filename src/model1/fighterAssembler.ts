@@ -420,12 +420,12 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     bankIndex: 0,
     baseObjectIndex: 365,
     defaultPaletteId: 'vf1-arcade',
-    description: 'Bank 0 #365–#382 — 2P ピンク＆イエロー衣装 + 帽子(#210) + 髪飾り房',
-    // Bank 0 2P Pai has inserted hat (#368) and bare head (#378), so map parts 3..15 cleanly!
+    description: 'Bank 0 #365–#382 — 2P ピンク＆イエロー衣装 + 2P帽子(#368) + 髪飾り房',
+    // Bank 0 2P Pai has real 2P hat (#368, 1.0x scale) and bare 2P head (#378, 0.1x scale -> auto 10x in buildMeshHolder!)
     partFallback: {
       3: { bank: 0, obj: 369 },
       4: { bank: 0, obj: 370 },
-      5: { bank: 0, obj: 371 },
+      5: { bank: 0, obj: 378 },
       6: { bank: 0, obj: 372 },
       7: { bank: 0, obj: 373 },
       8: { bank: 0, obj: 374 },
@@ -438,10 +438,11 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
       15: { bank: 0, obj: 382 },
     },
     headProp: {
-      objectId: 210,
+      // Bank 0 #368 is Pai's real 2P-colored Chinese cap stored at full 1.0x scale in ROM!
+      objectId: 368,
       pos: [0, 0.172, -0.006],
       rot: [Math.PI - 0.04, 0, 0],
-      scale: 10.0,
+      scale: 1.0,
     },
     hairChains: [
       {
@@ -587,10 +588,11 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
       15: { bank: 0, obj: 351 },
     },
     headProp: {
+      // Bank 0 #337 (Kage 2P metal headband) is stored at 0.1x scale in ROM (10.00x ratio vs 1P #107 -> 8.5)!
       objectId: 337,
       pos: [0, 0.16, 0.108],
       rot: [Math.PI, 0, 0],
-      scale: 0.85,
+      scale: 8.5,
     },
     hairChains: [
       {
@@ -853,10 +855,39 @@ export function buildFighterRig(
     posY = 0,
     posZ = 0,
     countStats = true,
-    forceChrome = false
+    forceChrome = false,
+    vertexScale = 1.0
   ): THREE.Group => {
     const partBank = romSet.polyBanks[bankIdx];
     const decoded = decodeModel1Object(partBank, meta, palette, romColorSrc);
+    if (vertexScale !== 1.0) {
+      const posAttr = decoded.geometry.getAttribute('position') as THREE.BufferAttribute;
+      if (posAttr) {
+        for (let i = 0; i < posAttr.count; i++) {
+          posAttr.setXYZ(
+            i,
+            posAttr.getX(i) * vertexScale,
+            posAttr.getY(i) * vertexScale,
+            posAttr.getZ(i) * vertexScale
+          );
+        }
+        posAttr.needsUpdate = true;
+        decoded.geometry.computeBoundingBox();
+        decoded.geometry.computeBoundingSphere();
+      }
+      const nPosAttr = decoded.normalLines.getAttribute('position') as THREE.BufferAttribute;
+      if (nPosAttr) {
+        for (let i = 0; i < nPosAttr.count; i++) {
+          nPosAttr.setXYZ(
+            i,
+            nPosAttr.getX(i) * vertexScale,
+            nPosAttr.getY(i) * vertexScale,
+            nPosAttr.getZ(i) * vertexScale
+          );
+        }
+        nPosAttr.needsUpdate = true;
+      }
+    }
     if (forceChrome) {
       const flags = decoded.geometry.getAttribute('aM1Flags') as THREE.BufferAttribute;
       const cols = decoded.geometry.getAttribute('color') as THREE.BufferAttribute;
@@ -1004,6 +1035,11 @@ export function buildFighterRig(
   ): PolyObjectMeta | null => {
     const entry = getPart(offset);
     if (!entry) return null;
+    // PROVED FROM BANK 0 ROM: All 7 non-Akira 2P heads (#378 Pai, #388 Lau, #275 Wolf, #307 Jeffry,
+    // #347 Kage, #323 Sarah, #291 Jacky) are stored at exact 0.1x scale (maxDim ~ 0.028..0.042m vs 0.28..0.42m)!
+    // Scale vertices by 10.0x BEFORE stub-stripping so every 2P head matches 1P proportion to 0.001m!
+    const maxDim = Math.max(entry.meta.sizeX, entry.meta.sizeY, entry.meta.sizeZ);
+    const vScale = offset === 5 && maxDim > 0 && maxDim < 0.08 ? 10.0 : 1.0;
     const holder = buildMeshHolder(
       entry.bankIdx,
       entry.meta,
@@ -1014,7 +1050,8 @@ export function buildFighterRig(
       posY,
       posZ,
       true,
-      false
+      false,
+      vScale
     );
     parent.add(holder);
     return entry.meta;

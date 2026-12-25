@@ -1131,7 +1131,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     pk: [30, 7, 11, 0],
     ppk: [28, 7, 11, 0],
     pppk: [37, 8, 14, 0],    // B2#525 sweeps wide at f9..12 (18..24@60Hz)!
-    pppkLow: [35, 9, 14, 0], // B2#136 deep crouching 360° sweep peaks f10..13!
+    pppkLow: [38, 8, 15, 0], // B2#131 V60 chain (0x0175) full-body 360° low spin sweep peaks f9..14!
     bp: [20, 4, 9, 0],       // B1#4 燕青裏掌
     bk: [30, 6, 11, 0],      // B1#198 高蹴腿
     dfP: [24, 5, 11, 0],     // B2#317 燕青崩拳
