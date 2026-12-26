@@ -243,18 +243,19 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     ppk: { bank: 2, id: 132 },       // V60 chain (28f) Pai P-P-K!
     cp: { bank: 2, id: 355 },        // k=26  (13f) Pai Low Punch
     ck: { bank: 2, id: 374 },        // k=28  (24f) Pai Low Sweep
-    bp: { bank: 1, id: 4 },          // k=23    (20f) 燕青裏掌 Ensei Back Palm (true strike, distinct from lowDown B2#595)!
+    bp: { bank: 2, id: 331 },        // k=5     (15f) 燕青裏掌 Ensei Back Palm (replaces turn-around k=23 B1#4)!
     bk: { bank: 1, id: 198 },        // k=97    (30f) 高蹴腿 High Crescent Kick (footY=1.45m)!
     dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) 燕青崩拳 Ensei Upper Palm (↘+P)!
     dfK: { bank: 2, id: 524 },       // Cmd[4]  (34f) 旋裁腿 Deep Crouching 410° Low Spin Sweep (↘+K)!
-    dashP: { bank: 2, id: 449 },     // k=44    (40f) 翻身掌 Hanshinsho Palm Strike (→→+P)!
+    lowKG: { bank: 2, id: 524 },     // Cmd[18] (34f) 旋裁腿 Low Spin Sweep (↓+K+G, LOW, dmg=30)!
+    dashP: { bank: 2, id: 601 },     // (24f)   翻身掌 Hanshinsho Palm Strike (→→+P, replaces air-landing k=44 B2#449)!
     dashK: { bank: 2, id: 523 },     // Cmd[2]  (35f) 旋風脚 Senpukyaku High Spin Kick (→→+K)!
     sigPK: { bank: 1, id: 8 },       // k=134   (33f) 燕青連脚 Ensei Spin Kick (P+K)!
     sigKG: { bank: 1, id: 193 },     // k=94    (30f) 燕青脚 Ensei Rising Kick (K+G)!
     somersault: { bank: 2, id: 538 }, // ↖+K   (30f) バック宙蹴り True Backflip Somersault (footY=2.44m)!
     pppk: { bank: 2, id: 525 },      // V60 chain @0x5428 (37f) Pai P-P-P-K High 360° Spin Kick Finisher!
     pppkLow: { bank: 1, id: 9 },     // k=135 (35f) TRUE Deep Crouching Low Spin Sweep (minPelY=0.65m, maxFootY=0.52m — vs B2#131 mid 0.76m!)
-    kk: { bank: 2, id: 449 },        // k=44    (37f) Pai Spin Kick
+    kk: { bank: 2, id: 376 },        // k=104   (27f) Pai Mid Kick (replaces air-landing k=44 B2#449)!
     throwAtk: { bank: 2, id: 6 },    // Cmd[39] (60f) 背負い投げ Pai Standing Throw!
     throwDef: { bank: 2, id: 7 },    // Paired victim motion (V60 u16@13 = vid 249)
     throwMeta: { total30: 60, slam30: 37, atkEnd: [0.10, 0.00], defEnd: [-1.00, 0.20], defEndKdYawOffset: -0.782, atkEndsGrounded: false, damage: 34 },
@@ -300,13 +301,14 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     bk: { bank: 2, id: 582 },        // Cmd[2]  (36f) 虎燕旋風脚 High Spin Kick!
     dfP: { bank: 2, id: 230 },       // k=101   (25f) 虎砲 Kohou Upper Palm (↘+P)!
     dfK: { bank: 2, id: 180 },       // Cmd[4]  (36f) 地掃腿 Deep Crouching 410° Low Spin Sweep (↘+K)!
+    lowKG: { bank: 2, id: 180 },     // Cmd[18] (36f) 地掃腿 Low Spin Sweep (↓+K+G, LOW, dmg=35)!
     dashP: { bank: 2, id: 601 },     // k=136   (24f) 虎燕突き Koen Thrust Palm (→→+P, true strike)!
     dashK: { bank: 2, id: 587 },     // k=48    (25f) 虎燕飛び蹴り Koen Jumping Kick (→→+K)!
-    sigPK: { bank: 2, id: 449 },     // k=44    (40f) 虎燕双掌 Koen Twin Palm (P+K, true strike)!
+    sigPK: { bank: 1, id: 8 },       // k=134   (33f) 虎燕連脚 Koen Spin Kick (P+K, replaces air-landing k=44 B2#449)!
     sigKG: { bank: 1, id: 193 },     // k=94    (30f) 虎燕脚 Koen Crescent Kick (K+G)!
     pppk: { bank: 2, id: 98 },       // V60 chain (38f) Lau P-P-P-K Finisher!
     pppkLow: { bank: 1, id: 9 },     // k=135   (35f) Lau P-P-P-↓+K TRUE Deep Crouching 411° Low Spin Sweep (pelY=0.57m, footY=0.43m)!
-    kk: { bank: 2, id: 449 },        // k=44    (37f) Lau Spin Kick
+    kk: { bank: 1, id: 86 },         // k=104   (28f) Lau Mid Kick (replaces air-landing k=44 B2#449)!
     throwAtk: { bank: 2, id: 247 },  // Cmd[39] (58f) 虎燕投げ Lau Standing Throw!
     throwDef: { bank: 2, id: 248 },  // Paired victim motion (V60 u16@13 = vid 490)
     throwMeta: { total30: 64, slam30: 45, atkEnd: [-0.08, 0.86], defEnd: [-0.16, -0.41], defEndKdYawOffset: 2.586, atkEndsGrounded: false, damage: 32 },
@@ -348,7 +350,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     dfK: { bank: 2, id: 517 },       // k=48    (18f) ローニー / ミドルキック (↘+K)!
     dashP: { bank: 2, id: 31 },      // Cmd[9]  (44f) ボディプレス Charging Body Press (→→+P)!
     dashK: { bank: 2, id: 144 },     // k=41    (30f) ドロップキック True Flying Dropkick (→→+K, pelY=1.85m)!
-    sigPK: { bank: 1, id: 123 },     // k=44    (40f) トマホークチョップ Diving Chop (P+K)!
+    sigPK: { bank: 2, id: 342 },     // k=5     (17f) トマホーク / 強打 (P+K, replaces air-landing k=44 B1#123)!
     sigKG: { bank: 2, id: 386 },     // k=94    (29f) フライングニールキック (K+G)!
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Wolf Power Combo
     kk: { bank: 2, id: 388 },        // k=109   (26f) Wolf Boot
@@ -398,7 +400,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     dfK: { bank: 2, id: 517 },       // k=48    (18f) トーキック Toe Kick (↘+K)!
     dashP: { bank: 2, id: 433 },     // Cmd[9]  (23f) ヘッドバット / Charge (→→+P)!
     dashK: { bank: 2, id: 144 },     // k=41    (30f) ヒップアタック / フライングキック (→→+K)!
-    sigPK: { bank: 1, id: 123 },     // k=44    (40f) ダブルハンマー Double Hammer (P+K)!
+    sigPK: { bank: 2, id: 349 },     // k=5     (17f) ダブルハンマー / 強打 (P+K, replaces air-landing k=44 B1#123)!
     sigKG: { bank: 2, id: 541 },     // Cmd[36] (27f) ケンカキック Power Spin Kick (K+G)!
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Jeffry Finisher
     kk: { bank: 2, id: 383 },        // k=109   (26f) Jeffry Kick
@@ -442,10 +444,11 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     ppk: { bank: 1, id: 103 },       // V60 chain (28f) Kage P-P-K!
     cp: { bank: 2, id: 356 },        // k=26  (13f) Kage Low Punch
     ck: { bank: 2, id: 364 },        // k=28  (24f) Kage Low Sweep
-    bp: { bank: 2, id: 268 },        // k=44    (40f) 裏拳 / 霞掌打 Uraken Strike (true hand strike, replacing back-roll B2#415)!
+    bp: { bank: 2, id: 320 },        // k=5     (15f) 裏拳 / 強手刀 (replaces air-landing k=44 B2#268)!
     bk: { bank: 2, id: 580 },        // Cmd[18] (30f) 弧月蹴り Kogetsu High Kick!
     dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) 水月掌 Suigetsu Palm (↘+P)!
     dfK: { bank: 2, id: 276 },       // Cmd[31] (39f) 影すくい Deep Crouching 361° Low Sweep (↘+K, pelY=0.48m, footY=0.32m)!
+    lowKG: { bank: 2, id: 580 },     // Cmd[18] (30f) 弧月蹴り Kogetsu High Kick (↓+K+G, MID, dmg=35)!
     dashP: { bank: 2, id: 393 },     // Cmd[23] (23f) 影滑り・前転突進 Forward Ninja Roll (→→+P)!
     dashK: { bank: 2, id: 270 },     // Cmd[14] (60f) 龍尾閃 720° Flying Dragon Roll Kick (→→+K)!
     sigPK: { bank: 2, id: 506 },     // Cmd[32] (58f) 葉隠疾風連撃 Shippu Multi-Spin (P+K)!
@@ -498,7 +501,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) アッパーカット Uppercut (↘+P, MID, dmg=20)!
     dfK: { bank: 2, id: 625 },       // Cmd[37] (25f) ジャックナイフキック Jackknife Kick (↘+K, yaw=-77°, AL y=1.57m, MID, dmg=30)!
     lowKG: { bank: 2, id: 272 },     // Cmd[18] (30f) レッグスライサー Leg Slicer (↓+K+G, pelY=0.73..0.77, AR y=0.79m, LOW, dmg=26)!
-    dashP: { bank: 2, id: 35 },      // k=23    (20f) ライジングエルボー Rising Elbow (→→+P)!
+    dashP: { bank: 2, id: 309 },     // k=5     (15f) ストレート / 強打 (→→+P, replaces turn-around k=23 B2#35)!
     dashK: { bank: 2, id: 463 },     // Cmd[31] (34f) ダッシュニー / フライングキック Flying Kick (→→+K, dZ:+1.96m, MID, dmg=30)!
     sigPK: { bank: 2, id: 373 },     // k=13    (24f) ハイステップキック Step High Kick (P+K, AL y=1.42m, HIGH, dmg=24; replaces air-landing k=44 B2#278)!
     sigKG: { bank: 2, id: 529 },     // Cmd[36] (27f) スピンサイドキック Spin Side Kick (K+G, yaw=-77°, AL y=1.13m, MID, dmg=24)!
@@ -542,6 +545,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     bk: { bank: 2, id: 628 },        // Cmd[31] (25f) スピンヒールキック Spin Heel Kick (footY=1.45m)!
     dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) ライトニングアッパー Uppercut (↘+P)!
     dfK: { bank: 2, id: 272 },       // Cmd[18] (30f) サイドキック Side Kick (↘+K)!
+    lowKG: { bank: 2, id: 272 },     // Cmd[18] (30f) レッグスライサー Leg Slicer (↓+K+G, LOW, dmg=26)!
     dashP: { bank: 2, id: 199 },     // (20f)   ビートバックナックル Beat Backfist (→→+P, true strike)!
     dashK: { bank: 2, id: 177 },     // Cmd[2]  (36f) ハイスピンキック High Spin Kick (→→+K)!
     sigPK: { bank: 2, id: 411 },     // k=94    (28f) ライトニングキック Lightning Side Kick (P+K)!
