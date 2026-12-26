@@ -59,6 +59,8 @@ export interface HeadPropDef {
   rot: [number, number, number];
   /** Scale multiplier (Pai #210 is stored at 0.1x scale in ROM -> 10.0x!) */
   scale: number;
+  /** Optional non-uniform scale [sx, sy, sz] (e.g. oval depth elongation on 1P Pai hat #210!) */
+  scaleVec?: [number, number, number];
 }
 
 export interface FighterBlockDef {
@@ -158,13 +160,14 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     },
     headProp: {
       // Bank 0 #210 (125p blue/gold Chinese cap) is stored at 0.1x scale in ROM!
-      // Exact vertex-verified fit matching 1993 arcade select portrait:
-      //   scale=8.6 (W=0.179m snug cap), raised to Y=0.180m (above hairline crescent),
-      //   shifted forward to Z=+0.016m (brimFrontZ=0.0822m > forehead 0.0793m -> ZERO clipping!)
+      // Oval proportion matching 2P Pai #368 (D/W = 1.15):
+      //   scaleVec=[8.6, 8.6, 11.4] -> W=0.1789m, D=0.2053m, Z=[-0.1065..+0.0989]
+      //   Covers BOTH forehead (+0.0793m, clipF=0) AND rear skull (-0.1027m, clipB=0)!
       objectId: 210,
-      pos: [0, 0.180, 0.016],
+      pos: [0, 0.180, -0.002],
       rot: [Math.PI - 0.04, 0, 0],
       scale: 8.6,
+      scaleVec: [8.6, 8.6, 11.4],
     },
     hairChains: [
       {
@@ -732,6 +735,7 @@ export interface HeadPropState {
   restPos: THREE.Vector3;
   restRot: THREE.Euler;
   restScale: number;
+  restScaleVec: THREE.Vector3;
   detached: boolean;
   worldPos: THREE.Vector3;
   worldVel: THREE.Vector3;
@@ -1219,7 +1223,8 @@ export function buildFighterRig(
         true,
         false
       );
-      holder.scale.setScalar(def.headProp.scale);
+      const sVec = def.headProp.scaleVec ?? [def.headProp.scale, def.headProp.scale, def.headProp.scale];
+      holder.scale.set(sVec[0], sVec[1], sVec[2]);
       headHairAnchor.add(holder);
       headProp = {
         mesh: holder,
@@ -1227,6 +1232,7 @@ export function buildFighterRig(
         restPos: new THREE.Vector3(def.headProp.pos[0], def.headProp.pos[1], def.headProp.pos[2]),
         restRot: new THREE.Euler(def.headProp.rot[0], def.headProp.rot[1], def.headProp.rot[2]),
         restScale: def.headProp.scale,
+        restScaleVec: new THREE.Vector3(sVec[0], sVec[1], sVec[2]),
         detached: false,
         worldPos: new THREE.Vector3(),
         worldVel: new THREE.Vector3(),
@@ -1564,7 +1570,7 @@ export function resetHeadProp(rig: FighterRig): void {
   }
   hp.mesh.position.copy(hp.restPos);
   hp.mesh.rotation.copy(hp.restRot);
-  hp.mesh.scale.setScalar(hp.restScale);
+  hp.mesh.scale.copy(hp.restScaleVec);
   hp.detached = false;
   hp.settled = false;
   hp.worldVel.set(0, 0, 0);

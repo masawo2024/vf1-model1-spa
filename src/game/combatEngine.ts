@@ -912,26 +912,31 @@ export class Vf1CombatEngine {
         } else if (inp.backstepPressed || inp.back) {
           if (!f.queuedGetup) f.queuedGetup = 'rollBack';
         }
-        // Button mashing speeds up recovery slightly (classic 1993 VF1 feel!)
+        // Button mashing speeds up recovery slightly (classic 1993 VF1 feel without cutting fall animation short!)
         if (mashed) {
-          f.stateFrame += 3;
+          f.stateFrame += 2;
         }
       }
 
-      const kdDuration = isLongDummy ? 240 : f.postThrowDown ? 42 : 54;
+      // Authentic 1993 VF1 ROM knockdown duration:
+      // - Grounded sweep (B1#26 = 30f@30Hz = 60f@60Hz fall+bounce) + lie-down time -> 96f (1.60s)
+      // - Post-throw / juggle landing (already horizontal on impact) -> 76f (1.27s)
+      const isFlatLand = f.postThrowDown || f.airLandBounce;
+      const kdDuration = isLongDummy ? 240 : isFlatLand ? 76 : 96;
+      const minEarlyWake = isFlatLand ? 44 : 60;
       const earlyRollReady =
         !isLongDummy &&
         (f.queuedGetup === 'rollFwd' ||
           f.queuedGetup === 'rollBack' ||
           f.queuedGetup === 'rollLeft' ||
           f.queuedGetup === 'rollRight') &&
-        f.stateFrame >= 24 &&
+        f.stateFrame >= minEarlyWake &&
         (inp.gPressed || inp.dashFwdPressed || inp.backstepPressed);
       const earlyKickReady =
         !isLongDummy &&
         (f.queuedGetup === 'midKick' || f.queuedGetup === 'lowKick') &&
         f.getupMashCount >= 3 &&
-        f.stateFrame >= 24 &&
+        f.stateFrame >= minEarlyWake &&
         (inp.kPressed || inp.pPressed);
       if (earlyRollReady || earlyKickReady || f.stateFrame >= kdDuration) {
         const chosen: GetupKind = f.queuedGetup ?? 'normal';
