@@ -58,6 +58,14 @@ export interface PoseInputState {
   airLandBounce?: boolean;
   /** Remaining 60Hz frames of physical mat-bounce recoil after taking a down attack */
   downHitReactFrames?: number;
+  /** Optional direct Bank 1/2 ROM clip override (used by V60 Attract Demo exact choreography playback!) */
+  directRomMotion?: {
+    bank: 1 | 2;
+    id: number;
+    frameFloat: number;
+    loop?: boolean;
+    useRomY?: boolean;
+  };
   /** Ring-Out exit mode: grounded forward slip (B2#590), grounded backward stumble (B1#72), or airborne fall */
   ringoutKind?: 'fwd' | 'back' | 'air';
   vx: number;
@@ -649,6 +657,19 @@ function selectRomClip(
 } {
   const b1 = catalog.bank1;
   const tbl = getFighterMotionTable(f.fighterId);
+
+  if (f.directRomMotion) {
+    const dm = f.directRomMotion;
+    const clip = getMotion(catalog, { bank: dm.bank, id: dm.id });
+    if (clip) {
+      return {
+        clip,
+        frameFloat: dm.loop ? dm.frameFloat : Math.min(clip.frameCount - 1, Math.max(0, dm.frameFloat)),
+        loop: !!dm.loop,
+        useRomY: dm.useRomY !== false,
+      };
+    }
+  }
 
   switch (f.state) {
     case 'idle':
