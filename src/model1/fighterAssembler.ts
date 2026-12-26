@@ -23,6 +23,8 @@ export interface HairChainDef {
   baseYawY?: number;
   /** ROM object indices (in Bank 0) chained sequentially from root to tip */
   objectIds: number[];
+  /** Exact per-link step distances in meters from NEC V60 ROM hair table (overrides segSpacingScale when present!) */
+  stepLengths?: number[];
   /** Spacing multiplier between consecutive links (default 0.88; smaller for compact overlapping ponytails) */
   segSpacingScale?: number;
   /** Uniform visual scale for each link mesh (default 1.0) */
@@ -342,16 +344,16 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     bankIndex: 0,
     baseObjectIndex: 121,
     defaultPaletteId: 'vf1-arcade',
-    description: 'Bank 0 #121–#136 + ポニーテール(#137–#141×5節) — マーシャルアーツ',
+    description: 'Bank 0 #121–#136 + ポニーテール(#137–#141×6節 V60 ROM準拠) — マーシャルアーツ',
     hairChains: [
       {
         attachTo: 'head',
-        // Authentic 4-link ponytail (#137,#138,#139,#141) anchored at Sarah Head #126's
-        // blue hair-tie ([0, 0.194, -0.112]) — shortened 1 segment to match original arcade proportion!
+        // 100% NEC V60 ROM-EXACT 6-link ponytail table (@0x1b35d: nLinks=6, total step length = 0.416m!):
+        //   B0#137(0.050) -> #138(0.064) -> #139(0.074) -> #140(0.076) -> #140(0.076) -> #141(0.076)
         anchor: [0, 0.194, -0.112],
         basePitchX: 0.62,
-        objectIds: [137, 138, 139, 141],
-        segSpacingScale: 0.85,
+        objectIds: [137, 138, 139, 140, 140, 141],
+        stepLengths: [0.050, 0.064, 0.074, 0.076, 0.076, 0.076],
         meshScale: 0.96,
         stiffness: 11.0,
         damping: 0.89,
@@ -439,12 +441,11 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     },
     headProp: {
       // Bank 0 #368 is Pai's real 2P-colored Chinese cap stored at full 1.0x scale in ROM!
-      // Centered forward (+0.015m vs 1P -0.006m) to compensate for #368's +0.0104m raw Z offset (flipped by Rx(PI))
-      // and #378's +0.007m forward face alignment so it sits flush on her forehead hairline!
+      // World-space idle-stance verified against 1P (#199 + #210): centerDiff & frontDiff matched to < 5mm!
       objectId: 368,
-      pos: [0, 0.174, 0.005],
+      pos: [0, 0.176, 0.022],
       rot: [Math.PI - 0.04, 0, 0],
-      scale: 1.06,
+      scale: 0.94,
     },
     hairChains: [
       {
@@ -629,14 +630,14 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     bankIndex: 0,
     baseObjectIndex: 318,
     defaultPaletteId: 'vf1-arcade',
-    description: 'Bank 0 #318–#333 — 2P ダークネイビー＆ブラック衣装 + ポニーテール(4節)',
+    description: 'Bank 0 #318–#333 — 2P ダークネイビー＆ブラック衣装 + ポニーテール(6節 V60 ROM準拠)',
     hairChains: [
       {
         attachTo: 'head',
         anchor: [0, 0.194, -0.112],
         basePitchX: 0.62,
-        objectIds: [137, 138, 139, 141],
-        segSpacingScale: 0.85,
+        objectIds: [137, 138, 139, 140, 140, 141],
+        stepLengths: [0.050, 0.064, 0.074, 0.076, 0.076, 0.076],
         meshScale: 0.96,
         stiffness: 11.0,
         damping: 0.89,
@@ -918,7 +919,10 @@ export function buildFighterRig(
       (def.id === 'wolf' && bankIdx === 0 && meta.objectIndex === 163) ||
       (def.id === 'wolf-2p' && bankIdx === 0 && meta.objectIndex === 275);
     const isJeffryStub = def.id === 'jeffry' && bankIdx === 0 && meta.objectIndex === 78;
-    if (isSarahStub || isLauStub || isWolfStub || isJeffryStub) {
+    // 2P Pai Head #378 has 2 static baked black pigtails (tris[740..1146], |Y|>0.098 or Z<0.095) in addition to
+    // the 2 dynamic Verlet pigtail chains [212..220] & [213..221] — strip the baked ones so she has ONLY 2 swinging pigtails!
+    const isPai2pStub = def.id === 'pai-2p' && bankIdx === 0 && meta.objectIndex === 378;
+    if (isSarahStub || isLauStub || isWolfStub || isJeffryStub || isPai2pStub) {
       const geo = decoded.geometry;
       const posAttr = geo.getAttribute('position') as THREE.BufferAttribute;
       const normAttr = geo.getAttribute('normal') as THREE.BufferAttribute | undefined;
@@ -946,6 +950,15 @@ export function buildFighterRig(
           } else if (isJeffryStub) {
             // Exact contiguous static tuft triangle blocks in Jeffry B0#78 (preserves smooth closed skull dome!)
             if ((t >= 380 && t <= 727) || t >= 1099) continue;
+          } else if (isPai2pStub) {
+            // Exact baked static pigtails on 2P Pai Head #378 (tris[740..1146], independent of RGB555 color!):
+            // Face/ears end at t=699 and neck starts at t=1150; everything in tris[740..1146] extending past
+            // the clean skull/bun silhouette (|cy|>0.095 or cz<0.095 or cx<-0.085) is the 2 baked pigtails!
+            if (t >= 740 && t <= 1146) {
+              const cy = (posAttr.getY(i0) + posAttr.getY(i0 + 1) + posAttr.getY(i0 + 2)) / 3;
+              const cz = (posAttr.getZ(i0) + posAttr.getZ(i0 + 1) + posAttr.getZ(i0 + 2)) / 3;
+              if (Math.abs(cy) > 0.095 || cz < 0.095 || cx < -0.085) continue;
+            }
           }
           keepTris.push(t);
         }
@@ -1299,9 +1312,13 @@ export function buildFighterRig(
           linkPivot.rotation.set(basePitch, baseYaw, 0);
         } else {
           const prevMeta = bank0Objs[chain.objectIds[ci - 1]];
-          const segLen = prevMeta
-            ? Math.max(0.036, prevMeta.maxY * spacingScale * linkMeshScale)
-            : 0.065;
+          const explicitPrev = chain.stepLengths?.[ci - 1];
+          const segLen =
+            explicitPrev !== undefined
+              ? explicitPrev
+              : prevMeta
+                ? Math.max(0.036, prevMeta.maxY * spacingScale * linkMeshScale)
+                : 0.065;
           linkPivot.position.set(0, -segLen, 0);
         }
         parentNode.add(linkPivot);
@@ -1331,7 +1348,11 @@ export function buildFighterRig(
 
         linkPivot.add(holder);
         const anchorNode: THREE.Group = attachTo === 'pelvis' ? pelvisBeltAnchor : headHairAnchor;
-        const segLen = Math.max(0.036, (hMeta.maxY > 0.005 ? hMeta.maxY : 0.075) * spacingScale * linkMeshScale);
+        const explicitLen = chain.stepLengths?.[ci];
+        const segLen =
+          explicitLen !== undefined
+            ? explicitLen
+            : Math.max(0.036, (hMeta.maxY > 0.005 ? hMeta.maxY : 0.075) * spacingScale * linkMeshScale);
         const restDirLocal = new THREE.Vector3(0, -1, 0).applyEuler(
           new THREE.Euler(chain.basePitchX * (ci === 0 ? 1.0 : Math.pow(0.7, ci)), chain.baseYawY ?? 0, 0, 'YXZ')
         ).normalize();
@@ -1664,7 +1685,11 @@ export function stepFighterHairPhysics(rig: FighterRig, dtSec: number): void {
 
   rig.joints.pelvis.getWorldPosition(_vPelvisSphereW);
 
-  const floorY = rig.root.position.y + 0.03;
+  // During Ring-Out, the fighter drops off the 50cm pedestal to outer ground Y=-0.50m while rig.root.position.y
+  // stays at 0.00m for grounded Ring-Out animations (B2#590 / B1#72). Never clamp hair to +0.03m above a fallen head!
+  const isBelowDeck = _vPelvisSphereW.y < 0.0 || _vHeadSphereW.y < 0.05;
+  const floorY = isBelowDeck ? -0.49 : rig.root.position.y + 0.02;
+  const isSupineNearFloor = _vHeadSphereW.y - floorY < 0.42;
   // Frame-rate independent air damping (~0.88 per 60Hz frame — responsive whip without runaway ringing)
   const stepDamp = Math.pow(0.88, dt * 60);
   const dtSq = dt * dt;
@@ -1705,8 +1730,10 @@ export function stepFighterHairPhysics(rig: FighterRig, dtSec: number): void {
         const grav = isBelt ? 13.5 : 10.2;
         hl.tipWorld.y -= grav * dtSq;
 
-        // Gentle elastic pull toward natural rest silhouette (keeps root tie lifting slightly off the neck!)
-        const restPull = isRoot ? 7.2 : 2.6;
+        // Gentle elastic pull toward natural rest silhouette; relax strongly when lying supine so hair drapes
+        // naturally downward onto the floor / outer Ring-Out ground instead of pointing stiffly upward!
+        const restScale = isSupineNearFloor ? 0.15 : 1.0;
+        const restPull = (isRoot ? 7.2 : 2.6) * restScale;
         hl.tipWorld.addScaledVector(_vRestDirW, restPull * dtSq);
       }
     }
@@ -1739,7 +1766,7 @@ export function stepFighterHairPhysics(rig: FighterRig, dtSec: number): void {
         hl.tipWorld.copy(_vSocketW).addScaledVector(_vDirW, hl.segLen);
       }
     } else {
-      const maxBend = isRoot ? 1.48 : 0.78; // radians from parent's -Y hang axis
+      const maxBend = isRoot ? (isSupineNearFloor ? 2.35 : 1.48) : isSupineNearFloor ? 1.15 : 0.78; // radians from parent's -Y hang axis
       const cosAng = Math.max(-1, Math.min(1, -_vDirLocal.y));
       const ang = Math.acos(cosAng);
       if (ang > maxBend) {

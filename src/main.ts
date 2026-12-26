@@ -1228,6 +1228,11 @@ class Vf1ViewerApp {
         }
         this.renderAttractUi(af.ui);
 
+        // Play authentic MultiPCM ROM SFX triggered on exact impact frames of the V60 opening montage
+        for (const sfx of af.sfxEvents) {
+          this.playCombatSfx(sfx);
+        }
+
         if (af.act === 'demo_bout') {
           const rigs = this.viewer.getRigs();
           this.combat.replayEnabled = false;
@@ -1241,29 +1246,42 @@ class Vf1ViewerApp {
           return this.combat.getRenderFrame();
         }
 
-        // Act 1 / Act 2 Solo Kata & 8-Fighter 3D Roster Showcase
-        if (af.soloPose) {
-          const p = this.combat.p1;
-          p.fighterId = af.soloPose.fighterId ?? 'akira';
-          p.x = af.soloPose.x;
-          p.y = af.soloPose.y;
-          p.z = af.soloPose.z;
-          p.facingYaw = af.soloPose.facingYaw;
-          p.state = af.soloPose.state;
-          p.stateFrame = af.soloPose.stateFrame;
-          p.moveId = af.soloPose.moveId;
-          p.moveFrame = af.soloPose.moveFrame;
-          p.hitstunLow = false;
-          p.victoryVariant = af.soloPose.victoryVariant ?? 0;
-          p.hatKnockedOff = false;
-          p.hatKnockImpulse = null;
+        // Act 1: V60 ROM 7-Cut All-8-Fighters Opening Montage (both P1 & P2 live in the ring!)
+        if (af.pairPoses) {
+          const applyAttractActor = (
+            dst: typeof this.combat.p1,
+            src: typeof af.pairPoses.p1
+          ) => {
+            dst.fighterId = src.fighterId;
+            dst.x = src.x;
+            dst.y = src.y;
+            dst.z = src.z;
+            dst.vx = src.vx;
+            dst.vy = src.vy;
+            dst.vz = src.vz;
+            dst.facingYaw = src.facingYaw;
+            dst.state = src.state;
+            dst.stateFrame = src.stateFrame;
+            dst.moveId = src.moveId;
+            dst.moveFrame = src.moveFrame;
+            dst.hitstunLow = src.hitstunLow;
+            dst.postThrowDown = !!src.postThrowDown;
+            dst.airLandBounce = !!src.airLandBounce;
+            dst.throwAttackerId = src.throwAttackerId;
+            dst.activeThrowSlot = src.activeThrowSlot;
+            dst.victoryVariant = src.victoryVariant ?? 0;
+            dst.hatKnockedOff = false;
+            dst.hatKnockImpulse = null;
+          };
+          applyAttractActor(this.combat.p1, af.pairPoses.p1);
+          applyAttractActor(this.combat.p2, af.pairPoses.p2);
         }
         return {
           p1: this.combat.p1,
           p2: this.combat.p2,
           phase: 'fighting',
           cameraShake: 0,
-          hideP2: true,
+          hideP2: false,
           customCamera: af.camera,
         };
       }
@@ -1738,6 +1756,7 @@ class Vf1ViewerApp {
     if (!this.romSet || !this.catalog) return;
     this.isPlayMode = true;
     this.arenaVersus = true;
+    this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo');
     this.el('viewport-wrap').classList.add('playing');
     this.input.setEnabled(true);
     this.input.setLocal2P(this.cpuDifficulty === 'human');
@@ -1853,7 +1872,7 @@ class Vf1ViewerApp {
   private stopAttractDemo(): void {
     if (!this.attractDemo.active) return;
     this.attractDemo.stop();
-    this.el('viewport-wrap').classList.remove('attract-mode');
+    this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo');
     this.el('attract-overlay').classList.remove('visible');
     this.el('btn-attract-demo').textContent = '🎬 オープニングデモ (Attract Demo)';
     this.selectedBgmSlot = this.attractSavedBgmSlot;
@@ -2242,6 +2261,13 @@ class Vf1ViewerApp {
         // Authentic Chip 1 heavy hit impact (#6) + sharp crack (#19) @ native 24 kHz
         triggerChip1(6, RATE_REG3_00, 0.96, 0);
         triggerChip1(19, RATE_REG3_00, 0.78, 0);
+        break;
+      case 'hitCounter':
+        // Authentic 1993 VF1 Counter-Hit "ガキーン!!" metallic clang proved from V60 0x1a90b / 0x3bfdf (note=0x17 -> Chip 1 #23,
+        // 383ms 3.0-3.5kHz bright metallic ring @ native 24 kHz) layered with sharp crack (#19) & metallic ping (#55)!
+        triggerChip1(23, RATE_REG3_00, 1.0, 0);
+        triggerChip1(19, RATE_REG3_00, 0.74, 0);
+        triggerChip1(55, RATE_REG3_00, 0.48, 0);
         break;
       case 'guard':
         // Authentic Chip 1 tight guard block thud (#32)

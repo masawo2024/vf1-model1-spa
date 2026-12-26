@@ -23,6 +23,7 @@ export type CombatSfxKind =
   | 'whoosh'
   | 'hitLight'
   | 'hitHeavy'
+  | 'hitCounter'
   | 'guard'
   | 'throw'
   | 'throwSlam'
@@ -131,6 +132,8 @@ export interface FighterState extends PoseInputState {
   downHitTaken: boolean;
   /** True when entering knockdown/ko directly from a synchronized ROM throw (already flat on the mat!) */
   postThrowDown: boolean;
+  /** True when entering knockdown/ko from an airborne juggle fall (plays B1#26 f=19..29 mat bounce on impact!) */
+  airLandBounce: boolean;
   /** True once detachable headwear (Pai's hat #210 / Kage's headband #107) fell off on knockdown */
   hatKnockedOff: boolean;
   /** One-shot world velocity impulse [vx, vy, vz] consumed by viewer when headwear flies off */
@@ -187,6 +190,7 @@ interface ReplayFighterSnap {
   moveFrame: number;
   hitstunLow: boolean;
   postThrowDown: boolean;
+  airLandBounce: boolean;
   ringoutKind?: 'fwd' | 'back' | 'air';
   throwAttackerId?: string;
   activeThrowSlot?: ThrowSlotId;
@@ -265,6 +269,7 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     invulnFrames: 0,
     downHitTaken: false,
     postThrowDown: false,
+    airLandBounce: false,
     hatKnockedOff: false,
     hatKnockImpulse: null,
     victoryVariant: 0,
@@ -406,6 +411,7 @@ export class Vf1CombatEngine {
       f.invulnFrames = 0;
       f.downHitTaken = false;
       f.postThrowDown = false;
+      f.airLandBounce = false;
       f.hatKnockedOff = false;
       f.hatKnockImpulse = null;
       f.lastMoveLabel = '';
@@ -759,6 +765,25 @@ export class Vf1CombatEngine {
           this.startAttack(f, 'somersault');
           return;
         }
+        // Authentic 1993 VF1 ↑+P Leaping Down Attack (追い討ち) jump-cancel forgiveness:
+        // When a player presses ↑ slightly before P (typical human timing 1-14 frames), cancel the early
+        // jump immediately into the homing pounce down attack onto the knocked-down opponent!
+        const oppDownForPounce =
+          opp.state === 'knockdown' || (opp.state === 'juggle' && opp.y < 0.24 && opp.vy <= 0);
+        if (
+          f.stateFrame <= 14 &&
+          inp.pPressed &&
+          oppDownForPounce &&
+          !opp.downHitTaken &&
+          Math.hypot(opp.x - f.x, opp.z - f.z) < 3.8
+        ) {
+          f.y = 0;
+          f.vy = 0;
+          f.vx = 0;
+          f.vz = 0;
+          this.startPounceAttack(f, opp);
+          return;
+        }
         if (inp.kPressed) {
           this.startAttack(f, 'jk');
         } else if (inp.pPressed) {
@@ -790,12 +815,13 @@ export class Vf1CombatEngine {
         f.y = 0;
         f.vy = 0;
         if (f.state === 'juggle') {
-          // Fighter was already horizontal back-falling in mid-air -> land seamlessly flat supine (postThrowDown=true)
-          // so B1#26 NEVER resets to standing upright or replays a second fall!
+          // Fighter was already horizontal back-falling in mid-air -> land seamlessly onto Y=0 and play
+          // B1#26's real 1993 VF1 mat-landing bounce (f=19..29) ON floor impact (ZERO mid-air hitch)!
           f.state = 'knockdown';
           f.stateFrame = 0;
           f.downHitTaken = false;
-          f.postThrowDown = true;
+          f.postThrowDown = false;
+          f.airLandBounce = true;
           // Knockdown drops Pai's hat (#210/#368) and Kage's headband (#107/#337) cleanly upon hitting the ring floor!
           this.dropHeadgearOnKnockdown(f, f.vx * 0.45, 3.4, f.vz * 0.45);
           f.vx *= 0.35;
@@ -851,6 +877,7 @@ export class Vf1CombatEngine {
         f.state = 'getup';
         f.stateFrame = 0;
         f.postThrowDown = false;
+        f.airLandBounce = false;
         f.invulnFrames = 18;
       }
       return;
@@ -1003,14 +1030,16 @@ export class Vf1CombatEngine {
       return;
     }
 
-    // 1. Check VF1 Down Attacks (追い討ち) when opponent is knocked down on the ring!
-    if (opp.state === 'knockdown' && !opp.downHitTaken) {
+    // 1. Check VF1 Down Attacks (追い討ち) when opponent is knocked down (or about to touch mat) on the ring!
+    const oppDownOrLanding =
+      opp.state === 'knockdown' || (opp.state === 'juggle' && opp.y < 0.24 && opp.vy <= 0);
+    if (oppDownOrLanding && !opp.downHitTaken) {
       const distToDown = Math.hypot(opp.x - f.x, opp.z - f.z);
-      if (inp.pPressed && inp.up && distToDown < 3.0) {
+      if (inp.pPressed && inp.up && distToDown < 3.8) {
         this.startPounceAttack(f, opp);
         return;
       }
-      if (inp.pPressed && !inp.g && (inp.down || distToDown < 1.38)) {
+      if (opp.state === 'knockdown' && inp.pPressed && !inp.g && (inp.down || distToDown < 1.38)) {
         this.startAttack(f, 'lowDown');
         return;
       }
@@ -1231,7 +1260,8 @@ export class Vf1CombatEngine {
         if (f.hp <= 0) {
           f.state = 'ko';
           f.stateFrame = 0;
-          f.postThrowDown = true;
+          f.postThrowDown = false;
+          f.airLandBounce = true;
         } else if (f.state === 'jump') {
           f.state = 'idle';
           f.stateFrame = 0;
@@ -1777,7 +1807,12 @@ export class Vf1CombatEngine {
     }
 
     // === CLEAN HIT! ===
-    const isCounter = def.state === 'attack' && def.moveFrame < 14;
+    // Authentic 1993 VF1 Counter Hit: interrupting an opponent during ANY startup or active frame of their attack!
+    const defCounterEnd =
+      def.state === 'attack' && def.moveId
+        ? Math.max(14, getFighterMoveTiming(def.fighterId, def.moveId).activeEnd60)
+        : 0;
+    const isCounter = def.state === 'attack' && def.moveFrame < defCounterEnd;
     const isAirJuggle = def.y > 0.12 || def.state === 'juggle';
 
     let dmg = spec.damage;
@@ -1832,11 +1867,16 @@ export class Vf1CombatEngine {
       def.vz = pushDirZ * koKb;
       def.vy = Math.min(5.2, Math.max(3.6, spec.launchY));
       this.dropHeadgearOnKnockdown(def, pushDirX * 2.4, 4.4, pushDirZ * 2.4);
+      if (isCounter) {
+        this.sfxQueue.push({ kind: 'hitCounter' });
+      }
       this.triggerKo(att, def);
       return;
     }
 
-    this.sfxQueue.push({ kind: spec.sfxHeavy || isCounter ? 'hitHeavy' : 'hitLight' });
+    this.sfxQueue.push({
+      kind: isCounter ? 'hitCounter' : spec.sfxHeavy ? 'hitHeavy' : 'hitLight',
+    });
 
     // Apply launch / juggle / sweep / grounded hitstun
     // For 4-hit combo fighters (Pai/Lau/Sarah/Kage/Dural), p3 is a mid-chain punch into P-P-P-K/↓+K:
@@ -1856,6 +1896,7 @@ export class Vf1CombatEngine {
       def.state = 'knockdown';
       def.stateFrame = 0;
       def.postThrowDown = false;
+      def.airLandBounce = false;
       def.downHitTaken = false;
       def.y = 0;
       def.vy = 0;
@@ -2296,6 +2337,7 @@ export class Vf1CombatEngine {
       moveFrame: f.moveFrame,
       hitstunLow: f.hitstunLow,
       postThrowDown: f.postThrowDown,
+      airLandBounce: f.airLandBounce,
       ringoutKind: f.ringoutKind,
       throwAttackerId: f.throwAttackerId,
       activeThrowSlot: f.activeThrowSlot,
@@ -2339,6 +2381,7 @@ export class Vf1CombatEngine {
     dst.moveFrame = a.moveFrame;
     dst.hitstunLow = a.hitstunLow;
     dst.postThrowDown = a.postThrowDown;
+    dst.airLandBounce = a.airLandBounce;
     dst.ringoutKind = a.ringoutKind;
     dst.throwAttackerId = a.throwAttackerId;
     dst.activeThrowSlot = a.activeThrowSlot;

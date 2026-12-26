@@ -51,6 +51,8 @@ export interface PoseInputState {
   activeThrowSlot?: ThrowSlotId;
   /** True when entering knockdown/ko directly from a synchronized ROM throw (already lying flat on the mat!) */
   postThrowDown?: boolean;
+  /** True when entering knockdown from an airborne juggle fall (plays B1#26 f=19..29 real mat bounce on impact!) */
+  airLandBounce?: boolean;
   /** Ring-Out exit mode: grounded forward slip (B2#590), grounded backward stumble (B1#72), or airborne fall */
   ringoutKind?: 'fwd' | 'back' | 'air';
   vx: number;
@@ -831,10 +833,10 @@ function selectRomClip(
     }
 
     case 'juggle': {
-      // Smooth continuous airborne back-fall (B1#26 f=8..24) with ROM root Y lowering naturally
-      // so the fighter never hovers 0.85m in mid-air or snaps back up to standing on landing!
+      // Smooth continuous airborne back-fall (B1#26 f=4..19 ONLY — NEVER enter f=20..28 mat bounce in mid-air!)
+      // Root Y is monotonically reconciled in applyCombatRigPose so the fighter falls smoothly onto Y=0 with ZERO hitch!
       const clip = b1.get(VF1_BANK1_MOTIONS.juggle);
-      const f30 = Math.min(25, 8 + f.stateFrame * 0.5);
+      const f30 = Math.min(19, 4 + f.stateFrame * 0.55);
       return {
         clip,
         frameFloat: clip ? Math.min(clip.frameCount - 1, f30) : 0,
@@ -847,8 +849,8 @@ function selectRomClip(
     case 'ko': {
       // Authentic ROM supine lying pose:
       // - Post-throw victims ALREADY ended lying flat at the exact pose of B1#116 f=0 (head=(-23,47,0), flat back!).
-      //   Hold B1#116 f=0 (instead of twisted B1#117 neck-crunch!) for 100% seamless ROM lying posture.
-      // - Normal strike knockdowns play B1#26 (30f standing-to-flat-supine fall ending at the exact same flat pose!).
+      // - Airborne juggle landings play B1#26 f=19..29 (the REAL 1993 VF1 mat-landing bounce ON floor impact!).
+      // - Normal grounded sweep knockdowns play full B1#26 f=0..29 (standing -> fall -> floor impact f=19 -> mat bounce).
       if (f.postThrowDown) {
         const clip = b1.get(116) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
         return {
@@ -859,6 +861,14 @@ function selectRomClip(
         };
       }
       const clip = b1.get(26) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
+      if (f.airLandBounce) {
+        return {
+          clip,
+          frameFloat: clip ? Math.min(clip.frameCount - 1, 19 + f.stateFrame * 0.5) : 0,
+          loop: false,
+          useRomY: true,
+        };
+      }
       return {
         clip,
         frameFloat: clip ? Math.min(clip.frameCount - 1, f.stateFrame * 0.5) : 0,
@@ -1037,14 +1047,29 @@ export function applyCombatRigPose(
     _romSample[0] += sel.addRootXZ[0];
     _romSample[2] += sel.addRootXZ[1];
   }
+  // During airborne juggle, f.y ALREADY owns the parabolic gravity arc!
+  // Smoothly collapse B1#26's standing pelvis height (0.85 -> 0.10m) monotonically as the body tilts supine
+  // and approaches the floor (f.vy <= 0), so there is ZERO mid-air hover, ZERO upward stall, and ZERO floor snap!
+  if (f.state === 'juggle') {
+    const tiltProgress = Math.min(1, f.stateFrame / 16);
+    let targetRootY = 0.86 * (1 - tiltProgress) + 0.10 * tiltProgress;
+    if (f.vy <= 0 && f.y < 0.55) {
+      const floorProximity = Math.max(0, Math.min(1, f.y / 0.55));
+      targetRootY = Math.min(targetRootY, 0.10 + floorProximity * 0.24);
+    }
+    _romSample[1] = targetRootY;
+  }
 
   const isSyncThrow = f.state === 'throw_exec' || f.state === 'thrown';
   const isGroundedRingOut =
     f.state === 'ringout' && (f.ringoutKind === 'fwd' || f.ringoutKind === 'back');
   const isAtomicThrowHandoff =
-    (f.state === 'knockdown' || f.state === 'ko') && !!f.postThrowDown && f.stateFrame <= 2;
+    (f.state === 'knockdown' || f.state === 'ko') &&
+    (!!f.postThrowDown || !!f.airLandBounce) &&
+    f.stateFrame <= 2;
   const isFastSpinSweep =
     f.state === 'attack' && (f.moveId === 'pppkLow' || f.moveId === 'dfK' || f.moveId === 'pppk');
+  const isKnockdownFall = f.state === 'knockdown' || f.state === 'ko';
   const blendAlpha = isSyncThrow
     ? f.stateFrame <= 1
       ? 1.0
@@ -1053,13 +1078,19 @@ export function applyCombatRigPose(
         : 0.88
     : isAtomicThrowHandoff || isFastSpinSweep || sel.allowNegativeRootY
       ? 1.0
-      : f.state === 'attack'
-        ? f.moveFrame <= 1
-          ? 0.82
-          : 0.95
-        : f.state === 'hitstun'
-          ? 0.65
-          : 0.36;
+      : isKnockdownFall
+        ? f.stateFrame <= 1
+          ? 0.72
+          : 1.0
+        : f.state === 'juggle'
+          ? 0.85
+          : f.state === 'attack'
+            ? f.moveFrame <= 1
+              ? 0.82
+              : 0.95
+            : f.state === 'hitstun'
+              ? 0.65
+              : 0.36;
 
   applyRomChannelsToRig(rig, _romSample, timeSec, tgpSinLut, {
     // Apply ROM root X/Z on BOTH synchronized throws AND grounded Ring-Out slips (B2#590 rZ=+1.92m / B1#72 rZ=-1.50m)
