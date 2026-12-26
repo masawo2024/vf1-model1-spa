@@ -282,7 +282,8 @@ function getRomWalkSpeeds(fighterId: string): [number, number] {
 // Authentic 1993 VF1 chest-to-chest body pushbox separation (meters)
 const MIN_SEPARATION = 0.62;
 // Exact outer ground level flush with the bottom of Bank 0's 0.50m raised ring pedestal!
-const OUTER_GROUND_Y = -0.52;
+// V60 ff0d59 (epr-16080/16081): mov.w #BF000000, 5011FB -> exact outer arena floor height = -0.50m
+const OUTER_GROUND_Y = -0.50;
 const MAX_HP = 160;
 const ROUND_TIME_FRAMES = 30 * 60; // Classic VF1 30-second arcade timer!
 const ROUNDS_TO_WIN = 2;
@@ -1644,9 +1645,9 @@ export class Vf1CombatEngine {
       f.x += f.vx * DT;
       f.y += f.vy * DT;
       f.z += f.vz * DT;
-      // Ensure airborne Ring-Out victims clear the ±4.00m raised stone ring pedestal completely (>= 4.95m)
-      // so their lying 1.7m body NEVER clips underneath the stage!
-      const clearDist = 4.95;
+      // Clear the raised ring pedestal completely on ANY ring size (8m/12m/etc.)
+      // so the lying 1.7m body lands cleanly on the outer arena ground (V60 #BF000000 = -0.50m)!
+      const clearDist = this.ringHalfExtent + 0.95;
       if (Math.abs(f.x) >= Math.abs(f.z)) {
         const sx = Math.sign(f.x) || 1;
         if (Math.abs(f.x) < clearDist && f.y < 0.05) {
@@ -1963,7 +1964,8 @@ export class Vf1CombatEngine {
       [this.p2, this.p1],
     ] as const) {
       if (Math.abs(loser.x) > lim || Math.abs(loser.z) > lim) {
-        const wasAirborne = loser.y > 0.08 || loser.vy > 0.5;
+        const wasAirborneOrAttack =
+          loser.y > 0.08 || loser.vy > 0.5 || loser.state === 'attack';
         loser.state = 'ringout';
         loser.stateFrame = 0;
         // Authentic 1993 VF1 Ring Out: ZERO HP damage, ZERO strike sound, ZERO phantom uppercut launch!
@@ -1971,9 +1973,9 @@ export class Vf1CombatEngine {
         const outX = Math.abs(loser.x) > lim ? Math.sign(loser.x) : Math.sign(loser.vx);
         const outZ = Math.abs(loser.z) > lim ? Math.sign(loser.z) : Math.sign(loser.vz);
         const fwdDot = outX * Math.sin(loser.facingYaw) + outZ * Math.cos(loser.facingYaw);
-        if (wasAirborne) {
+        if (wasAirborneOrAttack) {
           loser.ringoutKind = 'air';
-          // Push decisively past the ±4.00m stone pedestal rim so the falling fighter lands cleanly outside!
+          // Push decisively past the ring edge so gravity drops the fighter onto OUTER_GROUND_Y (-0.50m)!
           const sx = Math.abs(loser.x) > lim ? Math.sign(loser.x) : 0;
           const sz = Math.abs(loser.z) > lim ? Math.sign(loser.z) : 0;
           loser.vx = sx !== 0 ? sx * Math.max(3.6, Math.abs(loser.vx)) : loser.vx * 0.7;
