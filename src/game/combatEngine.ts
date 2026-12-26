@@ -929,10 +929,10 @@ export class Vf1CombatEngine {
         }
         // Authentic 1993 VF1 V60 0xFE9D93..0xFE9E09 ↑+P Leaping Down Attack (追い討ち):
         // V60 bit 0xF (downed) stays set until getup completes (fee1b6: and.w #4170, -36[R25]),
-        // so early getup (first ~16 frames before rising off the mat) is still pounce-targetable!
+        // so normal getup remains pounce-targetable until the body rises (frame < 40 of 60)!
         const oppDownForPounce =
           opp.state === 'knockdown' ||
-          (opp.state === 'getup' && opp.stateFrame < 16) ||
+          (opp.state === 'getup' && (opp.getupKind ?? 'normal') === 'normal' && opp.stateFrame < 40) ||
           (opp.state === 'juggle' && opp.y < 0.45 && opp.vy <= 0);
         if (
           f.stateFrame <= 45 &&
@@ -1058,7 +1058,9 @@ export class Vf1CombatEngine {
             this.ringOutEnabled &&
             (Math.abs(f.x) > this.ringHalfExtent || Math.abs(f.z) > this.ringHalfExtent);
           if (!isOutsideRing) {
-            this.sfxQueue.push({ kind: 'matLand' });
+            this.sfxQueue.push({ kind: 'matLand', fighterId: f.fighterId, isOutside: false });
+          } else {
+            this.sfxQueue.push({ kind: 'matLand', fighterId: f.fighterId, isOutside: true });
           }
         }
       }
@@ -1129,6 +1131,7 @@ export class Vf1CombatEngine {
         f.vy = 0;
         f.vx = 0;
         f.vz = 0;
+        // V60 fee1b6: normal wakeup keeps bit 0xF (downed/vulnerable) until rising completes — NO fake invuln!
         f.invulnFrames =
           chosen === 'rollLeft' || chosen === 'rollRight'
             ? 34
@@ -1136,7 +1139,7 @@ export class Vf1CombatEngine {
               ? 28
               : chosen === 'midKick' || chosen === 'lowKick'
                 ? 22
-                : 18;
+                : 0;
 
         if (chosen === 'rollFwd') {
           f.lastMoveLabel = 'Wake-Up Forward Roll (B1#136)';
@@ -2020,12 +2023,12 @@ export class Vf1CombatEngine {
       return;
     }
 
-    // Handle VF1 Down Attacks (Pounce / Ground Strike) against knocked-down, early-getup (V60 bit 0xF stays set
-    // until fee1b6 clears it on rising completion!), or just-landing opponents!
+    // Handle VF1 Down Attacks (Pounce / Ground Strike) against knocked-down, rising normal-getup
+    // (V60 bit 0xF stays set until fee1b6 clears it on rising completion!), or just-landing opponents!
     // Authentic ROM 2-Hit Down Attack for Akira (B2#503 ↓+P: f18 + f30; B2#196 ↑+P: f30 + f44)!
     if (
       def.state === 'knockdown' ||
-      (def.state === 'getup' && def.stateFrame < 16) ||
+      (def.state === 'getup' && (def.getupKind ?? 'normal') === 'normal' && def.stateFrame < 40) ||
       (spec.hitsDowned && def.state === 'juggle' && def.y < 0.35)
     ) {
       if (!spec.hitsDowned) return;
