@@ -145,6 +145,8 @@ export interface FighterState extends PoseInputState {
   getupHasHit: boolean;
   /** Pending wake-up choice buffered via button mashing during knockdown */
   queuedGetup: GetupKind | null;
+  /** Number of K/P button presses registered during current knockdown (requires >= 3 real mashes for wake-up kick!) */
+  getupMashCount: number;
   /** Cycling authentic ROM Victory variant (0 = Row4 WinA, 1 = Row5 WinB, 2 = Row6 WinC) */
   victoryVariant: 0 | 1 | 2;
   /** Attacker fighterId when locked in a synchronized ROM throw ('thrown' state) */
@@ -283,6 +285,7 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     getupKind: 'normal',
     getupHasHit: false,
     queuedGetup: null,
+    getupMashCount: 0,
     victoryVariant: 0,
     lastMoveLabel: '',
   };
@@ -428,6 +431,7 @@ export class Vf1CombatEngine {
       f.getupKind = 'normal';
       f.getupHasHit = false;
       f.queuedGetup = null;
+      f.getupMashCount = 0;
       f.lastMoveLabel = '';
     };
     resetF(this.p1, 0);
@@ -889,11 +893,18 @@ export class Vf1CombatEngine {
       const mashed = !isLongDummy && (inp.pPressed || inp.kPressed || inp.gPressed);
 
       // Authentic 1993 VF1 arcade wake-up buffering during knockdown (using exact V60 k53..k68 ROM clips):
+      // Require genuine button mashing (>= 3 presses) for wake-up kicks so 1 accidental tap never fires a kick!
       if (!isLongDummy) {
         if (inp.kPressed) {
-          f.queuedGetup = inp.down ? 'lowKick' : 'midKick';
-        } else if (inp.pPressed && f.queuedGetup !== 'midKick' && f.queuedGetup !== 'lowKick') {
-          f.queuedGetup = inp.down ? 'lowKick' : 'midKick';
+          f.getupMashCount++;
+          if (f.getupMashCount >= 3) {
+            f.queuedGetup = inp.down ? 'lowKick' : 'midKick';
+          }
+        } else if (inp.pPressed) {
+          f.getupMashCount++;
+          if (f.getupMashCount >= 3 && f.queuedGetup !== 'midKick' && f.queuedGetup !== 'lowKick') {
+            f.queuedGetup = inp.down ? 'lowKick' : 'midKick';
+          }
         } else if (inp.gPressed || inp.up) {
           if (!f.queuedGetup) f.queuedGetup = f.z >= 0 ? 'rollLeft' : 'rollRight';
         } else if (inp.dashFwdPressed || inp.forward) {
@@ -901,25 +912,35 @@ export class Vf1CombatEngine {
         } else if (inp.backstepPressed || inp.back) {
           if (!f.queuedGetup) f.queuedGetup = 'rollBack';
         }
-        // Button mashing speeds up recovery cleanly (classic 1993 VF1 feel!)
+        // Button mashing speeds up recovery slightly (classic 1993 VF1 feel!)
         if (mashed) {
-          f.stateFrame += 6;
+          f.stateFrame += 3;
         }
       }
 
-      const kdDuration = isLongDummy ? 240 : f.postThrowDown ? 38 : 50;
-      const earlyTrigger =
+      const kdDuration = isLongDummy ? 240 : f.postThrowDown ? 42 : 54;
+      const earlyRollReady =
         !isLongDummy &&
-        f.queuedGetup !== null &&
-        f.stateFrame >= 16 &&
-        (inp.kPressed || inp.pPressed || inp.gPressed || inp.dashFwdPressed || inp.backstepPressed);
-      if (earlyTrigger || f.stateFrame >= kdDuration) {
+        (f.queuedGetup === 'rollFwd' ||
+          f.queuedGetup === 'rollBack' ||
+          f.queuedGetup === 'rollLeft' ||
+          f.queuedGetup === 'rollRight') &&
+        f.stateFrame >= 24 &&
+        (inp.gPressed || inp.dashFwdPressed || inp.backstepPressed);
+      const earlyKickReady =
+        !isLongDummy &&
+        (f.queuedGetup === 'midKick' || f.queuedGetup === 'lowKick') &&
+        f.getupMashCount >= 3 &&
+        f.stateFrame >= 24 &&
+        (inp.kPressed || inp.pPressed);
+      if (earlyRollReady || earlyKickReady || f.stateFrame >= kdDuration) {
         const chosen: GetupKind = f.queuedGetup ?? 'normal';
         f.state = 'getup';
         f.stateFrame = 0;
         f.getupKind = chosen;
         f.getupHasHit = false;
         f.queuedGetup = null;
+        f.getupMashCount = 0;
         f.postThrowDown = false;
         f.airLandBounce = false;
         f.vx = 0;
@@ -976,7 +997,7 @@ export class Vf1CombatEngine {
             opp.state !== 'ko' &&
             opp.state !== 'ringout' &&
             opp.y < (gk === 'lowKick' ? 0.35 : 1.0);
-          if (canHitOpp && dist <= 1.75) {
+          if (canHitOpp && dist <= 1.30) {
             f.getupHasHit = true;
             const px = Math.sin(f.facingYaw);
             const pz = Math.cos(f.facingYaw);
@@ -1830,16 +1851,17 @@ export class Vf1CombatEngine {
       return Math.hypot(p.x - cx, p.y - cy, p.z - cz);
     };
 
-    const rHit = spec.hitRadius;
-    // Authentic 1993 Model 1 defender hurtbox sphere radii (Head=15cm, Torso=21cm, Pelvis=20cm)
-    const HURT_HEAD_R = 0.15;
-    const HURT_TORSO_R = 0.21;
-    const HURT_PELVIS_R = 0.2;
+    const rHit = Math.min(0.11, spec.hitRadius * 0.62);
+    const effReach = Math.min(0.07, spec.reachOffset * 0.45);
+    // Authentic tight 1993 Model 1 defender hurtbox sphere radii (match real polygonal body bounds!)
+    const HURT_HEAD_R = 0.12;
+    const HURT_TORSO_R = 0.16;
+    const HURT_PELVIS_R = 0.15;
     let hitConnected = false;
 
     if (attRig) {
-      // Include full-body strike capsules on hybrid/signature moves (sigPK/dashP/bp can be kicks, elbows, rolls, or
-      // shoulder-rams depending on the character's V60 ROM clip!) and hip-to-ankle capsules on sweeping kicks!
+      // Strictly anatomical bone capsules (elbow->wrist, shoulder->elbow, knee->ankle, hip->knee, pelvis->torso)
+      // — NO inflated cross-body diagonals that cause phantom hits from afar!
       const pairs: Array<[keyof FighterRig['joints'], keyof FighterRig['joints']]> =
         att.moveId === 'sigPK' || att.moveId === 'dashP'
           ? [
@@ -1872,8 +1894,6 @@ export class Vf1CombatEngine {
                   ['kneeR', 'ankleR'],
                   ['hipL', 'kneeL'],
                   ['hipR', 'kneeR'],
-                  ['pelvis', 'ankleL'],
-                  ['pelvis', 'ankleR'],
                 ]
               : spec.activeLimb === 'wristL' || spec.activeLimb === 'wristR'
                 ? [
@@ -1898,11 +1918,11 @@ export class Vf1CombatEngine {
             ? tKey
             : 'torso';
         if (limbQuery === tKey) {
-          getRigLimbWorldPos(attRig, limbQuery, spec.reachOffset, att.facingYaw, _capTip);
+          getRigLimbWorldPos(attRig, limbQuery, effReach, att.facingYaw, _capTip);
         } else {
           attRig.joints[tKey].getWorldPosition(_capTip);
-          _capTip.x += Math.sin(att.facingYaw) * (spec.reachOffset * 0.65);
-          _capTip.z += Math.cos(att.facingYaw) * (spec.reachOffset * 0.65);
+          _capTip.x += Math.sin(att.facingYaw) * (effReach * 0.65);
+          _capTip.z += Math.cos(att.facingYaw) * (effReach * 0.65);
         }
 
         const dH = distPtSeg(_hurtHead, _capBase, _capTip);
@@ -1918,7 +1938,8 @@ export class Vf1CombatEngine {
         const hitT = dT < rHit + HURT_TORSO_R;
         const hitP = dP < rHit + HURT_PELVIS_R;
         const horizDist = Math.hypot(_capTip.x - def.x, _capTip.z - def.z);
-        const hitLow = spec.hitLevel === 'low' && def.y < 0.3 && horizDist < rHit + 0.24;
+        const hitLow =
+          spec.hitLevel === 'low' && def.y < 0.25 && _capTip.y < 0.58 && horizDist < rHit + 0.15;
         if (hitH || hitT || hitP || hitLow) {
           hitConnected = true;
           _limbPos.copy(_capTip);
@@ -1929,14 +1950,14 @@ export class Vf1CombatEngine {
       const fx = Math.sin(att.facingYaw);
       const fz = Math.cos(att.facingYaw);
       const isKick = spec.activeLimb === 'ankleL' || spec.activeLimb === 'ankleR';
-      const fwdReach = (isKick ? 0.92 : 0.78) + spec.reachOffset;
+      const fwdReach = (isKick ? 0.88 : 0.74) + effReach;
       const limbY = spec.hitLevel === 'low' ? 0.35 : spec.hitLevel === 'high' ? 1.38 : 1.05;
       _limbPos.set(att.x + fx * fwdReach, att.y + limbY, att.z + fz * fwdReach);
       const hitHead = _limbPos.distanceTo(_hurtHead) < rHit + HURT_HEAD_R;
       const hitTorso = _limbPos.distanceTo(_hurtTorso) < rHit + HURT_TORSO_R;
       const hitPelvis = _limbPos.distanceTo(_hurtPelvis) < rHit + HURT_PELVIS_R;
       const horizDist = Math.hypot(_limbPos.x - def.x, _limbPos.z - def.z);
-      const hitLowSweep = spec.hitLevel === 'low' && def.y < 0.3 && horizDist < rHit + 0.24;
+      const hitLowSweep = spec.hitLevel === 'low' && def.y < 0.25 && horizDist < rHit + 0.15;
       hitConnected = hitHead || hitTorso || hitPelvis || hitLowSweep;
     }
 
