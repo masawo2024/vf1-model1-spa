@@ -1920,6 +1920,9 @@ class Vf1ViewerApp {
       false,
       ringSpec.id
     );
+    // CRITICAL: displayFighterArena() resets viewer.sceneMode to 'arena', which freezes combatStepCallback()
+    // and leaves both fighters swaying forever in 'stance'! Restore 'play' mode immediately!
+    this.viewer.setPlayMode(true);
     this.combat.setRingBounds(ringSpec.ringIds !== null);
     this.combat.setDifficulty('hard');
     if (swap.startDemoBout) {
