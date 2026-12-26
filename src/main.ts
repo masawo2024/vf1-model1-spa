@@ -44,7 +44,7 @@ import { Vf1InputController } from './game/inputController';
 import { formatInputGlyphs, MoveTestController } from './game/moveTester';
 import { Vf1AttractDemoDirector } from './game/attractDemo';
 
-type VPadWidgetId = 'stick' | 'g' | 'p' | 'k' | 'throw';
+type VPadWidgetId = 'stick' | 'g' | 'p' | 'k';
 
 interface VPadWidgetGeom {
   x: number;     // % from left (2..98)
@@ -54,7 +54,7 @@ interface VPadWidgetGeom {
 
 type VPadLayout = Record<VPadWidgetId, VPadWidgetGeom>;
 
-const VPAD_WIDGET_IDS: VPadWidgetId[] = ['stick', 'g', 'p', 'k', 'throw'];
+const VPAD_WIDGET_IDS: VPadWidgetId[] = ['stick', 'g', 'p', 'k'];
 const VPAD_LAYOUT_STORAGE_KEY = 'vf1_vpad_layout_v2';
 const QUALITY_STORAGE_KEY = 'vf1_graphics_quality_v1';
 const VPAD_X_MIN = 2;
@@ -68,7 +68,6 @@ const DEFAULT_VPAD_LAYOUT: VPadLayout = {
   g: { x: 71, y: 15, scale: 1.0 },
   p: { x: 81, y: 21, scale: 1.0 },
   k: { x: 91, y: 17, scale: 1.0 },
-  throw: { x: 81, y: 34, scale: 1.0 },
 };
 
 function cloneDefaultVPadLayout(): VPadLayout {
@@ -77,7 +76,6 @@ function cloneDefaultVPadLayout(): VPadLayout {
     g: { ...DEFAULT_VPAD_LAYOUT.g },
     p: { ...DEFAULT_VPAD_LAYOUT.p },
     k: { ...DEFAULT_VPAD_LAYOUT.k },
-    throw: { ...DEFAULT_VPAD_LAYOUT.throw },
   };
 }
 
