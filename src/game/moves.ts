@@ -680,8 +680,8 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
   pounce: {
     id: 'pounce',
     label: 'Pouncing Down Attack (↑+P)',
-    startup: 12,
-    active: 14,
+    startup: 34,
+    active: 28,
     recovery: 14,
     damage: 24,
     hitLevel: 'down',
@@ -1122,7 +1122,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     sigPK: [16, 3, 8, 0],    // B2#168 崩撃雲身双虎掌
     sigKG: [28, 6, 12, 0],   // B1#86 提膝弾腿
     lowDown: [25, 8, 17, 0],
-    pounce: [36, 14, 24, 0],
+    pounce: [40, 14, 29, 0],
   },
   pai: {
     p1: [15, 3, 6, 6],

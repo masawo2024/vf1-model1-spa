@@ -788,16 +788,16 @@ export class Vf1CombatEngine {
           return;
         }
         // Authentic 1993 VF1 ↑+P Leaping Down Attack (追い討ち) jump-cancel forgiveness:
-        // When a player presses ↑ slightly before P (typical human timing 1-14 frames), cancel the early
+        // When a player presses ↑ slightly before P (typical human timing 1-18 frames), cancel the early
         // jump immediately into the homing pounce down attack onto the knocked-down opponent!
         const oppDownForPounce =
-          opp.state === 'knockdown' || (opp.state === 'juggle' && opp.y < 0.24 && opp.vy <= 0);
+          opp.state === 'knockdown' || (opp.state === 'juggle' && opp.y < 0.45 && opp.vy <= 0);
         if (
-          f.stateFrame <= 14 &&
+          f.stateFrame <= 18 &&
           inp.pPressed &&
           oppDownForPounce &&
           !opp.downHitTaken &&
-          Math.hypot(opp.x - f.x, opp.z - f.z) < 3.8
+          Math.hypot(opp.x - f.x, opp.z - f.z) < 4.2
         ) {
           f.y = 0;
           f.vy = 0;
@@ -1274,10 +1274,10 @@ export class Vf1CombatEngine {
 
     // 1. Check VF1 Down Attacks (追い討ち) when opponent is knocked down (or about to touch mat) on the ring!
     const oppDownOrLanding =
-      opp.state === 'knockdown' || (opp.state === 'juggle' && opp.y < 0.24 && opp.vy <= 0);
+      opp.state === 'knockdown' || (opp.state === 'juggle' && opp.y < 0.45 && opp.vy <= 0);
     if (oppDownOrLanding && !opp.downHitTaken) {
       const distToDown = Math.hypot(opp.x - f.x, opp.z - f.z);
-      if (inp.pPressed && inp.up && distToDown < 3.8) {
+      if (inp.pPressed && inp.up && distToDown < 4.2) {
         this.startPounceAttack(f, opp);
         return;
       }
@@ -1799,17 +1799,17 @@ export class Vf1CombatEngine {
       if (!isAkira2Hit && def.downHitTaken) return;
       if (isAkira2Hit && att.moveHitCount === 0 && def.downHitTaken) return;
 
-      // For Akira's 2-hit down attacks, fire Hit 1 on the left downward strike and Hit 2 on the right downward strike!
+      // For Akira's 2-hit down attacks, fire Hit 1 on landing / downward strike and Hit 2 on follow-up strike!
       if (isAkira2Hit) {
-        const hit1Frame = att.moveId === 'lowDown' ? 17 : 28;
-        const hit2Frame = att.moveId === 'lowDown' ? 29 : 42;
+        const hit1Frame = att.moveId === 'lowDown' ? 17 : 44;
+        const hit2Frame = att.moveId === 'lowDown' ? 29 : 54;
         if (att.moveHitCount === 0 && att.moveFrame < hit1Frame) return;
         if (att.moveHitCount === 1 && att.moveFrame < hit2Frame) return;
       }
 
       const distDown = Math.hypot(def.x - att.x, def.z - att.z);
-      const maxDownReach = spec.isPounce ? 1.18 : 1.38;
-      if (distDown > maxDownReach || (spec.isPounce && att.y > 0.85)) return;
+      const maxDownReach = spec.isPounce ? 1.35 : 1.38;
+      if (distDown > maxDownReach || (spec.isPounce && att.y > 0.60)) return;
 
       att.moveHitCount++;
       if (att.moveHitCount >= maxDownHits) {
