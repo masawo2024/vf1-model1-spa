@@ -900,6 +900,18 @@ export class Vf1CombatEngine {
     }
   }
 
+  /**
+   * V60 bit 0xF (downed/pounce-targetable): set by opcode 0xFC (0xfedc8b) and NOT cleared
+   * until the fighter finishes rising back to neutral (0xfee1b6: and.w #4170, -36[R25]).
+   */
+  private isOpponentDownTargetable(opp: FighterState, juggleMaxY = 0.45): boolean {
+    if (opp.state === 'knockdown') return true;
+    if (opp.state === 'getup' && (opp.getupKind ?? 'normal') === 'normal' && opp.stateFrame < 40) {
+      return true;
+    }
+    return opp.state === 'juggle' && opp.y < juggleMaxY && opp.vy <= 0;
+  }
+
   private stepFighter(f: FighterState, opp: FighterState, inp: FighterInput): void {
     if (f.state === 'throw_exec' || f.state === 'thrown') return;
     f.stateFrame++;
@@ -927,17 +939,11 @@ export class Vf1CombatEngine {
           this.startAttack(f, 'somersault');
           return;
         }
-        // Authentic 1993 VF1 V60 0xFE9D93..0xFE9E09 ↑+P Leaping Down Attack (追い討ち):
-        // V60 bit 0xF (downed) stays set until getup completes (fee1b6: and.w #4170, -36[R25]),
-        // so normal getup remains pounce-targetable until the body rises (frame < 40 of 60)!
-        const oppDownForPounce =
-          opp.state === 'knockdown' ||
-          (opp.state === 'getup' && (opp.getupKind ?? 'normal') === 'normal' && opp.stateFrame < 40) ||
-          (opp.state === 'juggle' && opp.y < 0.45 && opp.vy <= 0);
+        // Authentic 1993 VF1 V60 0xFE9D93..0xFE9E09 ↑+P Leaping Down Attack (追い討ち)
         if (
           f.stateFrame <= 45 &&
           inp.pPressed &&
-          oppDownForPounce &&
+          this.isOpponentDownTargetable(opp, 0.45) &&
           !opp.downHitTaken &&
           Math.hypot(opp.x - f.x, opp.z - f.z) < 4.8
         ) {
@@ -1441,18 +1447,17 @@ export class Vf1CombatEngine {
       return;
     }
 
-    // 1. Check VF1 Down Attacks (追い討ち) when opponent is knocked down (or about to touch mat) on the ring!
-    const oppDownOrLanding =
-      opp.state === 'knockdown' || (opp.state === 'juggle' && opp.y < 0.45 && opp.vy <= 0);
+    // 1. Check VF1 Down Attacks (追い討ち) using unified V60 bit 0xF check (0xfedc8b..0xfee1b6)
+    const oppDownOrLanding = this.isOpponentDownTargetable(opp, 0.45);
     if (oppDownOrLanding && !opp.downHitTaken) {
       const distToDown = Math.hypot(opp.x - f.x, opp.z - f.z);
-      if (inp.pPressed && inp.up && distToDown < 4.5) {
+      if (inp.pPressed && inp.up && distToDown < 4.8) {
         this.startPounceAttack(f, opp, 0);
         return;
       }
       if (
         hasFighterLowDown(f.fighterId) &&
-        opp.state === 'knockdown' &&
+        (opp.state === 'knockdown' || (opp.state === 'getup' && (opp.getupKind ?? 'normal') === 'normal' && opp.stateFrame < 40)) &&
         inp.pPressed &&
         !inp.g &&
         (inp.down || distToDown < 1.38)
@@ -2023,14 +2028,8 @@ export class Vf1CombatEngine {
       return;
     }
 
-    // Handle VF1 Down Attacks (Pounce / Ground Strike) against knocked-down, rising normal-getup
-    // (V60 bit 0xF stays set until fee1b6 clears it on rising completion!), or just-landing opponents!
-    // Authentic ROM 2-Hit Down Attack for Akira (B2#503 ↓+P: f18 + f30; B2#196 ↑+P: f30 + f44)!
-    if (
-      def.state === 'knockdown' ||
-      (def.state === 'getup' && (def.getupKind ?? 'normal') === 'normal' && def.stateFrame < 40) ||
-      (spec.hitsDowned && def.state === 'juggle' && def.y < 0.35)
-    ) {
+    // Handle VF1 Down Attacks (Pounce / Ground Strike) using unified V60 bit 0xF check (0xfedc8b..0xfee1b6)
+    if (this.isOpponentDownTargetable(def, 0.35) && spec.hitsDowned) {
       if (!spec.hitsDowned) return;
       const isAkira2Hit =
         att.fighterId.startsWith('akira') &&
