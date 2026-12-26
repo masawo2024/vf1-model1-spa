@@ -240,6 +240,12 @@ class Vf1ViewerApp {
                   <option value="normal" selected>CPU — Normal (Arcade)</option>
                   <option value="hard">CPU — Hard (Aggressive)</option>
                   <option value="dummy">Dummy — 棒立ち (Debug)</option>
+                  <option value="debug_down">Dummy — ダウン状態 (Debug)</option>
+                  <option value="debug_guard_high">Dummy — 立ちガード (Debug)</option>
+                  <option value="debug_crouch">Dummy — しゃがみ (Debug)</option>
+                  <option value="debug_guard_low">Dummy — しゃがみガード (Debug)</option>
+                  <option value="debug_punch">Dummy — 一定間隔P (Counter)</option>
+                  <option value="debug_kick">Dummy — 一定間隔K (Counter)</option>
                   <option value="human">2P Local Keyboard (Versus)</option>
                 </select>
               </label>

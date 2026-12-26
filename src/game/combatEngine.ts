@@ -18,7 +18,18 @@ import {
   type MoveId,
 } from './moves';
 
-export type CpuDifficulty = 'easy' | 'normal' | 'hard' | 'dummy' | 'human';
+export type CpuDifficulty =
+  | 'easy'
+  | 'normal'
+  | 'hard'
+  | 'dummy'
+  | 'debug_down'
+  | 'debug_guard_high'
+  | 'debug_crouch'
+  | 'debug_guard_low'
+  | 'debug_punch'
+  | 'debug_kick'
+  | 'human';
 export type MatchPhase = 'intro' | 'fighting' | 'round_end' | 'replay' | 'match_end';
 export type CombatSfxKind =
   | 'whoosh'
@@ -700,13 +711,49 @@ export class Vf1CombatEngine {
       return;
     }
 
-    // Generate CPU AI input if not 2P Human or Standing Dummy (棒立ち Debug Mode)
-    const p2Input =
-      this.difficulty === 'dummy'
-        ? this.dummyInput
-        : this.difficulty === 'human' && p2HumanInput
-          ? p2HumanInput
-          : this.computeCpuInput(this.p2, this.p1);
+    // Debug opponent states (棒立ち / ダウン / 立ちガード / しゃがみ / しゃがみガード / 一定間隔P / 一定間隔K)
+    const isDebugOpp =
+      this.difficulty === 'dummy' || this.difficulty.startsWith('debug_');
+    let p2Input: FighterInput;
+    if (isDebugOpp) {
+      // Never prematurely KO the debug target so moves/combos/counters can be tested repeatedly!
+      if (this.p2.hp < 50) this.p2.hp = 100;
+      if (this.difficulty === 'debug_down') {
+        if (this.p2.state !== 'knockdown' && this.p2.state !== 'ko') {
+          this.p2.state = 'knockdown';
+          this.p2.stateFrame = 25;
+          this.p2.y = 0;
+          this.p2.vy = 0;
+          this.p2.vx = 0;
+          this.p2.vz = 0;
+          this.p2.postThrowDown = true;
+          this.p2.downHitTaken = false;
+          this.p2.downHitReactFrames = 0;
+        } else if (this.p2.downHitReactFrames === 0 && this.p2.stateFrame >= 68) {
+          this.p2.stateFrame = 25;
+          this.p2.downHitTaken = false;
+        }
+        p2Input = this.dummyInput;
+      } else if (this.difficulty === 'debug_guard_high') {
+        p2Input = { ...this.dummyInput, g: true };
+      } else if (this.difficulty === 'debug_crouch') {
+        p2Input = { ...this.dummyInput, down: true };
+      } else if (this.difficulty === 'debug_guard_low') {
+        p2Input = { ...this.dummyInput, down: true, g: true };
+      } else if (this.difficulty === 'debug_punch') {
+        const fire = this.timerFrames % 45 === 1;
+        p2Input = { ...this.dummyInput, p: fire, pPressed: fire };
+      } else if (this.difficulty === 'debug_kick') {
+        const fire = this.timerFrames % 55 === 1;
+        p2Input = { ...this.dummyInput, k: fire, kPressed: fire };
+      } else {
+        p2Input = this.dummyInput;
+      }
+    } else if (this.difficulty === 'human' && p2HumanInput) {
+      p2Input = p2HumanInput;
+    } else {
+      p2Input = this.computeCpuInput(this.p2, this.p1);
+    }
 
     // Step fighter state machines & movement
     this.stepFighter(this.p1, this.p2, p1Input);
@@ -797,20 +844,20 @@ export class Vf1CombatEngine {
           return;
         }
         // Authentic 1993 VF1 ↑+P Leaping Down Attack (追い討ち) jump-cancel forgiveness:
-        // - Short ↑ tap (stateFrame < 4): authentic ROM low-hop pounce from Y=0.
-        // - Longer ↑ hold (stateFrame 4..28): keep climbing height f.y (big high-leap down attack!) and arc cleanly
+        // - Short ↑ tap (stateFrame < 3): authentic ROM low-hop pounce from Y=0.
+        // - Longer ↑ hold (stateFrame 3..38): keep climbing height f.y (big high-leap down attack!) and arc cleanly
         //   down to Y=0 right as the attack hits!
         const oppDownForPounce =
           opp.state === 'knockdown' || (opp.state === 'juggle' && opp.y < 0.45 && opp.vy <= 0);
         if (
-          f.stateFrame <= 28 &&
+          f.stateFrame <= 38 &&
           inp.pPressed &&
           oppDownForPounce &&
           !opp.downHitTaken &&
           Math.hypot(opp.x - f.x, opp.z - f.z) < 4.5
         ) {
-          const isHighHold = f.stateFrame >= 4 && f.y > 0.06;
-          const keepY = isHighHold ? Math.max(f.y, 0.45) : 0;
+          const isHighHold = f.stateFrame >= 3 && f.y > 0.04;
+          const keepY = isHighHold ? Math.max(f.y, 0.55) : 0;
           this.startPounceAttack(f, opp, keepY);
           return;
         }
@@ -1729,12 +1776,14 @@ export class Vf1CombatEngine {
     const flightTime = Math.max(0.2, timing.startup60 * DT);
     // Short ↑ tap: pure Bank 2 ROM rY curve (startY = 0).
     // Longer ↑ hold: preserve the airborne height and arc high over the opponent onto their abdomen!
-    if (startY > 0.06) {
+    if (startY > 0.04) {
       f.y = startY;
-      f.vy = Math.max(1.2, (0 - startY - 0.5 * VF1_GRAVITY * flightTime * flightTime) / flightTime);
+      f.vy = Math.max(1.8, (0 - startY - 0.5 * VF1_GRAVITY * flightTime * flightTime) / flightTime);
+      f.lastMoveLabel = '大ダウン攻撃 (↑長押し+P)';
     } else {
       f.y = 0;
       f.vy = 0;
+      f.lastMoveLabel = '小ダウン攻撃 (↑短押し+P)';
     }
     f.vx = Math.max(-5.8, Math.min(5.8, dx / flightTime));
     f.vz = Math.max(-5.8, Math.min(5.8, dz / flightTime));

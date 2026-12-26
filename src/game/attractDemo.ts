@@ -312,6 +312,15 @@ export class Vf1AttractDemoDirector {
           loop: false,
           useRomY: true,
         };
+      } else if (!p2.directRomMotion && ev0) {
+        // Synchronize Actor 1 reaction to Actor 0's active strike so no hit whiffs into thin air!
+        const age30 = Math.max(0, f30 - ev0.frame30);
+        if (age30 >= 8) {
+          const r60 = Math.floor((age30 - 8) * 2);
+          p2.state = cutIdx === 1 ? 'hitstun' : 'knockdown';
+          p2.stateFrame = r60;
+          p2.x += Math.min(cutIdx === 1 ? 0.3 : 0.7, (1 - Math.exp(-r60 / 10)) * 0.7);
+        }
       } else if (!p2.directRomMotion) {
         p2.state = 'idle';
         p2.stateFrame = Math.floor((f30 - cut.start30) * 2);
