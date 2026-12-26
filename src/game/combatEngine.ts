@@ -1329,10 +1329,11 @@ export class Vf1CombatEngine {
         }
       }
 
-      // Authentic V60 ROM per-fighter combo buffering:
-      // Open from frame 1 through (chain60 + 16) so both fast taps AND relaxed VF1 rhythm chain reliably!
-      const bufEnd = Math.min(timing.total60 - 2, timing.chain60 + 16);
-      if (f.moveFrame >= 1 && f.moveFrame <= bufEnd) {
+      // Authentic VF1 combo input buffer centered tightly around the ROM chain frame (b[29] * 2)
+      // instead of buffering from frame 1 through (chain60 + 16)!
+      const bufStart = Math.max(1, timing.chain60 - 6);
+      const bufEnd = Math.min(timing.total60 - 2, timing.chain60 + 8);
+      if (f.moveFrame >= bufStart && f.moveFrame <= bufEnd) {
         if (inp.pPressed) {
           const nextP = getFighterComboNext(f.fighterId, f.moveId, 'p', { down: inp.down, back: inp.back, up: inp.up });
           if (nextP) f.bufferedChain = nextP;

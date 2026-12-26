@@ -2424,26 +2424,26 @@ class Vf1ViewerApp {
         triggerChip1(23, RATE_REG3_00, 1.0, 0);
         break;
       case 'guard':
-        // Authentic Chip 1 tight guard block thud (#32)
-        triggerChip1(32, 32000, 0.88, 0);
+        // Authentic Chip 1 tight guard block thud (#32 @ native 24kHz, 68k epr-16120.7 @0x058ac rate_b1=0x00)
+        triggerChip1(32, RATE_REG3_00, 0.88, 0);
         break;
       case 'throw':
-        // Authentic per-fighter ROM grab kiai + cloth grab click (#32)
+        // Authentic per-fighter ROM grab kiai + cloth grab click (#32 @ native 24kHz)
         triggerFighterKiai(ev.fighterId ?? 'akira', 0.88);
-        triggerChip1(32, 32000, 0.55, 0);
+        triggerChip1(32, RATE_REG3_00, 0.55, 0);
         break;
       case 'throwSlam':
-        // Authentic heavy mat-slam impact on the exact ROM slam frame (#29 + #30)
-        triggerChip1(29, 32000, 0.98, 0);
-        triggerChip1(30, 32000, 0.65, 0);
+        // Authentic heavy mat-slam impact on the exact ROM slam frame (#29 + #30 @ native 24kHz, rate_b1=0x00)
+        triggerChip1(29, RATE_REG3_00, 0.98, 0);
+        triggerChip1(30, RATE_REG3_00, 0.65, 0);
         break;
       case 'matLand':
         // Soft body-to-mat landing thud when a launched fighter lands on the ring floor (NOT a punch hit!)
-        triggerChip1(29, 24000, 0.34, 0);
+        triggerChip1(29, RATE_REG3_00, 0.34, 0);
         break;
       case 'ko':
-        // Authentic Chip 1 heavy KO impact (#30) + real mpr-16125.5 Announcer "K.O.!" (#165, Reg3=0x00)
-        triggerChip1(30, 32000, 1.0, 0);
+        // Authentic Chip 1 heavy KO impact (#30 @ native 24kHz) + real mpr-16125.5 Announcer "K.O.!" (#165, Reg3=0x00)
+        triggerChip1(30, RATE_REG3_00, 1.0, 0);
         triggerChip1(165, RATE_REG3_00, 0.96, 0);
         if (ev.isExcellent) {
           window.setTimeout(() => triggerChip1(181, RATE_REG3_F6, 0.95, 0), 750);
