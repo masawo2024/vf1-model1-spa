@@ -1137,15 +1137,19 @@ export class Vf1CombatEngine {
         f.vy = 0;
         f.vx = 0;
         f.vz = 0;
-        // V60 fee1b6: normal wakeup keeps bit 0xF (downed/vulnerable) until rising completes — NO fake invuln!
+        // V60 Bank 1 wakeup script b[10..11] timing (normal keeps bit 0xF vulnerable -> 0 invuln!)
         f.invulnFrames =
-          chosen === 'rollLeft' || chosen === 'rollRight'
-            ? 34
-            : chosen === 'rollFwd' || chosen === 'rollBack'
-              ? 28
-              : chosen === 'midKick' || chosen === 'lowKick'
-                ? 22
-                : 0;
+          chosen === 'rollFwd'
+            ? 32
+            : chosen === 'rollBack'
+              ? 30
+              : chosen === 'rollLeft'
+                ? 28
+                : chosen === 'rollRight'
+                  ? 26
+                  : chosen === 'midKick' || chosen === 'lowKick'
+                    ? 22
+                    : 0;
 
         if (chosen === 'rollFwd') {
           f.lastMoveLabel = 'Wake-Up Forward Roll (B1#136)';
@@ -1181,8 +1185,8 @@ export class Vf1CombatEngine {
         if (f.stateFrame === 26) {
           this.sfxQueue.push({ kind: 'whoosh', whooshTier: 'heavy', fighterId: f.fighterId });
         }
-        // Active wake-up kick hitbox synced to exact ROM foot peak (f=17@30Hz = 34@60Hz -> window 28..48):
-        if (!f.getupHasHit && f.stateFrame >= 28 && f.stateFrame <= 48) {
+        // Active wake-up kick hitbox from V60 Bank 1 scripts (midKick B1#119 hit=18..21, lowKick B1#115 hit=18..20 @30Hz)
+        if (!f.getupHasHit && f.stateFrame >= 36 && f.stateFrame <= (gk === 'midKick' ? 42 : 40)) {
           const dist = Math.hypot(opp.x - f.x, opp.z - f.z);
           const canHitOpp =
             opp.invulnFrames <= 0 &&

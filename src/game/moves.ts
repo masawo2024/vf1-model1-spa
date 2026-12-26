@@ -1171,7 +1171,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     sigPK: [16, 3, 8, 0],    // B2#168 崩撃雲身双虎掌
     sigKG: [28, 6, 12, 0],   // B1#86 提膝弾腿
     lowDown: [25, 8, 17, 0],
-    pounce: [36, 20, 26, 0],   // B2#196 ROM (36f, rY peak 1.39m, min@21)
+    pounce: [36, 22, 23, 0],   // B2#196 V60 ROM (dur30=36, hit=22..23)
   },
   pai: {
     p1: [15, 3, 6, 6],
@@ -1192,7 +1192,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     k: [24, 7, 10, 0],
     fk: [24, 7, 10, 0],
     lowDown: [25, 9, 13, 0],
-    pounce: [46, 23, 29, 0],   // B2#246 ROM (46f, rY peak 1.77m, min@25)
+    pounce: [41, 19, 21, 0],   // B2#246 V60 ROM (dur30=41, hit=19..21)
     somersault: [30, 4, 12, 0],
   },
   lau: {
@@ -1234,7 +1234,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     k: [24, 7, 10, 9],
     fk: [25, 7, 11, 0],
     kk: [32, 9, 14, 0],
-    pounce: [43, 20, 27, 0],   // B2#228 ROM (43f, rY peak 1.66m, min@21)
+    pounce: [43, 19, 20, 0],   // B2#228 V60 ROM (dur30=43, hit=19..20)
     somersault: [30, 4, 12, 0],
   },
   sarah: {
@@ -1257,7 +1257,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     k: [24, 6, 9, 8],
     fk: [27, 7, 10, 8],      // B2#371 k=104 サイドキック / ミドル (hit30=7..8, AR y=1.08m, MID, dmg=10)
     kk: [21, 2, 11, 0],      // B2#632 peaks early f2..8!
-    pounce: [43, 20, 27, 0],   // B2#228 ROM (43f, rY peak 1.66m, min@21)
+    pounce: [43, 19, 20, 0],   // B2#228 V60 ROM (dur30=43, hit=19..20)
     somersault: [30, 4, 12, 0],
   },
   kage: {
@@ -1277,7 +1277,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     sigKG: [40, 5, 13, 0],   // B2#258 踵落とし
     k: [24, 6, 10, 0],
     fk: [24, 6, 10, 0],
-    pounce: [45, 30, 36, 0],   // B2#508 ROM (45f, rY peak 2.48m, min@32)
+    pounce: [45, 25, 26, 0],   // B2#508 V60 ROM (all 3 tiers 0x35A/0x2EE/0x1B7 share hit=25..26!)
     somersault: [30, 6, 13, 0],
   },
   wolf: {
@@ -1295,7 +1295,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     sigKG: [29, 7, 12, 0],   // B2#386 フライングニールキック
     k: [26, 7, 11, 0],
     fk: [26, 7, 11, 0],
-    pounce: [37, 15, 22, 0],   // B2#227 ROM (37f, rY peak 1.75m, slam@16)
+    pounce: [37, 18, 19, 0],   // B2#227 V60 ROM (dur30=37, hit=18..19)
   },
   jeffry: {
     p1: [13, 5, 7, 8],
@@ -1312,7 +1312,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     sigKG: [27, 8, 13, 0],   // B2#541 ケンカキック (peaks f10!)
     k: [26, 7, 11, 0],
     fk: [26, 7, 11, 0],
-    pounce: [56, 13, 22, 0],   // B2#504 ROM (56f, rY peak 1.83m, splash@14)
+    pounce: [56, 15, 16, 0],   // B2#504 V60 ROM (dur30=56, hit=15..16)
   },
   dural: {
     p1: [12, 4, 6, 6],
@@ -1333,7 +1333,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     k: [25, 7, 11, 0],
     fk: [25, 7, 11, 0],
     lowDown: [25, 9, 13, 0],
-    pounce: [65, 22, 28, 0],   // B2#197 ROM (65f, rY peak 2.49m, drops f20->f24 crash impact!)
+    pounce: [65, 25, 26, 0],   // B2#197 V60 ROM (dur30=65, hit=25..26)
     somersault: [30, 4, 12, 0],
   },
 };
