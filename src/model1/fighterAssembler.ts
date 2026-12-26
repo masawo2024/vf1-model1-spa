@@ -1607,7 +1607,7 @@ export function resetHeadProp(rig: FighterRig): void {
 }
 
 /** Step 3D rigid-body ballistic flight, spin, and ring-deck bounce for knocked-off headwear! */
-export function stepHeadPropPhysics(rig: FighterRig, dtSec: number): void {
+export function stepHeadPropPhysics(rig: FighterRig, dtSec: number, ringHalfExtent = 4.05): void {
   const hp = rig.headProp;
   if (!hp || !hp.detached || hp.settled) return;
 
@@ -1620,9 +1620,10 @@ export function stepHeadPropPhysics(rig: FighterRig, dtSec: number): void {
   _tmpDeltaQ.setFromEuler(_tmpDeltaE);
   hp.mesh.quaternion.premultiply(_tmpDeltaQ).normalize();
 
-  // Ring deck bounce (top of ring is Y=0; outside 4.05m edge, bounce cleanly on the outer arena ground at Y=-0.48m!)
-  const onRing = Math.abs(hp.worldPos.x) < 4.05 && Math.abs(hp.worldPos.z) < 4.05;
-  const floorY = onRing ? 0.05 : -0.48;
+  // Ring deck bounce (top of ring is Y=0; outside ringHalfExtent edge, bounce on V60 outer ground Y=-0.50m!)
+  const onRing =
+    Math.abs(hp.worldPos.x) < ringHalfExtent && Math.abs(hp.worldPos.z) < ringHalfExtent;
+  const floorY = onRing ? 0.05 : -0.50;
 
   if (hp.worldPos.y <= floorY) {
     hp.worldPos.y = floorY;

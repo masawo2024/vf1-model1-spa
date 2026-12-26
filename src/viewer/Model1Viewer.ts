@@ -883,7 +883,9 @@ export class Model1Viewer {
           const usePlanar = this.options.showShadow && this.options.qualityPreset !== 'low';
           const showDisc = this.options.showShadow && this.options.qualityPreset === 'low';
           if (this.p1Rig) {
-            const p1RingOut = p1.state === 'ringout' || Math.abs(p1.x) > 4.02 || Math.abs(p1.z) > 4.02;
+            const curRingHalf = (this.shadowMaterial.uniforms.uRingHalf?.value as number) || 4.02;
+            const p1RingOut =
+              p1.state === 'ringout' || Math.abs(p1.x) > curRingHalf || Math.abs(p1.z) > curRingHalf;
             // Authentic Sega Model 1 directional light-projected polygonal shadow on BOTH the ring deck (+0.018m,
             // clipped cleanly at the stone pedestal edge ±4.02m) and the lower outer arena ground (-0.505m)!
             const p1ShadowMat = p1RingOut ? this.ringOutShadowMaterial : this.shadowMaterial;
@@ -906,7 +908,9 @@ export class Model1Viewer {
             this.p1DiscShadow.visible = false;
           }
           if (this.p2Rig) {
-            const p2RingOut = p2.state === 'ringout' || Math.abs(p2.x) > 4.02 || Math.abs(p2.z) > 4.02;
+            const curRingHalf = (this.shadowMaterial.uniforms.uRingHalf?.value as number) || 4.02;
+            const p2RingOut =
+              p2.state === 'ringout' || Math.abs(p2.x) > curRingHalf || Math.abs(p2.z) > curRingHalf;
             const p2ShadowMat = p2RingOut ? this.ringOutShadowMaterial : this.shadowMaterial;
             for (const sm of this.p2Rig.shadowMeshes) {
               sm.visible = usePlanar && !hideP2;
@@ -1203,7 +1207,8 @@ export class Model1Viewer {
     } else if (!f.hatKnockedOff && rig.headProp.detached) {
       resetHeadProp(rig);
     }
-    stepHeadPropPhysics(rig, dtSec);
+    const curRingHalf = (this.shadowMaterial.uniforms.uRingHalf?.value as number) || 4.05;
+    stepHeadPropPhysics(rig, dtSec, curRingHalf);
   }
 
   public dispose(): void {

@@ -2521,12 +2521,13 @@ export class Vf1CombatEngine {
     def.facingYaw = yaw;
     def.juggleCount = 0;
 
+    const attBase = att.fighterId.replace(/-2p$/, '');
     const calloutLbl =
-      throwSlot === 'throwBF' && (att.fighterId === 'wolf' || att.fighterId === 'dural')
+      throwSlot === 'throwBF' && (attBase === 'wolf' || attBase === 'dural')
         ? 'GIANT SWING!'
-        : throwSlot === 'throwBF' && att.fighterId === 'jeffry'
+        : throwSlot === 'throwBF' && attBase === 'jeffry'
           ? 'SPLASH MOUNTAIN!'
-          : throwSlot === 'throwB' && att.fighterId === 'kage'
+          : throwSlot === 'throwB' && attBase === 'kage'
             ? 'TENFOOT TOSS!'
             : 'THROW!';
     if (att.slot === 0) {
