@@ -936,7 +936,8 @@ export class Vf1CombatEngine {
         f.moveFrame++;
         const timing = getFighterMoveTiming(f.fighterId, f.moveId);
         this.emitMoveWhooshIfDue(f, timing);
-        if (f.moveFrame >= timing.total60) {
+        // Never switch a high-leap pounce into mid-air 'jump' (flailing legs) before touching the floor!
+        if (f.moveId !== 'pounce' && f.moveFrame >= timing.total60) {
           f.state = 'jump';
           f.moveId = null;
           f.stateFrame = 0;
@@ -1562,9 +1563,13 @@ export class Vf1CombatEngine {
         const fwdX = Math.sin(f.facingYaw);
         const fwdZ = Math.cos(f.facingYaw);
         const lunge = spec.lungeSpeed * 0.45 * (1 - f.moveFrame / (timing.activeEnd60 + 4));
-        const lim = this.ringHalfExtent - 0.16;
-        f.x = Math.max(-lim, Math.min(lim, f.x + fwdX * lunge * DT));
-        f.z = Math.max(-lim, Math.min(lim, f.z + fwdZ * lunge * DT));
+        f.x += fwdX * lunge * DT;
+        f.z += fwdZ * lunge * DT;
+        if (!this.ringOutEnabled) {
+          const lim = this.ringHalfExtent - 0.16;
+          f.x = Math.max(-lim, Math.min(lim, f.x));
+          f.z = Math.max(-lim, Math.min(lim, f.z));
+        }
       }
       if (f.moveFrame >= timing.total60) {
         f.state = f.y > 0.01 ? 'jump' : 'idle';
@@ -2538,10 +2543,15 @@ export class Vf1CombatEngine {
     const [ax, az] = bakeWorld(t.atkEnd[0], t.atkEnd[1]);
     const [dxPos, dzPos] = bakeWorld(t.defEnd[0], t.defEnd[1]);
 
-    // Keep attacker inside ring edge if they landed right on the boundary, unless ringout disabled
-    const attClamp = this.ringHalfExtent - 0.18;
-    att.x = Math.max(-attClamp, Math.min(attClamp, ax));
-    att.z = Math.max(-attClamp, Math.min(attClamp, az));
+    // Apply authentic baked ROM world positions directly (no invented pull-back clamp when ring-out is enabled!)
+    if (this.ringOutEnabled) {
+      att.x = ax;
+      att.z = az;
+    } else {
+      const attClamp = this.ringHalfExtent - 0.18;
+      att.x = Math.max(-attClamp, Math.min(attClamp, ax));
+      att.z = Math.max(-attClamp, Math.min(attClamp, az));
+    }
     def.x = dxPos;
     def.z = dzPos;
 
