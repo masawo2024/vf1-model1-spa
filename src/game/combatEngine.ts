@@ -280,8 +280,19 @@ function getRomWalkSpeeds(fighterId: string): [number, number] {
   return V60_WALK_SPEEDS[key] ?? V60_WALK_SPEEDS.akira;
 }
 // Authentic 1993 VF1 chest-to-chest body pushbox separation (meters)
-const MIN_SEPARATION = 0.62;
+// V60 fec068 (epr-16080/16081): #3F19999A = 0.60m pushbox separation diameter
+const MIN_SEPARATION = 0.60;
 // Exact outer ground level flush with the bottom of Bank 0's 0.50m raised ring pedestal!
+// V60 Bank 1 wakeup script durations (b[4] @ 30Hz -> 2x ticks @ 60Hz)
+const V60_WAKEUP_DUR_60HZ: Record<GetupKind, number> = {
+  normal: 30 * 2,    // B1#27
+  rollFwd: 40 * 2,   // B1#136
+  rollBack: 30 * 2,  // B1#128
+  rollLeft: 35 * 2,  // B1#93
+  rollRight: 35 * 2, // B1#92
+  midKick: 36 * 2,   // B1#119
+  lowKick: 36 * 2,   // B1#115
+};
 // V60 ff0d59 (epr-16080/16081): mov.w #BF000000, 5011FB -> exact outer arena floor height = -0.50m
 const OUTER_GROUND_Y = -0.50;
 const MAX_HP = 160;
@@ -1166,15 +1177,8 @@ export class Vf1CombatEngine {
 
     if (f.state === 'getup') {
       const gk = f.getupKind ?? 'normal';
-      // Match EXACT 1:1 native 30Hz Sega Model 1 ROM clip lengths (2x ticks @ 60Hz):
-      const dur =
-        gk === 'midKick' || gk === 'lowKick'
-          ? 36 * 2
-          : gk === 'rollFwd'
-            ? 40 * 2
-            : gk === 'rollLeft' || gk === 'rollRight'
-              ? 35 * 2
-              : 30 * 2;
+      // Match EXACT 1:1 native 30Hz Sega Model 1 ROM clip lengths (2x ticks @ 60Hz, zero allocation lookup):
+      const dur = V60_WAKEUP_DUR_60HZ[gk];
 
       if (gk === 'midKick' || gk === 'lowKick') {
         if (f.stateFrame === 26) {
