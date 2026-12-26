@@ -4574,6 +4574,7 @@ void main() {
           </div>
 
           <div class="hud-top-right">
+            <div class="hud-build-ts" id="hud-build-ts">v81 · 2026-12-27 06:23 JST</div>
             <div class="hud-fps" id="hud-fps">-- FPS</div>
             <div id="hud-framems">CPU render: -- ms</div>
             <div id="hud-tris">Tris: -- | Calls: --</div>
