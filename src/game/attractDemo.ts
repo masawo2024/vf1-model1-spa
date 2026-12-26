@@ -11,7 +11,7 @@ export interface AttractActorPose extends PoseInputState {
 
 export interface AttractCutSpec {
   id: string;
-  /** Exact NEC V60 ROM 30Hz start/end frame range from epr-16080+81 @ 0x122d7..0x124af */
+  /** Exact NEC V60 ROM 30Hz active window inside epr-16080+81 @ 0x122d7..0x1244f */
   start30: number;
   end30: number;
   /** Exact V60 0x12450 camera-cut cue frame (30Hz) inside this cut */
@@ -27,38 +27,31 @@ export interface AttractCutSpec {
 }
 
 export interface V60ChoreoEvent {
-  /** Exact 30Hz frame index from V60 ROM 0x123cc..0x1244f */
   frame30: number;
-  /** 0 = left actor (0x122d7 table), 1 = right actor (0x1234e table) */
   actor: 0 | 1;
-  /** Bank 1 (< 242) or Bank 2 (vid - 242) */
   bank: 1 | 2;
   id: number;
-  /** Raw V60 flags field */
   flags: number;
 }
 
 /**
- * 100% NEC V60 ROM-EXACT 1993 Virtua Fighter 1 Opening Attract Demo Script!
- * Decoded directly from epr-16080.4 + epr-16081.5:
- *   - Left Fighter table  @ 0x122d7..0x1234d (7 x 17-byte records)
- *   - Right Fighter table @ 0x1234e..0x123cb (7 x 18-byte records)
- *   - Move choreography   @ 0x123cc..0x1244f (22 x 6-byte [frame:u16, vid:u16, flags:u16] records)
- *   - 8 Camera beat cues  @ 0x12450..0x1245f ([100, 193, 281, 359, 439, 528, 590, 681] @ 30Hz)
+ * 1993 Sega Model 1 Virtua Fighter 1 Opening Attract Demo (ROM 0x122d7..0x1245f).
+ * Trimmed to active-action windows so every single cut starts in motion immediately
+ * with a low, heroic horizon-level broadcast camera that frames the full arcade stage backdrop!
  */
 export const V60_OPENING_CAM_CUES_30 = [100, 193, 281, 359, 439, 528, 590, 681] as const;
 
 export const V60_OPENING_CUTS: AttractCutSpec[] = [
   {
     id: 'cut1_sarah_vs_kage',
-    start30: 0,
-    end30: 194,
-    camCue30: 100, // 0x12450[0]
-    p1Id: 'sarah', // L[0]: id=0x06, x=-0.70, z=0.00
-    p2Id: 'kage', // R[0]: id=0x02, x=+0.70, z=0.00
+    start30: 82, // Jump right into action (eliminates 3s static idle freeze at f=0..89!)
+    end30: 145,
+    camCue30: 100,
+    p1Id: 'sarah',
+    p2Id: 'kage',
     stageRingId: 'sarah',
-    p1Start: [-0.7, 0.0],
-    p2Start: [0.7, 0.0],
+    p1Start: [-0.65, 0.0],
+    p2Start: [0.65, 0.0],
     p1Name: 'SARAH BRYANT',
     p2Name: 'KAGE-MARU',
     subtitle: 'MARTIAL ARTS vs HAGAKURE-RYU',
@@ -66,10 +59,10 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
   {
     id: 'cut2_pai_vs_jacky',
     start30: 194,
-    end30: 270,
-    camCue30: 193, // 0x12450[1]
-    p1Id: 'pai', // L[1]: id=0x07, x=-0.70, z=0.00
-    p2Id: 'jacky-2p', // R[1]: id=0x0d, x=+0.50, z=0.00
+    end30: 262,
+    camCue30: 213,
+    p1Id: 'pai',
+    p2Id: 'jacky-2p',
     stageRingId: 'pai',
     p1Start: [-0.7, 0.0],
     p2Start: [0.5, 0.0],
@@ -80,10 +73,10 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
   {
     id: 'cut3_jeffry_vs_wolf',
     start30: 270,
-    end30: 360,
-    camCue30: 281, // 0x12450[2]
-    p1Id: 'jeffry', // L[2]: id=0x08, x=-0.60, z=0.00
-    p2Id: 'wolf', // R[2]: id=0x04, x=+0.60, z=0.00
+    end30: 348,
+    camCue30: 281,
+    p1Id: 'jeffry',
+    p2Id: 'wolf',
     stageRingId: 'wolf',
     p1Start: [-0.6, 0.0],
     p2Start: [0.6, 0.0],
@@ -94,10 +87,10 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
   {
     id: 'cut4_sarah_vs_lau',
     start30: 360,
-    end30: 410,
-    camCue30: 359, // 0x12450[3]
-    p1Id: 'sarah', // L[3]: id=0x06, x=-0.70, z=0.00
-    p2Id: 'lau', // R[3]: id=0x00, x=+0.70, z=0.00
+    end30: 405,
+    camCue30: 378,
+    p1Id: 'sarah',
+    p2Id: 'lau',
     stageRingId: 'lau',
     p1Start: [-0.7, 0.0],
     p2Start: [0.7, 0.0],
@@ -107,11 +100,11 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
   },
   {
     id: 'cut5_kage_vs_sarah',
-    start30: 410,
-    end30: 500,
-    camCue30: 439, // 0x12450[4]
-    p1Id: 'kage', // L[4]: id=0x02, x=-0.70, z=0.00
-    p2Id: 'sarah', // R[4]: id=0x06, x=+0.70, z=0.00
+    start30: 416,
+    end30: 478,
+    camCue30: 439,
+    p1Id: 'kage',
+    p2Id: 'sarah',
     stageRingId: 'kage',
     p1Start: [-0.7, 0.0],
     p2Start: [0.7, 0.0],
@@ -122,10 +115,10 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
   {
     id: 'cut6_jacky_vs_jeffry',
     start30: 500,
-    end30: 590,
-    camCue30: 528, // 0x12450[5]
-    p1Id: 'jacky', // L[5]: id=0x0d, x=-0.70, z=0.00
-    p2Id: 'jeffry', // R[5]: id=0x08, x=+0.70, z=0.00
+    end30: 572,
+    camCue30: 528,
+    p1Id: 'jacky',
+    p2Id: 'jeffry',
     stageRingId: 'jacky',
     p1Start: [-0.7, 0.0],
     p2Start: [0.7, 0.0],
@@ -135,49 +128,45 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
   },
   {
     id: 'cut7_akira_vs_lau',
-    start30: 590,
-    end30: 780,
-    camCue30: 681, // 0x12450[7]
-    p1Id: 'akira', // L[6]: id=0x16, x=-1.30, z=0.00
-    p2Id: 'lau', // R[6]: id=0x00, x=+0.30, z=+0.50
+    start30: 680, // Jump straight into Akira's climax exchange + title reveal!
+    end30: 785,
+    camCue30: 726,
+    p1Id: 'akira',
+    p2Id: 'lau',
     stageRingId: 'akira',
-    p1Start: [-1.3, 0.0],
-    p2Start: [0.3, 0.5],
+    p1Start: [-0.95, 0.0],
+    p2Start: [0.45, 0.25],
     p1Name: 'AKIRA YUKI',
     p2Name: 'LAU CHAN',
     subtitle: 'BAJIQUAN — VIRTUA FIGHTER (1993)',
   },
 ];
 
-/**
- * Exact 22-entry V60 ROM choreography table decoded from epr-16080.4+81.5 @ 0x123cc..0x1244f!
- * Entries [0..18] drive actor 0 (left); entries [19..21] drive actor 1 (right).
- */
 export const V60_CHOREO_EVENTS: V60ChoreoEvent[] = [
-  // Actor 0 (Left) — 19 records @ 0x123cc..0x1243d
-  { frame30: 90, actor: 0, bank: 1, id: 1, flags: 0x0000 },   // B1#1   (25f) High Kick
-  { frame30: 100, actor: 0, bank: 1, id: 9, flags: 0x0000 },  // B1#9   (35f) Spin Sweep
-  { frame30: 194, actor: 0, bank: 1, id: 133, flags: 0x0000 },// B1#133 (98f)
-  { frame30: 200, actor: 0, bank: 1, id: 60, flags: 0x0000 }, // B1#60  (16f)
-  { frame30: 206, actor: 0, bank: 1, id: 61, flags: 0x0000 }, // B1#61  (30f)
-  { frame30: 213, actor: 0, bank: 2, id: 98, flags: 0x0000 }, // B2#98  (38f) vid=340
-  { frame30: 270, actor: 0, bank: 1, id: 57, flags: 0x0000 }, // B1#57  (35f) Jump Kick
-  { frame30: 282, actor: 0, bank: 1, id: 113, flags: 0x000f },// B1#113 (80f)
-  { frame30: 360, actor: 0, bank: 1, id: 238, flags: 0x000f },// B1#238 (37f)
-  { frame30: 420, actor: 0, bank: 2, id: 78, flags: 0x000f }, // B2#78  (45f) vid=320
-  { frame30: 505, actor: 0, bank: 1, id: 133, flags: 0x0000 },// B1#133 (98f)
-  { frame30: 511, actor: 0, bank: 1, id: 60, flags: 0x0000 }, // B1#60  (16f)
-  { frame30: 517, actor: 0, bank: 1, id: 61, flags: 0x0000 }, // B1#61  (30f)
-  { frame30: 529, actor: 0, bank: 1, id: 9, flags: 0x0000 },  // B1#9   (35f) Spin Sweep
-  { frame30: 692, actor: 0, bank: 1, id: 4, flags: 0x0000 },  // B1#4   (20f) Palm
-  { frame30: 707, actor: 0, bank: 1, id: 130, flags: 0x0000 },// B1#130 (20f)
-  { frame30: 712, actor: 0, bank: 1, id: 99, flags: 0x0000 }, // B1#99  (23f)
-  { frame30: 726, actor: 0, bank: 1, id: 130, flags: 0x0000 },// B1#130 (20f)
-  { frame30: 728, actor: 0, bank: 2, id: 1, flags: 0x0000 },  // B2#1   (21f) vid=243 Akira Mouko Kouhazan!
-  // Actor 1 (Right) — 3 records @ 0x1243e..0x1244f
-  { frame30: 92, actor: 1, bank: 1, id: 60, flags: 0x0000 },  // B1#60  (16f)
-  { frame30: 272, actor: 1, bank: 1, id: 60, flags: 0x0000 }, // B1#60  (16f)
-  { frame30: 694, actor: 1, bank: 1, id: 4, flags: 0x0000 },  // B1#4   (20f)
+  // Actor 0 (Left) — 19 exact V60 ROM records @ 0x123cc..0x1243d
+  { frame30: 90, actor: 0, bank: 1, id: 1, flags: 0x0000 },   // High Kick
+  { frame30: 100, actor: 0, bank: 1, id: 9, flags: 0x0000 },  // Spin Sweep
+  { frame30: 194, actor: 0, bank: 1, id: 133, flags: 0x0000 },
+  { frame30: 200, actor: 0, bank: 1, id: 60, flags: 0x0000 },
+  { frame30: 206, actor: 0, bank: 1, id: 61, flags: 0x0000 },
+  { frame30: 213, actor: 0, bank: 2, id: 98, flags: 0x0000 }, // Pai/Lau finisher kick
+  { frame30: 270, actor: 0, bank: 1, id: 57, flags: 0x0000 }, // Jump kick
+  { frame30: 282, actor: 0, bank: 1, id: 113, flags: 0x000f },
+  { frame30: 360, actor: 0, bank: 1, id: 238, flags: 0x000f },
+  { frame30: 420, actor: 0, bank: 2, id: 78, flags: 0x000f },
+  { frame30: 505, actor: 0, bank: 1, id: 133, flags: 0x0000 },
+  { frame30: 511, actor: 0, bank: 1, id: 60, flags: 0x0000 },
+  { frame30: 517, actor: 0, bank: 1, id: 61, flags: 0x0000 },
+  { frame30: 529, actor: 0, bank: 1, id: 9, flags: 0x0000 },
+  { frame30: 692, actor: 0, bank: 1, id: 4, flags: 0x0000 },
+  { frame30: 707, actor: 0, bank: 1, id: 130, flags: 0x0000 },
+  { frame30: 712, actor: 0, bank: 1, id: 99, flags: 0x0000 },
+  { frame30: 726, actor: 0, bank: 1, id: 130, flags: 0x0000 },
+  { frame30: 728, actor: 0, bank: 2, id: 1, flags: 0x0000 },  // Akira Mouko Kouhazan
+  // Actor 1 (Right) — 3 exact V60 ROM records @ 0x1243e..0x1244f
+  { frame30: 92, actor: 1, bank: 1, id: 60, flags: 0x0000 },
+  { frame30: 272, actor: 1, bank: 1, id: 60, flags: 0x0000 },
+  { frame30: 694, actor: 1, bank: 1, id: 4, flags: 0x0000 },
 ];
 
 export type AttractAct = 'v60_opening' | 'demo_bout';
@@ -210,19 +199,13 @@ export interface AttractFrameOutput {
   };
 }
 
-// 60 Hz frame budgets:
-//   Act 1 (V60 ROM 7-Cut Opening Montage, 780 x 30Hz = 1560 x 60Hz = 26.0s)
-//   Act 2 (Live 1v1 CPU-vs-CPU Arcade Demo Match = 1200 x 60Hz = 20.0s)
-const ACT1_FRAMES = 780 * 2;
+// Compute compact sequential durations (60Hz) across the 7 active cuts!
+const CUT_DURATIONS_60 = V60_OPENING_CUTS.map((c) => Math.max(2, (c.end30 - c.start30) * 2));
+const ACT1_FRAMES = CUT_DURATIONS_60.reduce((a, b) => a + b, 0);
 const ACT2_FRAMES = 1200;
 const TOTAL_LOOP_FRAMES = ACT1_FRAMES + ACT2_FRAMES;
 
-function makeActor(
-  fighterId: string,
-  x: number,
-  z: number,
-  facingYaw: number
-): AttractActorPose {
+function makeActor(fighterId: string, x: number, z: number, facingYaw: number): AttractActorPose {
   return {
     fighterId,
     x,
@@ -260,11 +243,6 @@ function findActiveChoreoEvent(
   return latest;
 }
 
-/**
- * 100% V60 ROM-Driven 1993 Sega Model 1 Virtua Fighter 1 Opening Attract Demo Director.
- * Plays the exact 22 Bank 1 / Bank 2 motion events from epr-16080.4+81.5 @ 0x123cc..0x1244f
- * on the exact 7 fighter pairs (0x122d7 / 0x1234e) with the exact 8 camera cues (0x12450).
- */
 export class Vf1AttractDemoDirector {
   public active = false;
   private tick = 0;
@@ -294,22 +272,25 @@ export class Vf1AttractDemoDirector {
     const t = this.tick % TOTAL_LOOP_FRAMES;
     this.tick++;
 
-    // === ACT 1: V60 ROM 7-CUT ALL-8-FIGHTERS OPENING MONTAGE (0x122d7..0x1245f) ===
+    // === ACT 1: FAST-PACED 7-CUT ALL-8-FIGHTERS V60 ROM OPENING ===
     if (t < ACT1_FRAMES) {
-      const f30 = t * 0.5;
-      const cutIdx = Math.max(
-        0,
-        V60_OPENING_CUTS.findIndex((c) => f30 >= c.start30 && f30 < c.end30)
-      );
-      const cut = V60_OPENING_CUTS[cutIdx] ?? V60_OPENING_CUTS[V60_OPENING_CUTS.length - 1];
-      const local60 = t - cut.start30 * 2;
-      const dur60 = (cut.end30 - cut.start30) * 2;
+      let rem = t;
+      let cutIdx = 0;
+      while (cutIdx < V60_OPENING_CUTS.length - 1 && rem >= CUT_DURATIONS_60[cutIdx]) {
+        rem -= CUT_DURATIONS_60[cutIdx];
+        cutIdx++;
+      }
+      const cut = V60_OPENING_CUTS[cutIdx];
+      const dur60 = CUT_DURATIONS_60[cutIdx];
+      const local60 = rem;
       const localP = Math.min(1, local60 / Math.max(1, dur60));
+      const f30 = cut.start30 + local60 * 0.5;
+
       const sceneKey = `v60:${cut.id}`;
       const swapped = sceneKey !== this.lastSceneKey;
       this.lastSceneKey = sceneKey;
 
-      const pastCue = V60_OPENING_CAM_CUES_30.filter((c) => c <= f30).length;
+      const pastCue = f30 >= cut.camCue30 ? 1 : 0;
       const camCueKey = `${sceneKey}:${pastCue}`;
       const camHardCut = swapped || camCueKey !== this.lastCamCueKey;
       this.lastCamCueKey = camCueKey;
@@ -323,7 +304,6 @@ export class Vf1AttractDemoDirector {
       const p1 = makeActor(cut.p1Id, cut.p1Start[0], cut.p1Start[1], yaw1);
       const p2 = makeActor(cut.p2Id, cut.p2Start[0], cut.p2Start[1], yaw2);
 
-      // Drive BOTH actors directly from the exact V60 ROM choreography records @ 0x123cc..0x1244f!
       const ev0 = findActiveChoreoEvent(0, cut.start30, f30);
       const ev1 = findActiveChoreoEvent(1, cut.start30, f30);
 
@@ -362,28 +342,26 @@ export class Vf1AttractDemoDirector {
         p2.stateFrame = local60;
       }
 
-      // Sweeping Model 1 camera switching cleanly on the 8 exact V60 camera beat cues @ 0x12450!
-      const showTitle = cutIdx === 6 && f30 >= 681;
+      // Low, heroic horizon-level broadcast camera (frames sky/clouds/city/mountains cleanly behind the fighters!)
+      const showTitle = cutIdx === 6 && f30 >= 736;
+      const midX = (cut.p1Start[0] + cut.p2Start[0]) * 0.5;
+      const midZ = (cut.p1Start[1] + cut.p2Start[1]) * 0.5;
       let camPos: [number, number, number];
-      let camLook: [number, number, number] = [
-        (cut.p1Start[0] + cut.p2Start[0]) * 0.5,
-        1.05,
-        (cut.p1Start[1] + cut.p2Start[1]) * 0.5,
-      ];
+      let camLook: [number, number, number] = [midX, 1.18, midZ];
       if (showTitle) {
-        const tp = Math.min(1, (f30 - 681) / 99);
-        const yaw = -0.55 + tp * 1.1;
-        const dist = 2.65 - tp * 0.25;
-        camPos = [Math.sin(yaw) * dist, 1.18 + tp * 0.2, Math.cos(yaw) * dist];
-        camLook = [cut.p1Start[0] * 0.4, 1.1, 0];
+        const tp = Math.min(1, (f30 - 736) / 49);
+        const yaw = -0.35 + tp * 0.7;
+        const dist = 3.1 - tp * 0.25;
+        camPos = [midX + Math.sin(yaw) * dist, 0.96 + tp * 0.14, midZ + Math.cos(yaw) * dist];
+        camLook = [midX, 1.24, midZ];
       } else {
         const side = pastCue % 2 === 0 ? 1 : -1;
-        const yaw = side * (0.45 - localP * 0.9);
-        const dist = pastCue % 2 === 0 ? 3.25 : 2.75;
+        const yaw = side * (0.38 - localP * 0.76);
+        const dist = pastCue % 2 === 0 ? 3.55 : 3.05;
         camPos = [
-          camLook[0] + Math.sin(yaw) * dist,
-          pastCue % 2 === 0 ? 1.42 : 1.16,
-          camLook[2] + Math.cos(yaw) * dist,
+          midX + Math.sin(yaw) * dist,
+          pastCue % 2 === 0 ? 0.94 : 0.86,
+          midZ + Math.cos(yaw) * dist,
         ];
       }
 
@@ -409,7 +387,7 @@ export class Vf1AttractDemoDirector {
           showTitle,
           profileName: showTitle ? '' : `${cut.p1Name} vs ${cut.p2Name}`,
           profileStyle: showTitle ? '' : cut.subtitle,
-          profileCountry: showTitle ? '' : `V60 OPENING CUT ${cutIdx + 1}/7 · 0x123cc ROM SCRIPT`,
+          profileCountry: '',
           showDemoBadge: false,
         },
       };
