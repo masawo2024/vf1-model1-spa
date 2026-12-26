@@ -1155,11 +1155,11 @@ export function applyCombatRigPose(
     _romSample[1] = targetRootY;
   }
 
-  // Keep BOTH short-hop and high-leap pounce outside the floor & supine opponent mesh:
-  // zero baked root XZ lunge so the clip never drags knees inside the downed body, and clamp pelvis >= 0.72m!
+  // Zero baked root XZ lunge during pounce so standoff stays accurate, while preserving each fighter's
+  // authentic ROM landing height (Wolf B2#227 minY=0.10m, Jeffry B2#504 minY=0.07m — NEVER float at 0.72m!).
   if (f.state === 'attack' && f.moveId === 'pounce') {
     _romSample[0] = 0;
-    _romSample[1] = Math.max(0.72, _romSample[1]);
+    _romSample[1] = Math.max(0.08, _romSample[1]);
     _romSample[2] = 0;
   }
   const isSyncThrow = f.state === 'throw_exec' || f.state === 'thrown';
