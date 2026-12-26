@@ -1080,6 +1080,13 @@ export function hasFighterLowKG(fighterId: string): boolean {
   return !!FIGHTER_MOVE_FLAVOR[key]?.lowKG;
 }
 
+/** Authentic V60 ROM Cmd[22] (standing low down attack ↓+P vs downed foe) exists ONLY on Akira (B2#503), Pai (B2#595), Dural (B2#595). */
+export function hasFighterLowDown(fighterId: string): boolean {
+  const base = fighterId.replace(/-2p$/, '');
+  const key = base.startsWith('akira') ? 'akira' : base;
+  return key === 'akira' || key === 'pai' || key === 'dural';
+}
+
 export function hasFighterSomersault(fighterId: string): boolean {
   const base = fighterId.replace(/-2p$/, '');
   const key = base.startsWith('akira') ? 'akira' : base;
@@ -1110,7 +1117,7 @@ export function getFighterCommandList(fighterId: string): Array<[string, string]
     rows.push(['↖ + K (後上+K)', 'サマーソルトキック Somersault Kick']);
   }
   rows.push(
-    ['↑+P / ↓+P', `ダウン攻撃: ${fl.pounce} (相手ダウン中)`],
+    [hasFighterLowDown(key) ? '↑+P / ↓+P' : '↑ + P', `ダウン攻撃: ${fl.pounce} (相手ダウン中)`],
     key === 'akira'
       ? ['→ + P+G', '倒身捜腿 (コマンド投げ・P+G単体投げなし)']
       : ['P + G (or U)', fl.throwLabel]

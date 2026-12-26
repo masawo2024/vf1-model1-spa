@@ -13,6 +13,7 @@ import {
   getFighterMoveLabel,
   getFighterMoveTiming,
   hasFighterCmdThrow,
+  hasFighterLowDown,
   hasFighterLowKG,
   hasFighterSomersault,
   VF1_MOVES,
@@ -1400,7 +1401,13 @@ export class Vf1CombatEngine {
         this.startPounceAttack(f, opp, 0);
         return;
       }
-      if (opp.state === 'knockdown' && inp.pPressed && !inp.g && (inp.down || distToDown < 1.38)) {
+      if (
+        hasFighterLowDown(f.fighterId) &&
+        opp.state === 'knockdown' &&
+        inp.pPressed &&
+        !inp.g &&
+        (inp.down || distToDown < 1.38)
+      ) {
         this.startAttack(f, 'lowDown');
         return;
       }

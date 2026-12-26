@@ -3,6 +3,7 @@ import {
   FIGHTER_CMD_THROWS,
   getFighterMoveLabel,
   getFighterMoveTiming,
+  hasFighterLowDown,
   hasFighterLowKG,
   hasFighterSomersault,
   type MoveId,
@@ -526,9 +527,9 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
     }
   }
 
-  // 12. Down Attacks (↓+P & ↑+P — verified against 4-second downed opponent!)
-  cases.push(
-    {
+  // 12. Down Attacks (↑+P for all 9; Cmd[22] ↓+P ONLY for Akira / Pai / Dural!)
+  if (hasFighterLowDown(key)) {
+    cases.push({
       id: 'lowDown',
       name: key === 'akira' ? '2連ダウン攻撃 (↓+P)' : 'ダウン攻撃 (↓+P)',
       command: '↓ + P (相手ダウン中)',
@@ -539,20 +540,20 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
         { frames: 2, dir: 'D', p: true, pTap: true },
         { frames: 62, dir: 'N' },
       ],
-    },
-    {
-      id: 'pounce',
-      name: key === 'akira' ? '2連飛び込みダウン (↑+P)' : '飛び込みダウン (↑+P)',
-      command: '↑ + P (相手ダウン中)',
-      expectedSeq: ['pounce'],
-      expectDownHit: true,
-      setup: 'downed',
-      buildSteps: () => [
-        { frames: 2, dir: 'U', p: true, pTap: true },
-        { frames: 84, dir: 'N' },
-      ],
-    }
-  );
+    });
+  }
+  cases.push({
+    id: 'pounce',
+    name: key === 'akira' ? '2連飛び込みダウン (↑+P)' : '飛び込みダウン (↑+P)',
+    command: '↑ + P (相手ダウン中)',
+    expectedSeq: ['pounce'],
+    expectDownHit: true,
+    setup: 'downed',
+    buildSteps: () => [
+      { frames: 2, dir: 'U', p: true, pTap: true },
+      { frames: 84, dir: 'N' },
+    ],
+  });
 
   return cases;
 }
