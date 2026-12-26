@@ -571,10 +571,10 @@ export class Vf1CombatEngine {
       const bufferDuringHitstop = (f: FighterState, inp: FighterInput | null) => {
         if (!inp || f.state !== 'attack' || !f.moveId) return;
         if (inp.pPressed) {
-          const nextP = getFighterComboNext(f.fighterId, f.moveId, 'p', { down: inp.down, back: inp.back });
+          const nextP = getFighterComboNext(f.fighterId, f.moveId, 'p', { down: inp.down, back: inp.back, up: inp.up });
           if (nextP) f.bufferedChain = nextP;
         } else if (inp.kPressed) {
-          const nextK = getFighterComboNext(f.fighterId, f.moveId, 'k', { down: inp.down, back: inp.back });
+          const nextK = getFighterComboNext(f.fighterId, f.moveId, 'k', { down: inp.down, back: inp.back, up: inp.up });
           if (nextK) f.bufferedChain = nextK;
         }
       };
@@ -1334,10 +1334,10 @@ export class Vf1CombatEngine {
       const bufEnd = Math.min(timing.total60 - 2, timing.chain60 + 16);
       if (f.moveFrame >= 1 && f.moveFrame <= bufEnd) {
         if (inp.pPressed) {
-          const nextP = getFighterComboNext(f.fighterId, f.moveId, 'p', { down: inp.down, back: inp.back });
+          const nextP = getFighterComboNext(f.fighterId, f.moveId, 'p', { down: inp.down, back: inp.back, up: inp.up });
           if (nextP) f.bufferedChain = nextP;
         } else if (inp.kPressed) {
-          const nextK = getFighterComboNext(f.fighterId, f.moveId, 'k', { down: inp.down, back: inp.back });
+          const nextK = getFighterComboNext(f.fighterId, f.moveId, 'k', { down: inp.down, back: inp.back, up: inp.up });
           if (nextK) f.bufferedChain = nextK;
         }
       }
@@ -1594,12 +1594,21 @@ export class Vf1CombatEngine {
           if (Math.abs(f.z) > clearDist) f.z = sz * clearDist;
         }
       }
-      // Land cleanly ON TOP of the outer arena ground flush with the bottom of the 50cm ring pedestal!
+      // Land cleanly ON TOP of the outer arena ground flush with the bottom of the 50cm ring pedestal,
+      // with authentic weighty bounce & mat thud instead of dead-stopping!
       if (f.y <= OUTER_GROUND_Y) {
         f.y = OUTER_GROUND_Y;
-        f.vy = 0;
-        f.vx *= 0.72;
-        f.vz *= 0.72;
+        if (Math.abs(f.vy) > 1.8) {
+          f.vy = -f.vy * 0.34;
+          f.vx *= 0.48;
+          f.vz *= 0.48;
+          this.cameraShake = Math.max(this.cameraShake, 0.055);
+          this.sfxQueue.push({ kind: 'matLand' });
+        } else {
+          f.vy = 0;
+          f.vx *= 0.72;
+          f.vz *= 0.72;
+        }
       }
       return;
     }

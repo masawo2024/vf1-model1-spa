@@ -74,7 +74,7 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     end30: 360,
     p1Id: 'jeffry',
     p2Id: 'wolf',
-    stageRingId: 'wolf',
+    stageRingId: 'jacky', // Original 1993 VF1 arcade screenshot: bright blue sky & white clouds!
     p1Start: [-0.60, 0.00],
     p2Start: [0.60, 0.00],
     p1Name: 'JEFFRY McWILD',
@@ -299,20 +299,23 @@ export class Vf1AttractDemoDirector {
 
       if (ev0) {
         const age0 = Math.max(0, f30 - ev0.frame30);
-        // ROM paired throw fix: all three flags=0x000f events are paired throw clips sharing exact origin (0,0)!
-        //   Cut 3: B1#112 (80f thrower) + B1#113 (80f victim — exact ROM pair!)
-        //   Cut 4: B1#237 (57f thrower) + B1#238 (37f victim — Sarah Neck Breaker!)
-        //   Cut 5: B2#92  (46f thrower) + B2#93  (46f victim — Kage Hagakure toss!)
+        // ROM paired throw fix: all three flags=0x000f events are paired throw clips sharing exact origin (0,0) & SAME facingYaw!
+        //   Cut 3: Jeffry (att) = B1#112 (80f thrower) + Wolf (def) = B1#113 (80f victim) — proved by 1993 arcade screenshot!
+        //   Cut 4: Sarah  (att) = B1#237 (57f thrower) + Lau  (def) = B1#238 (37f victim — Neck Breaker!)
+        //   Cut 5: Kage   (att) = B2#92  (46f thrower) + Sarah(def) = B2#93  (46f victim — Hagakure toss!)
         if (ev0.bank === 1 && ev0.id === 113) {
           att.x = 0; att.z = 0; def.x = 0; def.z = 0;
-          att.directRomMotion = { bank: 1, id: 113, frameFloat: age0, loop: false, useRomY: true };
-          def.directRomMotion = { bank: 1, id: 112, frameFloat: age0, loop: false, useRomY: true };
+          def.facingYaw = att.facingYaw;
+          att.directRomMotion = { bank: 1, id: 112, frameFloat: age0, loop: false, useRomY: true };
+          def.directRomMotion = { bank: 1, id: 113, frameFloat: age0, loop: false, useRomY: true };
         } else if (ev0.bank === 1 && ev0.id === 238) {
           att.x = 0; att.z = 0; def.x = 0; def.z = 0;
+          def.facingYaw = att.facingYaw;
           att.directRomMotion = { bank: 1, id: 237, frameFloat: age0, loop: false, useRomY: true };
           def.directRomMotion = { bank: 1, id: 238, frameFloat: age0, loop: false, useRomY: true };
         } else if (ev0.bank === 2 && ev0.id === 78) {
           att.x = 0; att.z = 0; def.x = 0; def.z = 0;
+          def.facingYaw = att.facingYaw;
           att.directRomMotion = { bank: 2, id: 92, frameFloat: age0, loop: false, useRomY: true };
           def.directRomMotion = { bank: 2, id: 93, frameFloat: age0, loop: false, useRomY: true };
         } else {

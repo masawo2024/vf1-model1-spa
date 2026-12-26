@@ -982,7 +982,7 @@ export function getFighterComboNext(
   fighterId: string,
   curMove: MoveId,
   press: 'p' | 'k',
-  dir: { down: boolean; back: boolean }
+  dir: { down: boolean; back: boolean; up?: boolean }
 ): MoveId | null {
   const base = fighterId.replace(/-2p$/, '');
   const key = base.startsWith('akira') ? 'akira' : base;
@@ -1004,6 +1004,10 @@ export function getFighterComboNext(
 
   if (curMove === 'p3') {
     if (press === 'k') {
+      if (key === 'sarah' && dir.up) {
+        // Authentic 1993 VF1 Sarah Combo Somersault (P-P-P-↖+K / P-P-P-↑+K)!
+        return 'somersault';
+      }
       if (key === 'pai' || key === 'lau' || key === 'sarah' || key === 'dural') {
         return dir.down ? 'pppkLow' : 'pppk';
       }
@@ -1034,7 +1038,7 @@ const FIGHTER_COMBO_SUMMARY: Record<string, string> = {
   pai: 'P-P-P-K · P-P-P-↓+K · P-P-K · P-K',
   lau: 'P-P-P-K · P-P-P-↓+K · P-P-K · P-K',
   jacky: 'P-P-P · P-P-K · P-P-←+P-K · P-K · K-K',
-  sarah: 'P-P-P-K · P-P-P-↓+K · P-P-K · P-K · K-K · →+K-K',
+  sarah: 'P-P-P-K · P-P-P-↓+K · P-P-P-↖+K · P-P-K · P-K · K-K · →+K-K',
   kage: 'P-P-P-K · P-P-K · P-K',
   wolf: 'P-P-P (3連打) · P-K',
   jeffry: 'P-P-P (3連打) · P-K',
