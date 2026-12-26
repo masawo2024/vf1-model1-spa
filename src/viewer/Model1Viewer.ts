@@ -215,8 +215,10 @@ export class Model1Viewer {
     this.syncMaterialSide();
 
     this.shadowMaterial = createPlanarShadowMaterial();
+    this.shadowMaterial.uniforms.uRingHalf.value = 4.02;
     this.ringOutShadowMaterial = createPlanarShadowMaterial();
     this.ringOutShadowMaterial.uniforms.uPlaneY.value = -0.505;
+    this.ringOutShadowMaterial.uniforms.uRingHalf.value = 999.0;
 
     this.wireframeMaterial = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
@@ -868,9 +870,9 @@ export class Model1Viewer {
           const usePlanar = this.options.showShadow && this.options.qualityPreset !== 'low';
           const showDisc = this.options.showShadow && this.options.qualityPreset === 'low';
           if (this.p1Rig) {
-            const p1RingOut = p1.state === 'ringout';
-            // Authentic Sega Model 1 directional light-projected polygonal shadow on BOTH the ring deck (+0.018m)
-            // and the lower outer arena ground (-0.505m) during Ring Out — never a flat unlit round blob!
+            const p1RingOut = p1.state === 'ringout' || Math.abs(p1.x) > 4.02 || Math.abs(p1.z) > 4.02;
+            // Authentic Sega Model 1 directional light-projected polygonal shadow on BOTH the ring deck (+0.018m,
+            // clipped cleanly at the stone pedestal edge ±4.02m) and the lower outer arena ground (-0.505m)!
             const p1ShadowMat = p1RingOut ? this.ringOutShadowMaterial : this.shadowMaterial;
             for (const sm of this.p1Rig.shadowMeshes) {
               sm.visible = usePlanar;
@@ -891,7 +893,7 @@ export class Model1Viewer {
             this.p1DiscShadow.visible = false;
           }
           if (this.p2Rig) {
-            const p2RingOut = p2.state === 'ringout';
+            const p2RingOut = p2.state === 'ringout' || Math.abs(p2.x) > 4.02 || Math.abs(p2.z) > 4.02;
             const p2ShadowMat = p2RingOut ? this.ringOutShadowMaterial : this.shadowMaterial;
             for (const sm of this.p2Rig.shadowMeshes) {
               sm.visible = usePlanar && !hideP2;

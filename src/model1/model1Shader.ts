@@ -115,10 +115,13 @@ export function createPlanarShadowMaterial(): THREE.ShaderMaterial {
       uLightDir: { value: new THREE.Vector3(0.45, 0.78, 0.43).normalize() },
       uPlaneY: { value: 0.0 },
       uShadowAlpha: { value: 0.38 },
+      /** Ring half-extent for clipping deck shadows cleanly at ±uRingHalf (prevents floating shadows off the edge!) */
+      uRingHalf: { value: 999.0 },
     },
     vertexShader: /* glsl */ `
       uniform vec3 uLightDir;
       uniform float uPlaneY;
+      varying vec2 vProjXZ;
 
       void main() {
         vec4 worldPos = modelMatrix * vec4(position, 1.0);
@@ -130,12 +133,16 @@ export function createPlanarShadowMaterial(): THREE.ShaderMaterial {
           uPlaneY + 0.0005,
           worldPos.z - l.z * t
         );
+        vProjXZ = projected.xz;
         gl_Position = projectionMatrix * viewMatrix * vec4(projected, 1.0);
       }
     `,
     fragmentShader: /* glsl */ `
       uniform float uShadowAlpha;
+      uniform float uRingHalf;
+      varying vec2 vProjXZ;
       void main() {
+        if (abs(vProjXZ.x) > uRingHalf || abs(vProjXZ.y) > uRingHalf) discard;
         gl_FragColor = vec4(0.03, 0.04, 0.07, uShadowAlpha);
       }
     `,

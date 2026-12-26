@@ -788,22 +788,21 @@ export class Vf1CombatEngine {
           return;
         }
         // Authentic 1993 VF1 ↑+P Leaping Down Attack (追い討ち) jump-cancel forgiveness:
-        // When a player presses ↑ slightly before P (typical human timing 1-18 frames), cancel the early
-        // jump immediately into the homing pounce down attack onto the knocked-down opponent!
+        // - Short ↑ tap (stateFrame < 6): authentic ROM low-hop pounce from Y=0.
+        // - Longer ↑ hold (stateFrame 6..28): keep climbing height f.y (high-leap down attack!) and arc cleanly
+        //   down to Y=0 right as the attack hits!
         const oppDownForPounce =
           opp.state === 'knockdown' || (opp.state === 'juggle' && opp.y < 0.45 && opp.vy <= 0);
         if (
-          f.stateFrame <= 18 &&
+          f.stateFrame <= 28 &&
           inp.pPressed &&
           oppDownForPounce &&
           !opp.downHitTaken &&
-          Math.hypot(opp.x - f.x, opp.z - f.z) < 4.2
+          Math.hypot(opp.x - f.x, opp.z - f.z) < 4.5
         ) {
-          f.y = 0;
-          f.vy = 0;
-          f.vx = 0;
-          f.vz = 0;
-          this.startPounceAttack(f, opp);
+          const isHighHold = f.stateFrame >= 6 && f.y > 0.12;
+          const keepY = isHighHold ? f.y : 0;
+          this.startPounceAttack(f, opp, keepY);
           return;
         }
         if (inp.kPressed) {
@@ -1285,8 +1284,8 @@ export class Vf1CombatEngine {
       opp.state === 'knockdown' || (opp.state === 'juggle' && opp.y < 0.45 && opp.vy <= 0);
     if (oppDownOrLanding && !opp.downHitTaken) {
       const distToDown = Math.hypot(opp.x - f.x, opp.z - f.z);
-      if (inp.pPressed && inp.up && distToDown < 4.2) {
-        this.startPounceAttack(f, opp);
+      if (inp.pPressed && inp.up && distToDown < 4.5) {
+        this.startPounceAttack(f, opp, 0);
         return;
       }
       if (opp.state === 'knockdown' && inp.pPressed && !inp.g && (inp.down || distToDown < 1.38)) {
@@ -1684,24 +1683,36 @@ export class Vf1CombatEngine {
   }
 
   /** Authentic 1993 VF1 Leaping Down Attack (↑+P Pounce — uses each fighter's own ROM rY curve!) */
-  private startPounceAttack(f: FighterState, opp: FighterState): void {
+  private startPounceAttack(f: FighterState, opp: FighterState, startY = 0): void {
     this.startAttack(f, 'pounce');
     const timing = getFighterMoveTiming(f.fighterId, 'pounce');
-    const dx = opp.x - f.x;
-    const dz = opp.z - f.z;
-    // The Bank 2 ROM clip's own rY channel drives the authentic vertical arc (Akira 1.39m .. Dural 2.49m).
-    // Glide horizontally along Y=0 so the attacker lands right on the downed opponent on exact ROM impact frame!
+    // Aim at the downed opponent's ABDOMEN/CHEST (shifted -0.28m along opponent's supine spine behind root/pelvis)
+    // instead of stopping at their knees!
+    const oppBackX = -Math.sin(opp.facingYaw);
+    const oppBackZ = -Math.cos(opp.facingYaw);
+    const targetX = opp.x + oppBackX * 0.28;
+    const targetZ = opp.z + oppBackZ * 0.28;
+    const dx = targetX - f.x;
+    const dz = targetZ - f.z;
     const flightTime = Math.max(0.2, timing.startup60 * DT);
-    f.y = 0;
-    f.vy = 0;
+    // Short ↑ tap: pure Bank 2 ROM rY curve (startY = 0).
+    // Longer ↑ hold: preserve the airborne height and arc cleanly down onto the opponent's abdomen!
+    if (startY > 0.12) {
+      f.y = startY;
+      f.vy = Math.max(0.5, (0 - startY - 0.5 * VF1_GRAVITY * flightTime * flightTime) / flightTime);
+    } else {
+      f.y = 0;
+      f.vy = 0;
+    }
     f.vx = Math.max(-5.8, Math.min(5.8, dx / flightTime));
     f.vz = Math.max(-5.8, Math.min(5.8, dz / flightTime));
     f.facingYaw = Math.atan2(dx, dz);
   }
 
   private resolveBodyCollision(): void {
-    // Allow jumping over opponent cleanly and never separate during a synchronized throw
+    // Allow jumping over opponent cleanly and never separate during a synchronized throw or leaping pounce!
     if (this.activeThrow) return;
+    if (this.p1.moveId === 'pounce' || this.p2.moveId === 'pounce') return;
     if (Math.abs(this.p1.y - this.p2.y) > 0.95) return;
 
     const dx = this.p2.x - this.p1.x;
