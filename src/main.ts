@@ -828,7 +828,7 @@ class Vf1ViewerApp {
           </div>
 
           <div class="hud-top-right">
-            <div class="hud-build-ts" id="hud-build-ts">v82 · ${__VF1_BUILD_TIME__}</div>
+            <div class="hud-build-ts" id="hud-build-ts">v83 · ${__VF1_BUILD_TIME__}</div>
             <div class="hud-fps" id="hud-fps">-- FPS</div>
             <div id="hud-framems">CPU render: -- ms</div>
             <div id="hud-tris">Tris: -- | Calls: --</div>
@@ -1166,8 +1166,11 @@ class Vf1ViewerApp {
     });
     this.el('btn-audio-pill').addEventListener('click', (e) => {
       e.stopPropagation();
-      const isCurrentlyOn = this.playSfxEnabled || this.playBgmEnabled;
-      if (isCurrentlyOn && !this.audioUserMuted) {
+      const isActuallyPlaying =
+        this.audio.isRunning() &&
+        !this.audioUserMuted &&
+        (this.playSfxEnabled || this.playBgmEnabled);
+      if (isActuallyPlaying) {
         // Toggle OFF
         this.audioUserMuted = true;
         this.playSfxEnabled = false;
@@ -1177,7 +1180,7 @@ class Vf1ViewerApp {
         this.bgm.setEnabled(false, this.audio.getContext());
         this.updateAudioPillUi();
       } else {
-        // Toggle ON & unlock Web Audio
+        // Toggle ON & unlock Web Audio + re-enable BGM explicitly!
         this.audioUserMuted = false;
         this.playSfxEnabled = true;
         this.playBgmEnabled = true;
@@ -1185,8 +1188,9 @@ class Vf1ViewerApp {
         this.el<HTMLInputElement>('chk-play-bgm').checked = true;
         void this.audio.unlock().then((ok) => {
           if (ok) {
-            this.playCombatSfx({ kind: 'roundGo' });
+            this.bgm.setEnabled(true, this.audio.getContext());
             this.startPlayBgmIfReady();
+            this.playCombatSfx({ kind: 'roundGo' });
           }
           this.updateAudioPillUi();
         });
@@ -2337,10 +2341,13 @@ class Vf1ViewerApp {
   private updateAudioPillUi(): void {
     const pill = document.getElementById('btn-audio-pill');
     if (!pill) return;
-    const isOn = (this.playSfxEnabled || this.playBgmEnabled) && !this.audioUserMuted;
-    if (!isOn) {
+    const isActuallyPlaying =
+      this.audio.isRunning() &&
+      !this.audioUserMuted &&
+      (this.playSfxEnabled || this.playBgmEnabled);
+    if (!isActuallyPlaying) {
       pill.textContent = '🔇';
-      pill.title = '音声 OFF（タップで ON）';
+      pill.title = this.audioUserMuted ? '音声 OFF（タップで ON）' : 'タップで音声・BGM を有効化';
       pill.className = 'audio-pill locked';
     } else {
       pill.textContent = '🔊';

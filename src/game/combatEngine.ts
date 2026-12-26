@@ -928,10 +928,12 @@ export class Vf1CombatEngine {
           return;
         }
         // Authentic 1993 VF1 V60 0xFE9D93..0xFE9E09 ↑+P Leaping Down Attack (追い討ち):
-        // Cancel jump into the fighter's exact ROM Bank 2 pounce script (k=130).
-        // Zero separate physics f.y/f.vy parabola (prevents double-height & mid-air flailing 'jump' legs!).
+        // V60 bit 0xF (downed) stays set until getup completes (fee1b6: and.w #4170, -36[R25]),
+        // so early getup (first ~16 frames before rising off the mat) is still pounce-targetable!
         const oppDownForPounce =
-          opp.state === 'knockdown' || (opp.state === 'juggle' && opp.y < 0.45 && opp.vy <= 0);
+          opp.state === 'knockdown' ||
+          (opp.state === 'getup' && opp.stateFrame < 16) ||
+          (opp.state === 'juggle' && opp.y < 0.45 && opp.vy <= 0);
         if (
           f.stateFrame <= 45 &&
           inp.pPressed &&
@@ -2018,9 +2020,14 @@ export class Vf1CombatEngine {
       return;
     }
 
-    // Handle VF1 Down Attacks (Pounce / Ground Strike) against knocked-down (or just-landing) opponents!
+    // Handle VF1 Down Attacks (Pounce / Ground Strike) against knocked-down, early-getup (V60 bit 0xF stays set
+    // until fee1b6 clears it on rising completion!), or just-landing opponents!
     // Authentic ROM 2-Hit Down Attack for Akira (B2#503 ↓+P: f18 + f30; B2#196 ↑+P: f30 + f44)!
-    if (def.state === 'knockdown' || (spec.hitsDowned && def.state === 'juggle' && def.y < 0.35)) {
+    if (
+      def.state === 'knockdown' ||
+      (def.state === 'getup' && def.stateFrame < 16) ||
+      (spec.hitsDowned && def.state === 'juggle' && def.y < 0.35)
+    ) {
       if (!spec.hitsDowned) return;
       const isAkira2Hit =
         att.fighterId.startsWith('akira') &&
