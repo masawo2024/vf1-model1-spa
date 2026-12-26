@@ -276,58 +276,71 @@ export class Vf1AttractDemoDirector {
       const camHardCut = swapped || cueCount !== this.lastCamCueCount;
       this.lastCamCueCount = cueCount;
 
-      // Exact ROM positions (0x122d7 / 0x1234e) & yaw (0xc000 facing +X, 0x4000 facing -X)
-      const p1 = makeActor(cut.p1Id, cut.p1Start[0], cut.p1Start[1], Math.PI * 0.5);
-      const p2 = makeActor(cut.p2Id, cut.p2Start[0], cut.p2Start[1], -Math.PI * 0.5);
+      // Cut 1: Sarah is on the RIGHT (+0.70, facing -X) and executes ev0 (B1#1 / B1#9) against Kage on the LEFT (-0.70)!
+      const isCut1Swapped = cutIdx === 0;
+      const p1 = makeActor(
+        cut.p1Id,
+        cut.p1Start[0],
+        cut.p1Start[1],
+        Math.PI * 0.5
+      );
+      const p2 = makeActor(
+        cut.p2Id,
+        cut.p2Start[0],
+        cut.p2Start[1],
+        -Math.PI * 0.5
+      );
 
       const ev0 = findActiveChoreoEvent(0, cut.start30, f30);
       const ev1 = findActiveChoreoEvent(1, cut.start30, f30);
+      const att = isCut1Swapped ? p2 : p1;
+      const def = isCut1Swapped ? p1 : p2;
+      const attDir = isCut1Swapped ? -1 : 1;
 
       if (ev0) {
         const age0 = Math.max(0, f30 - ev0.frame30);
-        // ROM paired throw fix: B1#238 in Cut 4 (0x123cc[8], flags=0x000f) is Sarah's Neck Breaker VICTIM clip!
-        // Pair attacker B1#237 (left) with victim B1#238 (right) straight from V60 Cmd[39].
+        // ROM paired throw fix: Cut 4 (B1#237/238 Neck Breaker) & Cut 5 (B2#92/93 Kage toss) share exact origin (0,0)!
         if (ev0.bank === 1 && ev0.id === 238) {
-          p1.directRomMotion = { bank: 1, id: 237, frameFloat: age0, loop: false, useRomY: true };
-          p2.directRomMotion = { bank: 1, id: 238, frameFloat: age0, loop: false, useRomY: true };
+          att.x = 0; att.z = 0; def.x = 0; def.z = 0;
+          att.directRomMotion = { bank: 1, id: 237, frameFloat: age0, loop: false, useRomY: true };
+          def.directRomMotion = { bank: 1, id: 238, frameFloat: age0, loop: false, useRomY: true };
         } else if (ev0.bank === 2 && ev0.id === 78) {
-          // Cut 5: Kage's paired throw vs Sarah (using ROM B2#92 / B2#93 Hagakure toss pair!)
-          p1.directRomMotion = { bank: 2, id: 92, frameFloat: age0, loop: false, useRomY: true };
-          p2.directRomMotion = { bank: 2, id: 93, frameFloat: age0, loop: false, useRomY: true };
+          att.x = 0; att.z = 0; def.x = 0; def.z = 0;
+          att.directRomMotion = { bank: 2, id: 92, frameFloat: age0, loop: false, useRomY: true };
+          def.directRomMotion = { bank: 2, id: 93, frameFloat: age0, loop: false, useRomY: true };
         } else {
-          p1.directRomMotion = {
+          // Close attacker slightly into real strike contact distance (~0.92m) so hits visibly connect!
+          att.x += attDir * 0.24;
+          att.directRomMotion = {
             bank: ev0.bank,
             id: ev0.id,
             frameFloat: age0,
             loop: false,
             useRomY: true,
           };
+          if (age0 >= 7) {
+            const r60 = Math.floor((age0 - 7) * 2);
+            def.state = cutIdx === 1 ? 'hitstun' : 'knockdown';
+            def.stateFrame = r60;
+            def.x += attDir * Math.min(cutIdx === 1 ? 0.32 : 0.72, (1 - Math.exp(-r60 / 10)) * 0.72);
+          }
         }
       } else {
-        p1.state = 'idle';
-        p1.stateFrame = Math.floor((f30 - cut.start30) * 2);
+        att.state = 'idle';
+        att.stateFrame = Math.floor((f30 - cut.start30) * 2);
       }
 
-      if (ev1) {
-        p2.directRomMotion = {
+      if (ev1 && !def.directRomMotion && (!ev0 || f30 - ev0.frame30 < 7)) {
+        def.directRomMotion = {
           bank: ev1.bank,
           id: ev1.id,
           frameFloat: Math.max(0, f30 - ev1.frame30),
           loop: false,
           useRomY: true,
         };
-      } else if (!p2.directRomMotion && ev0) {
-        // Synchronize Actor 1 reaction to Actor 0's active strike so no hit whiffs into thin air!
-        const age30 = Math.max(0, f30 - ev0.frame30);
-        if (age30 >= 8) {
-          const r60 = Math.floor((age30 - 8) * 2);
-          p2.state = cutIdx === 1 ? 'hitstun' : 'knockdown';
-          p2.stateFrame = r60;
-          p2.x += Math.min(cutIdx === 1 ? 0.3 : 0.7, (1 - Math.exp(-r60 / 10)) * 0.7);
-        }
-      } else if (!p2.directRomMotion) {
-        p2.state = 'idle';
-        p2.stateFrame = Math.floor((f30 - cut.start30) * 2);
+      } else if (!def.directRomMotion && def.state === 'idle') {
+        def.state = 'idle';
+        def.stateFrame = Math.floor((f30 - cut.start30) * 2);
       }
 
       // Standard neutral Model 1 side-broadcast camera cutting strictly on the 8 ROM cues (0x12450)

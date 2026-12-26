@@ -1147,10 +1147,9 @@ export function applyCombatRigPose(
     _romSample[1] = targetRootY;
   }
 
-  // Keep pounce pelvis >= 0.58m so bent knees/feet land cleanly ON the opponent's belly surface (Y≈0.18..0.24m)
-  // without piercing underground or through the supine opponent's chest!
+  // Keep pounce pelvis >= 0.62m so bent knees/feet remain cleanly outside the floor and supine opponent's mesh!
   if (f.state === 'attack' && f.moveId === 'pounce') {
-    _romSample[1] = Math.max(0.58, _romSample[1]);
+    _romSample[1] = Math.max(0.62, _romSample[1]);
   }
   const isSyncThrow = f.state === 'throw_exec' || f.state === 'thrown';
   const isGroundedRingOut =

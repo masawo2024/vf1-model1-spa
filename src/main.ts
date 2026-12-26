@@ -1028,6 +1028,8 @@ class Vf1ViewerApp {
       const mode = (e.target as HTMLSelectElement).value as '8' | '12' | '16' | 'inf';
       const ringSpec = STAGE_RINGS.find((r) => r.id === this.stageRingId);
       this.combat.setRingSizeMode(mode, ringSpec?.ringIds !== null);
+      const scaleXZ = mode === '8' ? 1.0 : mode === '12' ? 1.5 : mode === '16' ? 2.0 : 2.5;
+      this.viewer.setStageRingScale(scaleXZ);
     });
     this.el<HTMLSelectElement>('play-ring-select').addEventListener('change', (e) => {
       this.stageRingId = (e.target as HTMLSelectElement).value;
@@ -1959,6 +1961,9 @@ class Vf1ViewerApp {
     // CRITICAL: displayFighterArena() resets viewer.sceneMode to 'arena', which freezes combatStepCallback()
     // and leaves both fighters swaying forever in 'stance'! Restore 'play' mode immediately!
     this.viewer.setPlayMode(true);
+    const curRingMode = (this.el<HTMLSelectElement>('play-ring-size-select').value || '8') as '8' | '12' | '16' | 'inf';
+    const curScale = curRingMode === '8' ? 1.0 : curRingMode === '12' ? 1.5 : curRingMode === '16' ? 2.0 : 2.5;
+    this.viewer.setStageRingScale(curScale);
     this.combat.setRingBounds(ringSpec.ringIds !== null);
     this.combat.setDifficulty('hard');
     if (swap.startDemoBout) {

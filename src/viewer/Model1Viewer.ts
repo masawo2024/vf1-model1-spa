@@ -115,6 +115,7 @@ export class Model1Viewer {
   private p1Rig: FighterRig | null = null;
   private p2Rig: FighterRig | null = null;
   private stageGeometries: THREE.BufferGeometry[] = [];
+  private stageRingHolder: THREE.Group | null = null;
   private stageBackdropMaterials: THREE.Material[] = [];
   private stageBackdropTextures: THREE.Texture[] = [];
   private stageWireMeshes: THREE.Mesh[] = [];
@@ -477,6 +478,7 @@ export class Model1Viewer {
       const bank0 = romSet.polyBanks[0];
       const bankObjs = catalog.byBank[0];
       const stageHolder = new THREE.Group();
+      this.stageRingHolder = stageHolder;
       // Sega Model 1 Bank 0 stage rings (#0..#20) are stored in native Model 1 Y-down space:
       //   Y = 0.000 is the top fighting deck, Y = +0.500 is the bottom of the 50cm thick pedestal!
       // Rotating by Rx(PI) aligns the fighting deck cleanly at Three.js Y = 0 with the 50cm pedestal hanging DOWN!
@@ -725,6 +727,7 @@ export class Model1Viewer {
     }
     for (const g of this.stageGeometries) g.dispose();
     this.stageGeometries = [];
+    this.stageRingHolder = null;
     for (const m of this.stageBackdropMaterials) m.dispose();
     this.stageBackdropMaterials = [];
     for (const t of this.stageBackdropTextures) t.dispose();
@@ -762,6 +765,14 @@ export class Model1Viewer {
    * frustum view-offset (zero pitch distortion, 0.00ms cost — ideal on smartphones above the virtual pad!).
    * Positive values shift the stage UP toward the top of the screen.
    */
+  public setStageRingScale(scaleXZ: number): void {
+    if (this.stageRingHolder) {
+      this.stageRingHolder.scale.set(scaleXZ, 1, scaleXZ);
+    }
+    const ringHalf = scaleXZ > 0 ? 4.02 * scaleXZ : 999.0;
+    this.shadowMaterial.uniforms.uRingHalf.value = ringHalf;
+  }
+
   public setStageVerticalOffset(pct: number): void {
     const clamped = Math.max(-30, Math.min(35, Math.round(pct)));
     this.stageVerticalOffsetPct = clamped;

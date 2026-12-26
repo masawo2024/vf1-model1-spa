@@ -1797,15 +1797,15 @@ export class Vf1CombatEngine {
   private startPounceAttack(f: FighterState, opp: FighterState, startY = 0): void {
     this.startAttack(f, 'pounce');
     const timing = getFighterMoveTiming(f.fighterId, 'pounce');
-    // Stand slightly beside the downed opponent's torso (0.36m standoff along approach vector) so the
-    // striking fist/elbow/foot hits the opponent's belly while knees/legs stay cleanly outside their body mesh!
+    // Stop cleanly outside the downed opponent's body mesh (0.68m standoff > MIN_SEPARATION 0.62m)
+    // so knees/legs NEVER clip inside the supine opponent while the strike lands on their abdomen!
     const rawDx = opp.x - f.x;
     const rawDz = opp.z - f.z;
     const rawDist = Math.hypot(rawDx, rawDz);
     const ux = rawDist > 0.001 ? rawDx / rawDist : Math.sin(f.facingYaw);
     const uz = rawDist > 0.001 ? rawDz / rawDist : Math.cos(f.facingYaw);
-    const targetX = opp.x - ux * 0.36;
-    const targetZ = opp.z - uz * 0.36;
+    const targetX = opp.x - ux * 0.68;
+    const targetZ = opp.z - uz * 0.68;
     const dx = targetX - f.x;
     const dz = targetZ - f.z;
     const flightTime = Math.max(0.2, timing.startup60 * DT);
@@ -1978,8 +1978,8 @@ export class Vf1CombatEngine {
       const pushZ = pLen > 0.001 ? pdz / pLen : Math.cos(att.facingYaw);
       def.vy = 0;
       def.y = 0;
-      def.vx = pushX * (spec.isPounce ? 0.55 : 0.35);
-      def.vz = pushZ * (spec.isPounce ? 0.55 : 0.35);
+      def.vx = pushX * (spec.isPounce ? 1.1 : 0.7);
+      def.vz = pushZ * (spec.isPounce ? 1.1 : 0.7);
       def.downHitReactFrames = 26;
       def.airLandBounce = true;
       def.postThrowDown = false;
