@@ -4,6 +4,7 @@ import {
   getFighterThrowPair,
   getRigLimbWorldPos,
   type FighterActionState,
+  type GetupKind,
   type PoseInputState,
   type ThrowSlotId,
 } from './combatPose';
@@ -138,6 +139,12 @@ export interface FighterState extends PoseInputState {
   hatKnockedOff: boolean;
   /** One-shot world velocity impulse [vx, vy, vz] consumed by viewer when headwear flies off */
   hatKnockImpulse: [number, number, number] | null;
+  /** Active wake-up recovery variant */
+  getupKind: GetupKind;
+  /** Prevents wake-up kick from hitting twice */
+  getupHasHit: boolean;
+  /** Pending wake-up choice buffered via button mashing during knockdown */
+  queuedGetup: GetupKind | null;
   /** Cycling authentic ROM Victory variant (0 = Row4 WinA, 1 = Row5 WinB, 2 = Row6 WinC) */
   victoryVariant: 0 | 1 | 2;
   /** Attacker fighterId when locked in a synchronized ROM throw ('thrown' state) */
@@ -191,6 +198,7 @@ interface ReplayFighterSnap {
   hitstunLow: boolean;
   postThrowDown: boolean;
   airLandBounce: boolean;
+  getupKind?: GetupKind;
   ringoutKind?: 'fwd' | 'back' | 'air';
   throwAttackerId?: string;
   activeThrowSlot?: ThrowSlotId;
@@ -272,6 +280,9 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     airLandBounce: false,
     hatKnockedOff: false,
     hatKnockImpulse: null,
+    getupKind: 'normal',
+    getupHasHit: false,
+    queuedGetup: null,
     victoryVariant: 0,
     lastMoveLabel: '',
   };
@@ -414,6 +425,9 @@ export class Vf1CombatEngine {
       f.airLandBounce = false;
       f.hatKnockedOff = false;
       f.hatKnockImpulse = null;
+      f.getupKind = 'normal';
+      f.getupHasHit = false;
+      f.queuedGetup = null;
       f.lastMoveLabel = '';
     };
     resetF(this.p1, 0);
@@ -871,22 +885,172 @@ export class Vf1CombatEngine {
       f.z += f.vz * DT;
       f.vx *= 0.82;
       f.vz *= 0.82;
-      const kdDuration =
-        this.autoTestLongDown && f.slot === 1 ? 240 : f.postThrowDown ? 42 : 56;
-      if (f.stateFrame >= kdDuration) {
+      const isLongDummy = this.autoTestLongDown && f.slot === 1;
+      const mashed = !isLongDummy && (inp.pPressed || inp.kPressed || inp.gPressed);
+
+      // Authentic 1993 VF1 arcade wake-up buffering during knockdown (attacks & rolls/dodges):
+      if (!isLongDummy) {
+        if (inp.kPressed) {
+          f.queuedGetup = inp.down ? 'lowKick' : 'midKick';
+        } else if (inp.pPressed && f.queuedGetup !== 'midKick' && f.queuedGetup !== 'lowKick') {
+          f.queuedGetup = inp.down ? 'lowKick' : 'midKick';
+        } else if (inp.gPressed || inp.up) {
+          if (!f.queuedGetup) f.queuedGetup = 'dodge';
+        } else if (inp.dashFwdPressed || inp.forward) {
+          if (!f.queuedGetup) f.queuedGetup = 'rollFwd';
+        } else if (inp.backstepPressed || inp.back) {
+          if (!f.queuedGetup) f.queuedGetup = 'rollBack';
+        }
+        // Button mashing speeds up recovery cleanly (classic 1993 VF1 feel!)
+        if (mashed) {
+          f.stateFrame += 6;
+        }
+      }
+
+      const kdDuration = isLongDummy ? 240 : f.postThrowDown ? 38 : 50;
+      // Trigger queued wake-up action as soon as the body has settled (frame >= 16) or duration expires
+      const earlyTrigger =
+        !isLongDummy &&
+        f.queuedGetup !== null &&
+        f.stateFrame >= 16 &&
+        (inp.kPressed || inp.pPressed || inp.gPressed || inp.dashFwdPressed || inp.backstepPressed);
+      if (earlyTrigger || f.stateFrame >= kdDuration) {
+        const chosen: GetupKind = f.queuedGetup ?? 'normal';
         f.state = 'getup';
         f.stateFrame = 0;
+        f.getupKind = chosen;
+        f.getupHasHit = false;
+        f.queuedGetup = null;
         f.postThrowDown = false;
         f.airLandBounce = false;
-        f.invulnFrames = 18;
+        f.invulnFrames = chosen === 'dodge' ? 24 : chosen === 'rollFwd' || chosen === 'rollBack' ? 20 : 16;
+
+        const rFwdX = Math.sin(f.facingYaw);
+        const rFwdZ = Math.cos(f.facingYaw);
+        if (chosen === 'rollFwd') {
+          f.vx = rFwdX * 3.8;
+          f.vz = rFwdZ * 3.8;
+          f.lastMoveLabel = 'Wake-Up Forward Roll';
+          this.sfxQueue.push({ kind: 'whoosh', whooshTier: 'light' });
+        } else if (chosen === 'rollBack') {
+          f.vx = -rFwdX * 3.6;
+          f.vz = -rFwdZ * 3.6;
+          f.lastMoveLabel = 'Wake-Up Back Roll';
+          this.sfxQueue.push({ kind: 'whoosh', whooshTier: 'light' });
+        } else if (chosen === 'dodge') {
+          // Lateral side-dodge perpendicular to opponent line
+          const sideSign = f.z >= 0 ? -1 : 1;
+          f.vx = -rFwdZ * sideSign * 3.4;
+          f.vz = rFwdX * sideSign * 3.4;
+          f.lastMoveLabel = 'Wake-Up Dodge';
+          this.sfxQueue.push({ kind: 'whoosh', whooshTier: 'light' });
+        } else if (chosen === 'midKick') {
+          f.vx = rFwdX * 0.9;
+          f.vz = rFwdZ * 0.9;
+          f.lastMoveLabel = 'Wake-Up Mid Kick (K)';
+        } else if (chosen === 'lowKick') {
+          f.vx = rFwdX * 0.9;
+          f.vz = rFwdZ * 0.9;
+          f.lastMoveLabel = 'Wake-Up Low Kick (↓+K)';
+        } else {
+          f.vx = 0;
+          f.vz = 0;
+        }
       }
       return;
     }
 
     if (f.state === 'getup') {
-      if (f.stateFrame >= 22) {
+      const gk = f.getupKind ?? 'normal';
+      const dur =
+        gk === 'midKick' || gk === 'lowKick'
+          ? 44
+          : gk === 'rollFwd'
+            ? 38
+            : gk === 'rollBack'
+              ? 30
+              : 24;
+
+      // Apply roll/dodge displacement & damping
+      if (gk === 'rollFwd' || gk === 'rollBack' || gk === 'dodge') {
+        f.x += f.vx * DT;
+        f.z += f.vz * DT;
+        f.vx *= 0.94;
+        f.vz *= 0.94;
+      } else if (gk === 'midKick' || gk === 'lowKick') {
+        f.x += f.vx * DT;
+        f.z += f.vz * DT;
+        f.vx *= 0.86;
+        f.vz *= 0.86;
+        if (f.stateFrame === 14) {
+          this.sfxQueue.push({ kind: 'whoosh', whooshTier: 'heavy', fighterId: f.fighterId });
+        }
+        // Active wake-up kick hitbox (frames 16..32)!
+        if (!f.getupHasHit && f.stateFrame >= 16 && f.stateFrame <= 32) {
+          const dist = Math.hypot(opp.x - f.x, opp.z - f.z);
+          const canHitOpp =
+            opp.invulnFrames <= 0 &&
+            opp.state !== 'knockdown' &&
+            opp.state !== 'ko' &&
+            opp.state !== 'ringout' &&
+            opp.y < (gk === 'lowKick' ? 0.35 : 1.0);
+          if (canHitOpp && dist <= 1.75) {
+            f.getupHasHit = true;
+            const px = Math.sin(f.facingYaw);
+            const pz = Math.cos(f.facingYaw);
+            const blocked =
+              opp.y <= 0.05 &&
+              ((gk === 'midKick' && opp.state === 'guard_high') ||
+                (gk === 'lowKick' && opp.state === 'guard_low'));
+            if (blocked) {
+              opp.vx = px * 2.2;
+              opp.vz = pz * 2.2;
+              opp.stunFrames = 14;
+              this.sfxQueue.push({ kind: 'guard' });
+            } else {
+              const isCounter = opp.state === 'attack';
+              const dmg = isCounter ? 22 : 16;
+              opp.hp = Math.max(0, opp.hp - dmg);
+              this.cameraShake = Math.max(this.cameraShake, 0.065);
+              if (opp.hp <= 0) {
+                opp.state = 'juggle';
+                opp.stateFrame = 0;
+                opp.vx = px * 2.8;
+                opp.vz = pz * 2.8;
+                opp.vy = 3.8;
+                if (isCounter) this.sfxQueue.push({ kind: 'hitCounter' });
+                this.triggerKo(f, opp);
+              } else {
+                this.sfxQueue.push({ kind: isCounter ? 'hitCounter' : 'hitHeavy' });
+                if (gk === 'lowKick' || isCounter) {
+                  opp.state = 'knockdown';
+                  opp.stateFrame = 0;
+                  opp.postThrowDown = false;
+                  opp.airLandBounce = false;
+                  opp.downHitTaken = false;
+                  opp.vx = px * 1.9;
+                  opp.vz = pz * 1.9;
+                } else {
+                  opp.state = 'hitstun';
+                  opp.stateFrame = 0;
+                  opp.stunFrames = 18;
+                  opp.hitstunLow = false;
+                  opp.vx = px * 2.4;
+                  opp.vz = pz * 2.4;
+                }
+              }
+            }
+          }
+        }
+      }
+
+      if (f.stateFrame >= dur) {
         f.state = 'idle';
         f.stateFrame = 0;
+        f.getupKind = 'normal';
+        f.getupHasHit = false;
+        f.vx = 0;
+        f.vz = 0;
       }
       return;
     }
@@ -2338,6 +2502,7 @@ export class Vf1CombatEngine {
       hitstunLow: f.hitstunLow,
       postThrowDown: f.postThrowDown,
       airLandBounce: f.airLandBounce,
+      getupKind: f.getupKind,
       ringoutKind: f.ringoutKind,
       throwAttackerId: f.throwAttackerId,
       activeThrowSlot: f.activeThrowSlot,
@@ -2382,6 +2547,7 @@ export class Vf1CombatEngine {
     dst.hitstunLow = a.hitstunLow;
     dst.postThrowDown = a.postThrowDown;
     dst.airLandBounce = a.airLandBounce;
+    dst.getupKind = a.getupKind ?? 'normal';
     dst.ringoutKind = a.ringoutKind;
     dst.throwAttackerId = a.throwAttackerId;
     dst.activeThrowSlot = a.activeThrowSlot;

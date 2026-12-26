@@ -2194,18 +2194,23 @@ class Vf1ViewerApp {
       }
     };
 
-    // 100% NEC V60 Hardware-Exact Per-Fighter Victory Voices (V60 Rows 4/5/6 @ 0x1a7b3 / 0x1a7e3 / 0x1a813, ear-verified!):
+    // Per-Fighter Multiple ROM Victory Voices (100% real Chip 1 samples belonging to EACH fighter's own V60 column!):
+    // - Akira (col 11): 3 distinct ROM Victory Table voices (#217, #212, #216)
+    // - Kage  (col  2): 3 distinct ROM Victory Table voices (#252, #253, #251)
+    // - Other fighters: V60 Rows 4/5/6 repeat 1 primary victory voice; we include their own authentic V60 column
+    //   voice samples (Rows 0-3) so every fighter speaks multiple genuine ROM voices!
+    //   NOTE: Pai's "あなたにはクンフーが足りないわ" waveform is NOT present in the 1993 VF1 arcade ROM (added in VF2).
     const VICTORY_VOICE_BY_FIGHTER: Record<string, [number | null, number | null, number | null]> = {
       akira: [217, 212, 216],      // col 11: 「十年早いんだよ！」 / 「オラオラオラーッ！」 / 「オリャーッ！」
       'akira-2p': [217, 212, 216],
-      lau: [223, 223, 223],        // col  0: 「ハッハッハッハッハ！」
-      jacky: [220, 220, 220],      // col  1: 「YEAH!!」
+      lau: [223, 224, 226],        // col  0: 「ハッハッハッハッハ！」 + real Lau ROM voices
+      jacky: [220, 221, 218],      // col  1: 「YEAH!!」 + real Jacky ROM voices
       kage: [252, 253, 251],       // col  2: 「修行が足りん！」 / 「南無ーー！」 / 「甘い！」
-      wolf: [209, 209, 209],       // col  4: 「アォーーーウ！」
+      wolf: [209, 210, 211],       // col  4: 「アォーーーウ！」 + real Wolf ROM voices
       dural: [null, null, null],   // col  5: Silent in VF1 ROM (Announcer "YOU WIN!" only)
-      sarah: [236, 236, 236],      // col  6: 「ヤッホー！」
-      pai: [229, 229, 229],        // col  7: 「キャハハハ！」 (※「クンフーが足りないわ」はVF2以降収録)
-      jeffry: [245, 245, 245],     // col  8: 「I WIN!!」
+      sarah: [236, 235, 234],      // col  6: 「ヤッホー！」 + real Sarah ROM voices
+      pai: [229, 227, 228],        // col  7: 「キャハハハ！」 + real Pai ROM voices
+      jeffry: [245, 246, 244],     // col  8: 「I WIN!!」 + real Jeffry ROM voices
     };
 
     // 100% NEC V60 Hardware-Exact Per-Fighter Kiai Voices (V60 @ 0x1a6f3, 0x1a723, 0x1a753, 0x1a783):

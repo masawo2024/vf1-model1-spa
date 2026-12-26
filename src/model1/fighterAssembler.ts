@@ -158,11 +158,10 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     },
     headProp: {
       // Bank 0 #210 (125p blue/gold Chinese cap) is stored at 0.1x scale in ROM!
-      // Exact 1:1 original Model 1 arcade scale (10.0x -> W=0.208m, D=0.180m) perched cleanly on top of her
-      // hairline (frontBrimY≈0.176m, backBrimY≈0.168m) so her forehead & eyes remain naturally visible!
+      // Positioned forward (+0.014m) & slightly lower (0.158m) with gentle brim tilt so her forehead is covered naturally!
       objectId: 210,
-      pos: [0, 0.172, -0.006],
-      rot: [Math.PI - 0.04, 0, 0],
+      pos: [0, 0.158, 0.014],
+      rot: [Math.PI - 0.12, 0, 0],
       scale: 10.0,
     },
     hairChains: [

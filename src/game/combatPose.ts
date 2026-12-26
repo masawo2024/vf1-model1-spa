@@ -36,6 +36,7 @@ export type FighterActionState =
   | 'victory';
 
 export type ThrowSlotId = 'throw' | 'throwF' | 'throwB' | 'throwBF';
+export type GetupKind = 'normal' | 'midKick' | 'lowKick' | 'rollFwd' | 'rollBack' | 'dodge';
 
 export interface PoseInputState {
   fighterId?: string;
@@ -45,6 +46,8 @@ export interface PoseInputState {
   moveFrame: number;
   hitstunLow: boolean;
   victoryVariant?: 0 | 1 | 2;
+  /** Wake-up recovery variant (K mid kick B1#119, ↓+K low sweep B1#115, → roll B1#136, ← roll B1#128, G/↑ dodge B1#28) */
+  getupKind?: GetupKind;
   /** Attacker fighterId when this fighter is in the synchronized ROM 'thrown' state */
   throwAttackerId?: string;
   /** Which throw slot ('throw' | 'throwF' | 'throwB' | 'throwBF') is currently executing */
@@ -878,8 +881,36 @@ function selectRomClip(
     }
 
     case 'getup': {
-      const clip = b1.get(VF1_BANK1_MOTIONS.getup);
-      const t = Math.min(1, f.stateFrame / 22);
+      // Authentic 1993 Sega AM2 Bank 1 ROM wake-up motions:
+      //   - midKick  : B1#119 (36f, maxFootY=1.39m) Wake-Up Mid Kick (K mash)
+      //   - lowKick  : B1#115 (36f, maxFootY=0.43m) Wake-Up Low Sweep (↓+K mash)
+      //   - rollFwd  : B1#136 (40f, dZ=+2.05m)     Forward Roll Get-Up (→)
+      //   - rollBack : B1#128 (30f, dZ=-1.08m)     Back Roll Get-Up (←)
+      //   - dodge    : B1#28  (30f)                Quick Side-Dodge Get-Up (G / ↑)
+      //   - normal   : B1#27  (30f)                Standard In-Place Get-Up
+      const gk = f.getupKind ?? 'normal';
+      const clipId =
+        gk === 'midKick'
+          ? 119
+          : gk === 'lowKick'
+            ? 115
+            : gk === 'rollFwd'
+              ? 136
+              : gk === 'rollBack'
+                ? 128
+                : gk === 'dodge'
+                  ? 28
+                  : VF1_BANK1_MOTIONS.getup;
+      const clip = b1.get(clipId) ?? b1.get(VF1_BANK1_MOTIONS.getup);
+      const dur =
+        gk === 'midKick' || gk === 'lowKick'
+          ? 44
+          : gk === 'rollFwd'
+            ? 38
+            : gk === 'rollBack'
+              ? 30
+              : 24;
+      const t = Math.min(1, f.stateFrame / dur);
       return {
         clip,
         frameFloat: clip ? t * (clip.frameCount - 1) : 0,
