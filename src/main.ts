@@ -125,6 +125,8 @@ class Vf1ViewerApp {
   private romCachedInBrowser = false;
   private cpuDifficulty: CpuDifficulty = 'normal';
   private p1CpuEnabled = false;
+  private spectateMode = false;
+  private spectateNextTimer = 0;
   private playSfxEnabled = true;
   private playBgmEnabled = true;
   private selectedBgmSlot = 4; // Stage 8: Akira (Dawn) — matches default 'akira' stage!
@@ -269,8 +271,8 @@ class Vf1ViewerApp {
               <label class="field">
                 ステージサイズ (Ring Size)
                 <select id="play-ring-size-select">
-                  <option value="8" selected>8m×8m (標準・Sudden Death)</option>
-                  <option value="12">12m×12m (ワイド)</option>
+                  <option value="8">8m×8m (Sudden Death)</option>
+                  <option value="12" selected>12m×12m (標準・ワイド)</option>
                   <option value="16">16m×16m (大)</option>
                   <option value="inf">∞ (リングアウトなし)</option>
                 </select>
@@ -290,6 +292,7 @@ class Vf1ViewerApp {
                 <label class="toggle"><input id="chk-play-bgm" type="checkbox" checked /> ROM BGM</label>
                 <label class="toggle"><input id="chk-touch-pad" type="checkbox" /> Touch Pad</label>
                 <label class="toggle"><input id="chk-play-30fps" type="checkbox" /> 30 FPS VF1</label>
+                <label class="toggle" style="grid-column: span 2;"><input id="chk-spectate-mode" type="checkbox" /> 観戦モード (ランダムCPU連続バトル)</label>
               </div>
 
               <label class="field">
@@ -1180,6 +1183,24 @@ class Vf1ViewerApp {
       this.el<HTMLSelectElement>('fps-cap').value = String(cap);
       this.viewer.updateOptions({ fpsCap: cap });
     });
+    this.el<HTMLInputElement>('chk-spectate-mode').addEventListener('change', (e) => {
+      const enabled = (e.target as HTMLInputElement).checked;
+      this.spectateMode = enabled;
+      this.spectateNextTimer = 0;
+      if (enabled) {
+        if (this.cpuDifficulty === 'human' || this.cpuDifficulty.startsWith('debug_')) {
+          this.cpuDifficulty = 'normal';
+          this.el<HTMLSelectElement>('play-diff-select').value = 'normal';
+          this.input.setLocal2P(false);
+        }
+        this.p1CpuEnabled = true;
+        this.el<HTMLSelectElement>('play-p1-mode-select').value = 'cpu';
+        this.startRandomSpectateBout();
+      } else {
+        this.input.resetExternalPadState();
+        this.wasAutoTesting = false;
+      }
+    });
 
     this.input.onRematchShortcut(() => {
       if (this.isPlayMode && this.combat.phase === 'match_end') {
@@ -1329,12 +1350,24 @@ class Vf1ViewerApp {
         };
       }
 
+      if (this.spectateMode && this.combat.phase === 'match_end') {
+        this.spectateNextTimer++;
+        if (this.spectateNextTimer >= 210) {
+          this.spectateNextTimer = 0;
+          this.startRandomSpectateBout();
+        }
+      } else {
+        this.spectateNextTimer = 0;
+      }
+
       const rigs = this.viewer.getRigs();
       const p1FacingRight = this.combat.p2.x >= this.combat.p1.x;
       const isFighting = this.combat.phase === 'fighting';
       const autoIn = isFighting ? this.moveTester.produceAutoInput(this.combat) : null;
       const cpuP1In =
-        isFighting && !autoIn && this.p1CpuEnabled ? this.combat.computeAttractP1Input() : null;
+        isFighting && !autoIn && (this.p1CpuEnabled || this.spectateMode)
+          ? this.combat.computeAttractP1Input()
+          : null;
       const manualIn = autoIn || cpuP1In ? null : this.input.sampleP1(p1FacingRight);
       const p1In = autoIn ?? cpuP1In ?? manualIn!;
       const p2In =
@@ -1842,7 +1875,7 @@ class Vf1ViewerApp {
     );
 
     this.combat.setRingBounds(ringSpec.ringIds !== null);
-    const curRingMode = (this.el<HTMLSelectElement>('play-ring-size-select').value || '8') as '8' | '12' | '16' | 'inf';
+    const curRingMode = (this.el<HTMLSelectElement>('play-ring-size-select').value || '12') as '8' | '12' | '16' | 'inf';
     const curScale = curRingMode === '8' ? 1.0 : curRingMode === '12' ? 1.5 : curRingMode === '16' ? 2.0 : 2.5;
     this.viewer.setStageRingScale(curScale);
     this.combat.setDifficulty(this.cpuDifficulty);
@@ -1964,7 +1997,7 @@ class Vf1ViewerApp {
     // CRITICAL: displayFighterArena() resets viewer.sceneMode to 'arena', which freezes combatStepCallback()
     // and leaves both fighters swaying forever in 'stance'! Restore 'play' mode immediately!
     this.viewer.setPlayMode(true);
-    const curRingMode = (this.el<HTMLSelectElement>('play-ring-size-select').value || '8') as '8' | '12' | '16' | 'inf';
+    const curRingMode = (this.el<HTMLSelectElement>('play-ring-size-select').value || '12') as '8' | '12' | '16' | 'inf';
     const curScale = curRingMode === '8' ? 1.0 : curRingMode === '12' ? 1.5 : curRingMode === '16' ? 2.0 : 2.5;
     this.viewer.setStageRingScale(curScale);
     this.combat.setRingBounds(ringSpec.ringIds !== null);
@@ -2142,6 +2175,45 @@ class Vf1ViewerApp {
     this.el('im-btn-k').classList.toggle('lit', kOn);
     this.el('im-btn-g').classList.toggle('lit', gOn);
     this.el('im-move').textContent = moveTxt;
+  }
+
+  private startRandomSpectateBout(): void {
+    const baseKey = (id: string) => {
+      const s = id.replace(/-2p$/, '');
+      return s.startsWith('akira') ? 'akira' : s;
+    };
+    const fighters = VF1_FIGHTER_BLOCKS;
+    const p1Def = fighters[Math.floor(Math.random() * fighters.length)];
+    const p2Candidates = fighters.filter((f) => baseKey(f.id) !== baseKey(p1Def.id));
+    const p2Pool = p2Candidates.length > 0 ? p2Candidates : fighters;
+    const p2Def = p2Pool[Math.floor(Math.random() * p2Pool.length)];
+
+    const playableStages = STAGE_RINGS.filter((r) => r.ringIds !== null);
+    const stagePool = playableStages.length > 0 ? playableStages : STAGE_RINGS;
+    const otherStages = stagePool.filter((r) => r.id !== this.stageRingId);
+    const stageCandidates = otherStages.length > 0 ? otherStages : stagePool;
+    const ringSpec = stageCandidates[Math.floor(Math.random() * stageCandidates.length)];
+
+    this.p1FighterId = p1Def.id;
+    this.p2FighterId = p2Def.id;
+    this.stageRingId = ringSpec.id;
+    this.selectedBgmSlot = ringSpec.bgmSlot;
+
+    this.el<HTMLSelectElement>('play-p1-select').value = p1Def.id;
+    this.el<HTMLSelectElement>('play-p2-select').value = p2Def.id;
+    this.el<HTMLSelectElement>('p1-fighter-select').value = p1Def.id;
+    this.el<HTMLSelectElement>('p2-fighter-select').value = p2Def.id;
+    this.el<HTMLSelectElement>('play-ring-select').value = ringSpec.id;
+    this.el<HTMLSelectElement>('stage-ring-select').value = ringSpec.id;
+    const bgmSel = this.el<HTMLSelectElement>('play-bgm-select');
+    if (Array.from(bgmSel.options).some((o) => Number(o.value) === ringSpec.bgmSlot)) {
+      bgmSel.value = String(ringSpec.bgmSlot);
+    }
+
+    this.p1CpuEnabled = true;
+    this.el<HTMLSelectElement>('play-p1-mode-select').value = 'cpu';
+    this.enterPlayMode(true);
+    this.startPlayBgmIfReady();
   }
 
   private renderArcadeHud(snap: MatchHudSnapshot): void {

@@ -329,7 +329,7 @@ export class Vf1CombatEngine {
   public ringOutDisabledByUser = false;
   public hitstopFrames = 0;
   public slowMoCounter = 0;
-  public ringHalfExtent = 3.72;
+  public ringHalfExtent = 5.72;
   public ringOutEnabled = true;
   public difficulty: CpuDifficulty = 'normal';
   /** When true (during Run-All Auto-Test), keep knocked-down 2P lying on the floor for ~4 seconds so down attacks can be clearly verified! */
@@ -408,7 +408,7 @@ export class Vf1CombatEngine {
       this.ringHalfExtent = this.ringHalfOverride;
     } else {
       this.ringOutEnabled = hasStageRing;
-      this.ringHalfExtent = hasStageRing ? 3.72 : 4.5;
+      this.ringHalfExtent = hasStageRing ? 5.72 : 6.5;
     }
   }
 
