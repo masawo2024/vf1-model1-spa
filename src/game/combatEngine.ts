@@ -2061,10 +2061,16 @@ export class Vf1CombatEngine {
         : spec.isPounce ? 1.85 : 1.50;
       if (distDown > maxDownReach) return;
 
-      // Transition just-landing juggle target cleanly to grounded knockdown on down-attack connect
-      if (def.state === 'juggle') {
+      // Transition just-landing juggle OR interrupted getup cleanly back to grounded knockdown
+      // so the victim plays the full authentic VF1 supine down-hit reaction (B1#116 + B1#117) instead of standing up!
+      if (def.state === 'juggle' || def.state === 'getup') {
         def.state = 'knockdown';
-        def.stateFrame = 30;
+        def.stateFrame = 18;
+        def.getupKind = 'normal';
+        def.getupHasHit = false;
+        def.queuedGetup = null;
+        def.getupMashCount = 0;
+        def.invulnFrames = 0;
         def.y = 0;
         def.vy = 0;
         def.juggleCount = 0;
