@@ -252,10 +252,27 @@ export interface CombatRenderFrame {
 const DT = 1 / 60;
 const VF1_GRAVITY = -14.8; // Iconic VF1 floaty jump & juggle arc!
 const VF1_JUMP_VY = 7.5;
-const WALK_FWD_SPEED = 2.65;
-const WALK_BACK_SPEED = 2.05;
-const DASH_FWD_SPEED = 5.4;
-const BACKSTEP_SPEED = 4.6;
+// Exact V60 ROM-measured walk speed ratios (|rootZDelta| / frames * 30Hz), scaled to arcade arena units (x2.2):
+// Kage fastest (1.30), Pai (1.22), Sarah (1.21), Akira/Lau/Jacky (1.05), Jeffry (0.69), Wolf (0.61), Dural (0.57)
+const ROM_WALK_SCALE = 2.2;
+const V60_WALK_SPEEDS: Record<string, [number, number]> = {
+  akira:  [1.05 * ROM_WALK_SCALE, 0.87 * ROM_WALK_SCALE],
+  pai:    [1.22 * ROM_WALK_SCALE, 1.01 * ROM_WALK_SCALE],
+  lau:    [1.05 * ROM_WALK_SCALE, 0.87 * ROM_WALK_SCALE],
+  wolf:   [0.61 * ROM_WALK_SCALE, 0.60 * ROM_WALK_SCALE],
+  jeffry: [0.69 * ROM_WALK_SCALE, 0.69 * ROM_WALK_SCALE],
+  kage:   [1.30 * ROM_WALK_SCALE, 1.08 * ROM_WALK_SCALE],
+  sarah:  [1.21 * ROM_WALK_SCALE, 1.00 * ROM_WALK_SCALE],
+  jacky:  [1.05 * ROM_WALK_SCALE, 0.87 * ROM_WALK_SCALE],
+  dural:  [0.57 * ROM_WALK_SCALE, 0.67 * ROM_WALK_SCALE],
+};
+const DASH_FWD_SPEED = 4.2;
+const BACKSTEP_SPEED = 3.6;
+function getRomWalkSpeeds(fighterId: string): [number, number] {
+  const base = fighterId.replace(/-2p$/, '');
+  const key = base.startsWith('akira') ? 'akira' : base;
+  return V60_WALK_SPEEDS[key] ?? V60_WALK_SPEEDS.akira;
+}
 // Authentic 1993 VF1 chest-to-chest body pushbox separation (meters)
 const MIN_SEPARATION = 0.62;
 // Exact outer ground level flush with the bottom of Bank 0's 0.50m raised ring pedestal!
@@ -1509,18 +1526,20 @@ export class Vf1CombatEngine {
 
     // 7. Walk Forward / Back (with subtle 3D lateral pivot when very close!)
     if (inp.forward) {
+      const [walkFwd] = getRomWalkSpeeds(f.fighterId);
       f.state = 'walk_fwd';
-      f.vx = fwdX * WALK_FWD_SPEED;
-      f.vz = fwdZ * WALK_FWD_SPEED;
+      f.vx = fwdX * walkFwd;
+      f.vz = fwdZ * walkFwd;
       f.x += f.vx * DT;
       f.z += f.vz * DT;
       return;
     }
 
     if (inp.back) {
+      const [, walkBack] = getRomWalkSpeeds(f.fighterId);
       f.state = 'walk_back';
-      f.vx = -fwdX * WALK_BACK_SPEED;
-      f.vz = -fwdZ * WALK_BACK_SPEED;
+      f.vx = -fwdX * walkBack;
+      f.vz = -fwdZ * walkBack;
       f.x += f.vx * DT;
       f.z += f.vz * DT;
       return;
