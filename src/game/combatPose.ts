@@ -782,7 +782,7 @@ function selectRomClip(
         clip,
         frameFloat,
         loop: false,
-        useRomY: !spec.isAir && !spec.isPounce,
+        useRomY: !spec.isAir,
       };
     }
 
@@ -852,17 +852,24 @@ function selectRomClip(
 
     case 'knockdown':
     case 'ko': {
-      // Authentic ROM supine lying pose:
-      // - When hit by a down attack, replay B1#26 mat-bounce recoil (f=19..29) so the body pops up physically!
-      // - Post-throw victims ALREADY ended lying flat at the exact pose of B1#116 f=0 (head=(-23,47,0), flat back!).
-      // - Airborne juggle landings play B1#26 f=19..29 (the REAL 1993 VF1 mat-landing bounce ON floor impact!).
-      // - Normal grounded sweep knockdowns play full B1#26 f=0..29 (standing -> fall -> floor impact f=19 -> mat bounce).
+      // Authentic 1993 VF1 ROM supine down-hit reaction:
+      // - No trampoline bounce! On impact play B1#26 f=24..29 (rY 0.18->0.10m, subtle 8cm mat slap)
+      //   followed immediately by B1#116 f=0..4 (exact ROM supine flinch & settle into B1#117).
       if (f.downHitReactFrames && f.downHitReactFrames > 0) {
-        const clip = b1.get(26) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
-        const reactFrame = 19 + (24 - f.downHitReactFrames) * 0.42;
+        const elapsed = 24 - f.downHitReactFrames;
+        if (elapsed < 12) {
+          const clip = b1.get(26) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
+          return {
+            clip,
+            frameFloat: clip ? Math.min(clip.frameCount - 1, 24 + elapsed * 0.45) : 0,
+            loop: false,
+            useRomY: true,
+          };
+        }
+        const clip = b1.get(116) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
         return {
           clip,
-          frameFloat: clip ? Math.min(clip.frameCount - 1, Math.max(19, reactFrame)) : 0,
+          frameFloat: clip ? Math.min(clip.frameCount - 1, (elapsed - 12) * 0.4) : 0,
           loop: false,
           useRomY: true,
         };

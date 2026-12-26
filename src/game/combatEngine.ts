@@ -1239,8 +1239,16 @@ export class Vf1CombatEngine {
         return;
       }
 
-      // Forward lunge during startup & active
-      if (f.moveFrame <= timing.activeEnd60 && spec.lungeSpeed > 0) {
+      // Forward lunge during startup & active (for pounce, glide horizontally synced to the ROM jump curve!)
+      if (f.moveId === 'pounce') {
+        if (f.moveFrame <= timing.startup60) {
+          f.x += f.vx * DT;
+          f.z += f.vz * DT;
+        } else {
+          f.vx = 0;
+          f.vz = 0;
+        }
+      } else if (f.moveFrame <= timing.activeEnd60 && spec.lungeSpeed > 0) {
         const lunge = spec.lungeSpeed * (1 - f.moveFrame / (timing.activeEnd60 + 4));
         f.x += fwdX * lunge * DT;
         f.z += fwdZ * lunge * DT;
@@ -1675,18 +1683,19 @@ export class Vf1CombatEngine {
     f.lastMoveLabel = getFighterMoveLabel(f.fighterId, moveId);
   }
 
-  /** Authentic 1993 VF1 Leaping Down Attack (↑+P Pounce onto knocked-down opponent!) */
+  /** Authentic 1993 VF1 Leaping Down Attack (↑+P Pounce — uses each fighter's own ROM rY curve!) */
   private startPounceAttack(f: FighterState, opp: FighterState): void {
     this.startAttack(f, 'pounce');
+    const timing = getFighterMoveTiming(f.fighterId, 'pounce');
     const dx = opp.x - f.x;
     const dz = opp.z - f.z;
-    // Authentic VF1 high pounce arc: vy=6.2 with g=-14.8 gives ~1.30m peak (matching ROM pounce rY:
-    // Akira 1.39m, Sarah 1.37m, Pai 1.77m) and ~0.84s air time so attacker lands right on the downed opponent!
-    const flightTime = 0.84;
-    f.vy = 6.2;
-    f.y = 0.06;
-    f.vx = Math.max(-5.5, Math.min(5.5, dx / flightTime));
-    f.vz = Math.max(-5.5, Math.min(5.5, dz / flightTime));
+    // The Bank 2 ROM clip's own rY channel drives the authentic vertical arc (Akira 1.39m .. Dural 2.49m).
+    // Glide horizontally along Y=0 so the attacker lands right on the downed opponent on exact ROM impact frame!
+    const flightTime = Math.max(0.2, timing.startup60 * DT);
+    f.y = 0;
+    f.vy = 0;
+    f.vx = Math.max(-5.8, Math.min(5.8, dx / flightTime));
+    f.vz = Math.max(-5.8, Math.min(5.8, dz / flightTime));
     f.facingYaw = Math.atan2(dx, dz);
   }
 
@@ -1801,15 +1810,15 @@ export class Vf1CombatEngine {
 
       // For Akira's 2-hit down attacks, fire Hit 1 on landing / downward strike and Hit 2 on follow-up strike!
       if (isAkira2Hit) {
-        const hit1Frame = att.moveId === 'lowDown' ? 17 : 44;
-        const hit2Frame = att.moveId === 'lowDown' ? 29 : 54;
+        const hit1Frame = att.moveId === 'lowDown' ? 17 : 40;
+        const hit2Frame = att.moveId === 'lowDown' ? 29 : 50;
         if (att.moveHitCount === 0 && att.moveFrame < hit1Frame) return;
         if (att.moveHitCount === 1 && att.moveFrame < hit2Frame) return;
       }
 
       const distDown = Math.hypot(def.x - att.x, def.z - att.z);
-      const maxDownReach = spec.isPounce ? 1.35 : 1.38;
-      if (distDown > maxDownReach || (spec.isPounce && att.y > 0.60)) return;
+      const maxDownReach = spec.isPounce ? 1.40 : 1.38;
+      if (distDown > maxDownReach) return;
 
       att.moveHitCount++;
       if (att.moveHitCount >= maxDownHits) {
@@ -1821,16 +1830,17 @@ export class Vf1CombatEngine {
         def.stateFrame = Math.min(def.stateFrame, kdDuration - 22);
       }
       def.downHitTaken = true;
-      // Authentic physical mat-bounce recoil on downed target when struck by small/big down attack!
+      // Authentic 1993 VF1 ROM supine down-hit reaction (NO fake trampoline bounce!):
+      // Subtle horizontal mat slide + B1#26 f=24..29 (8cm mat slap) -> B1#116 f=0..4 supine flinch!
       const pdx = def.x - att.x;
       const pdz = def.z - att.z;
       const pLen = Math.hypot(pdx, pdz);
       const pushX = pLen > 0.001 ? pdx / pLen : Math.sin(att.facingYaw);
       const pushZ = pLen > 0.001 ? pdz / pLen : Math.cos(att.facingYaw);
-      def.vy = spec.isPounce ? 3.5 : 2.2;
-      def.y = Math.max(def.y, 0.05);
-      def.vx = pushX * (spec.isPounce ? 1.4 : 0.9);
-      def.vz = pushZ * (spec.isPounce ? 1.4 : 0.9);
+      def.vy = 0;
+      def.y = 0;
+      def.vx = pushX * (spec.isPounce ? 0.55 : 0.35);
+      def.vz = pushZ * (spec.isPounce ? 0.55 : 0.35);
       def.downHitReactFrames = 24;
       def.airLandBounce = true;
       def.postThrowDown = false;
