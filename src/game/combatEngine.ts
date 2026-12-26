@@ -146,6 +146,10 @@ export interface FighterState extends PoseInputState {
   comboTimer: number;
   invulnFrames: number;
   downHitTaken: boolean;
+  /** V60 0xFECAF3..0xFECCC2: exact per-frame pounce homing step (16EC/16F4) & target hit frame (659) */
+  pounceStepX: number;
+  pounceStepZ: number;
+  pounceHitFrame60: number;
   /** Remaining 60Hz frames of physical mat-bounce recoil after taking a down attack */
   downHitReactFrames: number;
   /** True when entering knockdown/ko directly from a synchronized ROM throw (already flat on the mat!) */
@@ -321,6 +325,9 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     comboTimer: 0,
     invulnFrames: 0,
     downHitTaken: false,
+    pounceStepX: 0,
+    pounceStepZ: 0,
+    pounceHitFrame60: 0,
     downHitReactFrames: 0,
     postThrowDown: false,
     airLandBounce: false,
@@ -952,8 +959,15 @@ export class Vf1CombatEngine {
           f.moveId = null;
           f.stateFrame = 0;
         }
-        // Stop pounce horizontal travel once startup flight finishes so attacker never overshoots past the body!
-        if (f.moveId === 'pounce' && f.moveFrame > timing.startup60) {
+        // V60 FECC8B..FECCBC: exact per-frame homing step until hitFrame659, then stop!
+        if (f.moveId === 'pounce') {
+          if (f.moveFrame <= f.pounceHitFrame60) {
+            f.x += f.pounceStepX;
+            f.z += f.pounceStepZ;
+          } else {
+            f.pounceStepX = 0;
+            f.pounceStepZ = 0;
+          }
           f.vx = 0;
           f.vz = 0;
         }
@@ -1369,15 +1383,18 @@ export class Vf1CombatEngine {
         return;
       }
 
-      // Forward lunge during startup & active (for pounce, glide horizontally synced to the ROM jump curve!)
+      // Forward lunge during startup & active
+      // V60 FECC8B..FECCBC: pounce uses exact per-frame step (16EC/16F4) until hitFrame659!
       if (f.moveId === 'pounce') {
-        if (f.moveFrame <= timing.startup60) {
-          f.x += f.vx * DT;
-          f.z += f.vz * DT;
+        if (f.moveFrame <= f.pounceHitFrame60) {
+          f.x += f.pounceStepX;
+          f.z += f.pounceStepZ;
         } else {
-          f.vx = 0;
-          f.vz = 0;
+          f.pounceStepX = 0;
+          f.pounceStepZ = 0;
         }
+        f.vx = 0;
+        f.vz = 0;
       } else if (f.moveFrame <= timing.activeEnd60 && spec.lungeSpeed > 0) {
         const lunge = spec.lungeSpeed * (1 - f.moveFrame / (timing.activeEnd60 + 4));
         f.x += fwdX * lunge * DT;
@@ -1845,11 +1862,11 @@ export class Vf1CombatEngine {
     f.lastMoveLabel = getFighterMoveLabel(f.fighterId, moveId);
   }
 
-  /** Authentic 1993 VF1 Leaping Down Attack (↑+P Pounce — uses each fighter's own ROM rY curve!) */
+  /** Authentic 1993 VF1 Leaping Down Attack (↑+P Pounce — 1:1 port of V60 0xFECAF3..0xFECCC2!) */
   private startPounceAttack(f: FighterState, opp: FighterState, startY = 0): void {
     this.startAttack(f, 'pounce');
     const timing = getFighterMoveTiming(f.fighterId, 'pounce');
-    // Land cleanly near the downed opponent's midsection (0.45m standoff matching ROM strike reach!)
+    // V60 fecb0b..fecb19: snapshot opponent world position (opp.x, opp.z) minus strike standoff (0.45m)
     const rawDx = opp.x - f.x;
     const rawDz = opp.z - f.z;
     const rawDist = Math.hypot(rawDx, rawDz);
@@ -1859,12 +1876,18 @@ export class Vf1CombatEngine {
     const targetZ = opp.z - uz * 0.45;
     const dx = targetX - f.x;
     const dz = targetZ - f.z;
-    const flightTime = Math.max(0.2, timing.startup60 * DT);
-    // Short ↑ tap: pure Bank 2 ROM rY curve (startY = 0).
-    // Longer ↑ hold: preserve the airborne height and arc cleanly onto the opponent's abdomen at flightTime!
+    // V60 fecc51..fecc5c: remainingFrames = (hitFrame659 - currentFrame) + 1
+    const remainingFrames = Math.max(1, timing.startup60 - f.moveFrame + 1);
+    const flightTime = remainingFrames * DT;
+    // V60 fecc60..fecc82: exact uncapped per-frame homing step (16EC, 16F4)
+    f.pounceHitFrame60 = timing.startup60;
+    f.pounceStepX = dx / remainingFrames;
+    f.pounceStepZ = dz / remainingFrames;
+    f.vx = 0;
+    f.vz = 0;
+    // Longer ↑ hold: preserve the airborne height and arc cleanly onto y=0 at remainingFrames!
     if (startY > 0.04) {
       f.y = startY;
-      // Exact ballistic arc so the fighter lands at y=0 RIGHT ON timing.startup60 (no artificial +1.8 upward float!)
       f.vy = (0 - startY - 0.5 * VF1_GRAVITY * flightTime * flightTime) / flightTime;
       f.lastMoveLabel = '大ダウン攻撃 (↑長押し+P)';
     } else {
@@ -1872,8 +1895,6 @@ export class Vf1CombatEngine {
       f.vy = 0;
       f.lastMoveLabel = '小ダウン攻撃 (↑短押し+P)';
     }
-    f.vx = Math.max(-7.5, Math.min(7.5, dx / flightTime));
-    f.vz = Math.max(-7.5, Math.min(7.5, dz / flightTime));
     if (rawDist > 0.15) {
       f.facingYaw = Math.atan2(rawDx, rawDz);
     }
@@ -2009,8 +2030,6 @@ export class Vf1CombatEngine {
     // Authentic ROM 2-Hit Down Attack for Akira (B2#503 ↓+P: f18 + f30; B2#196 ↑+P: f30 + f44)!
     if (def.state === 'knockdown' || (spec.hitsDowned && def.state === 'juggle' && def.y < 0.35)) {
       if (!spec.hitsDowned) return;
-      // Do not register a leaping pounce hit while still high in the air above the downed opponent
-      if (spec.isPounce && att.y > 0.5) return;
       const isAkira2Hit =
         att.fighterId.startsWith('akira') &&
         (att.moveId === 'lowDown' || att.moveId === 'pounce');
@@ -2028,7 +2047,7 @@ export class Vf1CombatEngine {
       }
 
       const distDown = Math.hypot(def.x - att.x, def.z - att.z);
-      const maxDownReach = spec.isPounce ? 1.60 : 1.50;
+      const maxDownReach = spec.isPounce ? 1.85 : 1.50;
       if (distDown > maxDownReach) return;
 
       // Transition just-landing juggle target cleanly to grounded knockdown on down-attack connect
