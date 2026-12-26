@@ -24,6 +24,10 @@ export interface AttractCutSpec {
   subtitle: string;
   /** Synchronized clash reaction for Actor 1 when Actor 0's ROM strike connects */
   p2React: 'hitstun' | 'guard' | 'knockdown' | 'throw_down';
+  /** 30Hz impact delay matching the active ROM clip's real strike peak */
+  hitDelay30: number;
+  /** Per-cut Model 1 camera profile: [distBefore, distAfter, camYBefore, camYAfter, yawBefore, yawAfter] */
+  camProfile: [number, number, number, number, number, number];
 }
 
 export interface V60ChoreoEvent {
@@ -58,6 +62,8 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     p2Name: 'KAGE-MARU',
     subtitle: 'MARTIAL ARTS vs HAGAKURE-RYU',
     p2React: 'knockdown',
+    hitDelay30: 11,
+    camProfile: [3.45, 2.65, 1.02, 0.86, -0.26, 0.22],
   },
   {
     id: 'cut2_pai_vs_jacky',
@@ -67,12 +73,14 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     p1Id: 'pai',
     p2Id: 'jacky-2p',
     stageRingId: 'pai',
-    p1Start: [-0.68, 0.0],
-    p2Start: [0.52, 0.0],
+    p1Start: [-0.62, 0.0],
+    p2Start: [0.48, 0.0],
     p1Name: 'PAI CHAN',
     p2Name: 'JACKY BRYANT',
     subtitle: 'MIZONGQUAN vs JEET KUNE DO',
     p2React: 'hitstun',
+    hitDelay30: 10,
+    camProfile: [2.85, 2.55, 0.88, 0.80, 0.24, -0.18],
   },
   {
     id: 'cut3_jeffry_vs_wolf',
@@ -82,12 +90,14 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     p1Id: 'jeffry',
     p2Id: 'wolf',
     stageRingId: 'wolf',
-    p1Start: [-0.6, 0.0],
-    p2Start: [0.6, 0.0],
+    p1Start: [-0.56, 0.0],
+    p2Start: [0.54, 0.0],
     p1Name: 'JEFFRY McWILD',
     p2Name: 'WOLF HAWKFIELD',
     subtitle: 'PANKRATION vs PRO WRESTLING',
     p2React: 'knockdown',
+    hitDelay30: 10,
+    camProfile: [3.25, 2.85, 0.74, 0.90, -0.22, 0.20],
   },
   {
     id: 'cut4_sarah_vs_lau',
@@ -97,12 +107,14 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     p1Id: 'sarah',
     p2Id: 'lau',
     stageRingId: 'lau',
-    p1Start: [-0.65, 0.0],
-    p2Start: [0.65, 0.0],
+    p1Start: [-0.58, 0.0],
+    p2Start: [0.56, 0.0],
     p1Name: 'SARAH BRYANT',
     p2Name: 'LAU CHAN',
     subtitle: 'MARTIAL ARTS vs KOEN-KEN',
     p2React: 'knockdown',
+    hitDelay30: 9,
+    camProfile: [2.95, 2.60, 0.94, 0.82, 0.26, -0.22],
   },
   {
     id: 'cut5_kage_vs_sarah',
@@ -112,12 +124,14 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     p1Id: 'kage',
     p2Id: 'sarah',
     stageRingId: 'kage',
-    p1Start: [-0.65, 0.0],
-    p2Start: [0.65, 0.0],
+    p1Start: [-0.58, 0.0],
+    p2Start: [0.56, 0.0],
     p1Name: 'KAGE-MARU',
     p2Name: 'SARAH BRYANT',
     subtitle: 'HAGAKURE-RYU vs MARTIAL ARTS',
     p2React: 'throw_down',
+    hitDelay30: 12,
+    camProfile: [3.35, 2.90, 0.80, 1.08, -0.25, 0.16],
   },
   {
     id: 'cut6_jacky_vs_jeffry',
@@ -127,12 +141,14 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     p1Id: 'jacky',
     p2Id: 'jeffry',
     stageRingId: 'jacky',
-    p1Start: [-0.68, 0.0],
-    p2Start: [0.62, 0.0],
+    p1Start: [-0.62, 0.0],
+    p2Start: [0.56, 0.0],
     p1Name: 'JACKY BRYANT',
     p2Name: 'JEFFRY McWILD',
     subtitle: 'JEET KUNE DO vs PANKRATION',
     p2React: 'knockdown',
+    hitDelay30: 11,
+    camProfile: [3.40, 2.75, 0.98, 0.84, 0.22, -0.24],
   },
   {
     id: 'cut7_akira_vs_lau',
@@ -142,12 +158,14 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     p1Id: 'akira',
     p2Id: 'lau',
     stageRingId: 'akira',
-    p1Start: [-0.85, 0.0],
-    p2Start: [0.45, 0.15],
+    p1Start: [-0.70, 0.0],
+    p2Start: [0.42, 0.10],
     p1Name: 'AKIRA YUKI',
     p2Name: 'LAU CHAN',
     subtitle: 'BAJIQUAN — VIRTUA FIGHTER (1993)',
     p2React: 'knockdown',
+    hitDelay30: 7,
+    camProfile: [3.05, 2.38, 0.84, 1.08, -0.28, 0.18],
   },
 ];
 
@@ -308,13 +326,14 @@ export class Vf1AttractDemoDirector {
       const yaw1 = Math.atan2(dx0, dz0);
       const yaw2 = yaw1 + Math.PI;
 
-      // Advance fighters cleanly into clash distance as the cut unfolds (no awkward air-whiffing!)
-      const closeIn = Math.min(1, localP * 2.2) * 0.22;
+      // Advance fighters smoothly into crisp contact range (≈0.92m gap at strike impact!)
+      const closeIn = Math.min(1, localP * 2.5) * 0.14;
       const p1 = makeActor(cut.p1Id, cut.p1Start[0] + closeIn, cut.p1Start[1], yaw1);
-      const p2 = makeActor(cut.p2Id, cut.p2Start[0] - closeIn * 0.5, cut.p2Start[1], yaw2);
+      const p2 = makeActor(cut.p2Id, cut.p2Start[0] - closeIn * 0.4, cut.p2Start[1], yaw2);
 
       const ev0 = findActiveChoreoEvent(0, cut.start30, f30);
       const ev1 = findActiveChoreoEvent(1, cut.start30, f30);
+      const hitDelay = cut.hitDelay30;
 
       if (ev0) {
         const age30 = Math.max(0, f30 - ev0.frame30);
@@ -326,7 +345,7 @@ export class Vf1AttractDemoDirector {
           useRomY: true,
         };
         const sfxKey = `0:${ev0.frame30}:${ev0.bank}:${ev0.id}`;
-        if (age30 >= 5 && sfxKey !== this.lastSfxEventKey) {
+        if (age30 >= hitDelay && sfxKey !== this.lastSfxEventKey) {
           this.lastSfxEventKey = sfxKey;
           sfxEvents.push({
             kind: ev0.flags === 0x000f || cutIdx === 6 ? 'hitCounter' : 'hitHeavy',
@@ -339,8 +358,8 @@ export class Vf1AttractDemoDirector {
         p1.stateFrame = local60;
       }
 
-      // Drive Actor 1 with its exact ROM event if active, OR authentic synchronized hit/knockdown response!
-      if (ev1 && f30 - ev1.frame30 < 18) {
+      // Drive Actor 1 with its exact ROM event if active, OR smooth impact-synced hit/knockdown response!
+      if (ev1 && f30 - ev1.frame30 < hitDelay) {
         p2.directRomMotion = {
           bank: ev1.bank,
           id: ev1.id,
@@ -348,12 +367,13 @@ export class Vf1AttractDemoDirector {
           loop: false,
           useRomY: true,
         };
-      } else if (ev0 && f30 - ev0.frame30 >= 6) {
-        const reactAge60 = Math.floor((f30 - ev0.frame30 - 6) * 2);
+      } else if (ev0 && f30 - ev0.frame30 >= hitDelay) {
+        const reactAge60 = Math.floor((f30 - ev0.frame30 - hitDelay) * 2);
+        const knockEase = 1 - Math.exp(-reactAge60 / 12);
         if (cut.p2React === 'knockdown' || cut.p2React === 'throw_down') {
           p2.state = 'knockdown';
           p2.stateFrame = reactAge60;
-          p2.x += Math.min(0.85, reactAge60 * 0.025);
+          p2.x += knockEase * 0.92;
           p2.postThrowDown = cut.p2React === 'throw_down';
         } else if (cut.p2React === 'guard') {
           p2.state = 'guard_high';
@@ -361,26 +381,28 @@ export class Vf1AttractDemoDirector {
         } else {
           p2.state = 'hitstun';
           p2.stateFrame = reactAge60;
-          p2.x += Math.min(0.35, reactAge60 * 0.015);
+          p2.x += knockEase * 0.36;
         }
       } else {
         p2.state = 'idle';
         p2.stateFrame = local60;
       }
 
-      // Forward-facing heroic Model 1 broadcast camera (ALWAYS points toward -Z so every stage's
-      // decoded mpr-16086+87 panorama — skyline, Mt. Fuji, clouds, canyon, sunset — fills the background!)
+      // Distinct per-cut Model 1 broadcast camera angles (staying forward-facing so the ROM panorama fills behind!)
       const showTitle = cutIdx === 6 && f30 >= 736;
       const midX = (p1.x + p2.x) * 0.5;
       const midZ = (p1.z + p2.z) * 0.5;
-      const camYaw = (pastCue % 2 === 0 ? 1 : -1) * (0.20 - localP * 0.40);
-      const camDist = showTitle ? 2.95 : pastCue % 2 === 0 ? 3.55 : 3.15;
+      const [d0, d1, y0, y1, yawA, yawB] = cut.camProfile;
+      const camEase = pastCue ? Math.min(1, (f30 - cut.camCue30) / Math.max(1, cut.end30 - cut.camCue30)) : localP * 0.5;
+      const camDist = showTitle ? 2.48 : d0 + (d1 - d0) * camEase;
+      const camY = showTitle ? 1.04 : y0 + (y1 - y0) * camEase;
+      const camYaw = yawA + (yawB - yawA) * localP;
       const camPos: [number, number, number] = [
         midX + Math.sin(camYaw) * camDist,
-        showTitle ? 0.92 : pastCue % 2 === 0 ? 0.94 : 0.88,
+        camY,
         midZ + Math.cos(camYaw) * camDist,
       ];
-      const camLook: [number, number, number] = [midX, showTitle ? 1.24 : 1.18, midZ];
+      const camLook: [number, number, number] = [midX, showTitle ? 1.22 : 1.12, midZ];
 
       return {
         act: 'v60_opening',
