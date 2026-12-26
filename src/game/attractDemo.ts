@@ -11,10 +11,8 @@ export interface AttractActorPose extends PoseInputState {
 
 export interface AttractCutSpec {
   id: string;
-  /** Exact NEC V60 ROM 30Hz active window inside epr-16080+81 @ 0x122d7..0x1244f */
   start30: number;
   end30: number;
-  /** Exact V60 0x12450 camera-cut cue frame (30Hz) inside this cut */
   camCue30: number;
   p1Id: string;
   p2Id: string;
@@ -24,6 +22,8 @@ export interface AttractCutSpec {
   p1Name: string;
   p2Name: string;
   subtitle: string;
+  /** Synchronized clash reaction for Actor 1 when Actor 0's ROM strike connects */
+  p2React: 'hitstun' | 'guard' | 'knockdown' | 'throw_down';
 }
 
 export interface V60ChoreoEvent {
@@ -35,26 +35,29 @@ export interface V60ChoreoEvent {
 }
 
 /**
- * 1993 Sega Model 1 Virtua Fighter 1 Opening Attract Demo (ROM 0x122d7..0x1245f).
- * Trimmed to active-action windows so every single cut starts in motion immediately
- * with a low, heroic horizon-level broadcast camera that frames the full arcade stage backdrop!
+ * 1993 Sega Model 1 Virtua Fighter 1 Opening Attract Demo (ROM 0x122d7..0x124af).
+ *   - 7 fighter pairs       @ 0x122d7 / 0x1234e
+ *   - 22 motion events      @ 0x123cc..0x1244f
+ *   - 8 camera beat cues    @ 0x12450..0x1245f
+ *   - 10 clash/voice cues   @ 0x12460..0x124af ([110,111,194,282,360,440,528,591,592,682])
  */
 export const V60_OPENING_CAM_CUES_30 = [100, 193, 281, 359, 439, 528, 590, 681] as const;
 
 export const V60_OPENING_CUTS: AttractCutSpec[] = [
   {
     id: 'cut1_sarah_vs_kage',
-    start30: 82, // Jump right into action (eliminates 3s static idle freeze at f=0..89!)
-    end30: 145,
+    start30: 82,
+    end30: 150,
     camCue30: 100,
     p1Id: 'sarah',
     p2Id: 'kage',
     stageRingId: 'sarah',
-    p1Start: [-0.65, 0.0],
-    p2Start: [0.65, 0.0],
+    p1Start: [-0.62, 0.0],
+    p2Start: [0.62, 0.0],
     p1Name: 'SARAH BRYANT',
     p2Name: 'KAGE-MARU',
     subtitle: 'MARTIAL ARTS vs HAGAKURE-RYU',
+    p2React: 'knockdown',
   },
   {
     id: 'cut2_pai_vs_jacky',
@@ -64,11 +67,12 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     p1Id: 'pai',
     p2Id: 'jacky-2p',
     stageRingId: 'pai',
-    p1Start: [-0.7, 0.0],
-    p2Start: [0.5, 0.0],
+    p1Start: [-0.68, 0.0],
+    p2Start: [0.52, 0.0],
     p1Name: 'PAI CHAN',
     p2Name: 'JACKY BRYANT',
     subtitle: 'MIZONGQUAN vs JEET KUNE DO',
+    p2React: 'hitstun',
   },
   {
     id: 'cut3_jeffry_vs_wolf',
@@ -83,20 +87,22 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     p1Name: 'JEFFRY McWILD',
     p2Name: 'WOLF HAWKFIELD',
     subtitle: 'PANKRATION vs PRO WRESTLING',
+    p2React: 'knockdown',
   },
   {
     id: 'cut4_sarah_vs_lau',
     start30: 360,
-    end30: 405,
+    end30: 408,
     camCue30: 378,
     p1Id: 'sarah',
     p2Id: 'lau',
     stageRingId: 'lau',
-    p1Start: [-0.7, 0.0],
-    p2Start: [0.7, 0.0],
+    p1Start: [-0.65, 0.0],
+    p2Start: [0.65, 0.0],
     p1Name: 'SARAH BRYANT',
     p2Name: 'LAU CHAN',
     subtitle: 'MARTIAL ARTS vs KOEN-KEN',
+    p2React: 'knockdown',
   },
   {
     id: 'cut5_kage_vs_sarah',
@@ -106,11 +112,12 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     p1Id: 'kage',
     p2Id: 'sarah',
     stageRingId: 'kage',
-    p1Start: [-0.7, 0.0],
-    p2Start: [0.7, 0.0],
+    p1Start: [-0.65, 0.0],
+    p2Start: [0.65, 0.0],
     p1Name: 'KAGE-MARU',
     p2Name: 'SARAH BRYANT',
     subtitle: 'HAGAKURE-RYU vs MARTIAL ARTS',
+    p2React: 'throw_down',
   },
   {
     id: 'cut6_jacky_vs_jeffry',
@@ -120,25 +127,27 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     p1Id: 'jacky',
     p2Id: 'jeffry',
     stageRingId: 'jacky',
-    p1Start: [-0.7, 0.0],
-    p2Start: [0.7, 0.0],
+    p1Start: [-0.68, 0.0],
+    p2Start: [0.62, 0.0],
     p1Name: 'JACKY BRYANT',
     p2Name: 'JEFFRY McWILD',
     subtitle: 'JEET KUNE DO vs PANKRATION',
+    p2React: 'knockdown',
   },
   {
     id: 'cut7_akira_vs_lau',
-    start30: 680, // Jump straight into Akira's climax exchange + title reveal!
+    start30: 680,
     end30: 785,
     camCue30: 726,
     p1Id: 'akira',
     p2Id: 'lau',
     stageRingId: 'akira',
-    p1Start: [-0.95, 0.0],
-    p2Start: [0.45, 0.25],
+    p1Start: [-0.85, 0.0],
+    p2Start: [0.45, 0.15],
     p1Name: 'AKIRA YUKI',
     p2Name: 'LAU CHAN',
     subtitle: 'BAJIQUAN — VIRTUA FIGHTER (1993)',
+    p2React: 'knockdown',
   },
 ];
 
@@ -149,8 +158,8 @@ export const V60_CHOREO_EVENTS: V60ChoreoEvent[] = [
   { frame30: 194, actor: 0, bank: 1, id: 133, flags: 0x0000 },
   { frame30: 200, actor: 0, bank: 1, id: 60, flags: 0x0000 },
   { frame30: 206, actor: 0, bank: 1, id: 61, flags: 0x0000 },
-  { frame30: 213, actor: 0, bank: 2, id: 98, flags: 0x0000 }, // Pai/Lau finisher kick
-  { frame30: 270, actor: 0, bank: 1, id: 57, flags: 0x0000 }, // Jump kick
+  { frame30: 213, actor: 0, bank: 2, id: 98, flags: 0x0000 },
+  { frame30: 270, actor: 0, bank: 1, id: 57, flags: 0x0000 },
   { frame30: 282, actor: 0, bank: 1, id: 113, flags: 0x000f },
   { frame30: 360, actor: 0, bank: 1, id: 238, flags: 0x000f },
   { frame30: 420, actor: 0, bank: 2, id: 78, flags: 0x000f },
@@ -199,7 +208,6 @@ export interface AttractFrameOutput {
   };
 }
 
-// Compute compact sequential durations (60Hz) across the 7 active cuts!
 const CUT_DURATIONS_60 = V60_OPENING_CUTS.map((c) => Math.max(2, (c.end30 - c.start30) * 2));
 const ACT1_FRAMES = CUT_DURATIONS_60.reduce((a, b) => a + b, 0);
 const ACT2_FRAMES = 1200;
@@ -272,7 +280,6 @@ export class Vf1AttractDemoDirector {
     const t = this.tick % TOTAL_LOOP_FRAMES;
     this.tick++;
 
-    // === ACT 1: FAST-PACED 7-CUT ALL-8-FIGHTERS V60 ROM OPENING ===
     if (t < ACT1_FRAMES) {
       let rem = t;
       let cutIdx = 0;
@@ -301,35 +308,39 @@ export class Vf1AttractDemoDirector {
       const yaw1 = Math.atan2(dx0, dz0);
       const yaw2 = yaw1 + Math.PI;
 
-      const p1 = makeActor(cut.p1Id, cut.p1Start[0], cut.p1Start[1], yaw1);
-      const p2 = makeActor(cut.p2Id, cut.p2Start[0], cut.p2Start[1], yaw2);
+      // Advance fighters cleanly into clash distance as the cut unfolds (no awkward air-whiffing!)
+      const closeIn = Math.min(1, localP * 2.2) * 0.22;
+      const p1 = makeActor(cut.p1Id, cut.p1Start[0] + closeIn, cut.p1Start[1], yaw1);
+      const p2 = makeActor(cut.p2Id, cut.p2Start[0] - closeIn * 0.5, cut.p2Start[1], yaw2);
 
       const ev0 = findActiveChoreoEvent(0, cut.start30, f30);
       const ev1 = findActiveChoreoEvent(1, cut.start30, f30);
 
       if (ev0) {
+        const age30 = Math.max(0, f30 - ev0.frame30);
         p1.directRomMotion = {
           bank: ev0.bank,
           id: ev0.id,
-          frameFloat: Math.max(0, f30 - ev0.frame30),
+          frameFloat: age30,
           loop: false,
           useRomY: true,
         };
         const sfxKey = `0:${ev0.frame30}:${ev0.bank}:${ev0.id}`;
-        if (f30 - ev0.frame30 >= 4 && sfxKey !== this.lastSfxEventKey) {
+        if (age30 >= 5 && sfxKey !== this.lastSfxEventKey) {
           this.lastSfxEventKey = sfxKey;
           sfxEvents.push({
-            kind: ev0.flags === 0x000f ? 'hitHeavy' : 'whoosh',
+            kind: ev0.flags === 0x000f || cutIdx === 6 ? 'hitCounter' : 'hitHeavy',
             whooshTier: ev0.bank === 2 ? 'heavy' : 'medium',
             fighterId: cut.p1Id,
           });
         }
       } else {
-        p1.state = 'idle';
+        p1.state = 'walk_fwd';
         p1.stateFrame = local60;
       }
 
-      if (ev1) {
+      // Drive Actor 1 with its exact ROM event if active, OR authentic synchronized hit/knockdown response!
+      if (ev1 && f30 - ev1.frame30 < 18) {
         p2.directRomMotion = {
           bank: ev1.bank,
           id: ev1.id,
@@ -337,33 +348,39 @@ export class Vf1AttractDemoDirector {
           loop: false,
           useRomY: true,
         };
+      } else if (ev0 && f30 - ev0.frame30 >= 6) {
+        const reactAge60 = Math.floor((f30 - ev0.frame30 - 6) * 2);
+        if (cut.p2React === 'knockdown' || cut.p2React === 'throw_down') {
+          p2.state = 'knockdown';
+          p2.stateFrame = reactAge60;
+          p2.x += Math.min(0.85, reactAge60 * 0.025);
+          p2.postThrowDown = cut.p2React === 'throw_down';
+        } else if (cut.p2React === 'guard') {
+          p2.state = 'guard_high';
+          p2.stateFrame = reactAge60;
+        } else {
+          p2.state = 'hitstun';
+          p2.stateFrame = reactAge60;
+          p2.x += Math.min(0.35, reactAge60 * 0.015);
+        }
       } else {
         p2.state = 'idle';
         p2.stateFrame = local60;
       }
 
-      // Low, heroic horizon-level broadcast camera (frames sky/clouds/city/mountains cleanly behind the fighters!)
+      // Forward-facing heroic Model 1 broadcast camera (ALWAYS points toward -Z so every stage's
+      // decoded mpr-16086+87 panorama — skyline, Mt. Fuji, clouds, canyon, sunset — fills the background!)
       const showTitle = cutIdx === 6 && f30 >= 736;
-      const midX = (cut.p1Start[0] + cut.p2Start[0]) * 0.5;
-      const midZ = (cut.p1Start[1] + cut.p2Start[1]) * 0.5;
-      let camPos: [number, number, number];
-      let camLook: [number, number, number] = [midX, 1.18, midZ];
-      if (showTitle) {
-        const tp = Math.min(1, (f30 - 736) / 49);
-        const yaw = -0.35 + tp * 0.7;
-        const dist = 3.1 - tp * 0.25;
-        camPos = [midX + Math.sin(yaw) * dist, 0.96 + tp * 0.14, midZ + Math.cos(yaw) * dist];
-        camLook = [midX, 1.24, midZ];
-      } else {
-        const side = pastCue % 2 === 0 ? 1 : -1;
-        const yaw = side * (0.38 - localP * 0.76);
-        const dist = pastCue % 2 === 0 ? 3.55 : 3.05;
-        camPos = [
-          midX + Math.sin(yaw) * dist,
-          pastCue % 2 === 0 ? 0.94 : 0.86,
-          midZ + Math.cos(yaw) * dist,
-        ];
-      }
+      const midX = (p1.x + p2.x) * 0.5;
+      const midZ = (p1.z + p2.z) * 0.5;
+      const camYaw = (pastCue % 2 === 0 ? 1 : -1) * (0.20 - localP * 0.40);
+      const camDist = showTitle ? 2.95 : pastCue % 2 === 0 ? 3.55 : 3.15;
+      const camPos: [number, number, number] = [
+        midX + Math.sin(camYaw) * camDist,
+        showTitle ? 0.92 : pastCue % 2 === 0 ? 0.94 : 0.88,
+        midZ + Math.cos(camYaw) * camDist,
+      ];
+      const camLook: [number, number, number] = [midX, showTitle ? 1.24 : 1.18, midZ];
 
       return {
         act: 'v60_opening',
