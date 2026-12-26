@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import type { FighterRig } from '../model1/fighterAssembler';
 import {
-  getFighterMotionTable,
   getFighterThrowPair,
   getRigLimbWorldPos,
   type FighterActionState,
@@ -9,6 +8,7 @@ import {
   type PoseInputState,
   type ThrowSlotId,
 } from './combatPose';
+import { getV60RomMoveData } from './romMoveData';
 import {
   getFighterComboNext,
   getFighterMoveLabel,
@@ -1366,16 +1366,8 @@ export class Vf1CombatEngine {
 
       if (f.moveFrame >= timing.total60) {
         const endedMove = f.moveId;
-        const tbl = getFighterMotionTable(f.fighterId);
-        const clipRef = endedMove === 'pounce' ? tbl.pounce : endedMove === 'dashK' ? tbl.dashK : null;
-        // Authentic V60 ROM script header bitflag (b[9] & 0x18 === 0x18 -> ends grounded -> transition to getup!):
-        //   - Wolf pounce B2#227 (b[9]=0xd8)
-        //   - Wolf/Jeffry dropkick B2#144 (b[9]=0xd8)
-        const v60EndsGrounded =
-          !!clipRef &&
-          clipRef.bank === 2 &&
-          (clipRef.id === 227 || clipRef.id === 144 || clipRef.id === 85 || clipRef.id === 127);
-        if (v60EndsGrounded) {
+        // Authentic 1993 VF1 V60 script header bitflag (b[9] & 0x18 === 0x18 -> ends grounded -> transition to getup!)
+        if (getV60RomMoveData(f.fighterId, endedMove)?.endsGrounded) {
           f.state = 'getup';
           f.getupKind = 'normal';
           f.moveId = null;
@@ -2032,11 +2024,15 @@ export class Vf1CombatEngine {
       def.downHitReactFrames = 26;
       def.airLandBounce = true;
       def.postThrowDown = false;
+      const downRom = getV60RomMoveData(att.fighterId, att.moveId);
+      const downBaseDmg = downRom
+        ? Math.max(1, Math.round(downRom.romDamage * (def.maxHp / 160)))
+        : spec.damage;
       const hitDmg = isAkira2Hit
         ? att.moveHitCount === 1
-          ? Math.round(spec.damage * 0.55)
-          : Math.max(6, spec.damage - Math.round(spec.damage * 0.55) + 4)
-        : spec.damage;
+          ? Math.round(downBaseDmg * 0.55)
+          : Math.max(6, downBaseDmg - Math.round(downBaseDmg * 0.55) + 4)
+        : downBaseDmg;
       def.hp = Math.max(0, def.hp - hitDmg);
       att.comboCount++;
       att.comboTimer = 55;
@@ -2079,12 +2075,22 @@ export class Vf1CombatEngine {
       return;
     }
 
+    // Authentic 1993 VF1 V60 script hitLevel (b[14]) & damage (b[15] scaled from arcade 160 HP bar!)
+    const romMove = getV60RomMoveData(att.fighterId, att.moveId);
+    const effHitLevel =
+      romMove && romMove.hitLevel !== 'throw' && romMove.hitLevel !== 'down'
+        ? romMove.hitLevel
+        : spec.hitLevel;
+    const effBaseDamage = romMove
+      ? Math.max(1, Math.round(romMove.romDamage * (def.maxHp / 160)))
+      : spec.damage;
+
     // High attacks whiff cleanly over crouching opponents (classic VF1 ducking!)
     const defCrouching =
       def.state === 'crouch' ||
       def.state === 'guard_low' ||
       (def.state === 'attack' && (def.moveId === 'cp' || def.moveId === 'ck'));
-    if (spec.hitLevel === 'high' && defCrouching && def.y <= 0.05) {
+    if (effHitLevel === 'high' && defCrouching && def.y <= 0.05) {
       return;
     }
 
@@ -2209,7 +2215,7 @@ export class Vf1CombatEngine {
         const hitP = dP < rHit + HURT_PELVIS_R;
         const horizDist = Math.hypot(_capTip.x - def.x, _capTip.z - def.z);
         const hitLow =
-          spec.hitLevel === 'low' && def.y < 0.25 && _capTip.y < 0.58 && horizDist < rHit + 0.15;
+          effHitLevel === 'low' && def.y < 0.25 && _capTip.y < 0.58 && horizDist < rHit + 0.15;
         if (hitH || hitT || hitP || hitLow) {
           hitConnected = true;
           _limbPos.copy(_capTip);
@@ -2221,13 +2227,13 @@ export class Vf1CombatEngine {
       const fz = Math.cos(att.facingYaw);
       const isKick = spec.activeLimb === 'ankleL' || spec.activeLimb === 'ankleR';
       const fwdReach = (isKick ? 0.88 : 0.74) + effReach;
-      const limbY = spec.hitLevel === 'low' ? 0.35 : spec.hitLevel === 'high' ? 1.38 : 1.05;
+      const limbY = effHitLevel === 'low' ? 0.35 : effHitLevel === 'high' ? 1.38 : 1.05;
       _limbPos.set(att.x + fx * fwdReach, att.y + limbY, att.z + fz * fwdReach);
       const hitHead = _limbPos.distanceTo(_hurtHead) < rHit + HURT_HEAD_R;
       const hitTorso = _limbPos.distanceTo(_hurtTorso) < rHit + HURT_TORSO_R;
       const hitPelvis = _limbPos.distanceTo(_hurtPelvis) < rHit + HURT_PELVIS_R;
       const horizDist = Math.hypot(_limbPos.x - def.x, _limbPos.z - def.z);
-      const hitLowSweep = spec.hitLevel === 'low' && def.y < 0.25 && horizDist < rHit + 0.15;
+      const hitLowSweep = effHitLevel === 'low' && def.y < 0.25 && horizDist < rHit + 0.15;
       hitConnected = hitHead || hitTorso || hitPelvis || hitLowSweep;
     }
 
@@ -2240,8 +2246,8 @@ export class Vf1CombatEngine {
     // - Crouching Guard (guard_low) blocks LOW (fails vs MID; HIGH already whiffed)
     const blocked =
       def.y <= 0.05 &&
-      ((def.state === 'guard_high' && (spec.hitLevel === 'high' || spec.hitLevel === 'mid')) ||
-        (def.state === 'guard_low' && spec.hitLevel === 'low'));
+      ((def.state === 'guard_high' && (effHitLevel === 'high' || effHitLevel === 'mid')) ||
+        (def.state === 'guard_low' && effHitLevel === 'low'));
 
     const pushDirX = Math.sin(att.facingYaw);
     const pushDirZ = Math.cos(att.facingYaw);
@@ -2271,7 +2277,7 @@ export class Vf1CombatEngine {
     const isCounter = def.state === 'attack' && def.moveFrame < defCounterEnd;
     const isAirJuggle = def.y > 0.12 || def.state === 'juggle';
 
-    let dmg = spec.damage;
+    let dmg = effBaseDamage;
     if (isCounter) dmg = Math.round(dmg * 1.25);
     if (isAirJuggle) {
       // VF1 juggle scaling
@@ -2373,7 +2379,7 @@ export class Vf1CombatEngine {
       def.state = 'hitstun';
       def.stateFrame = 0;
       def.stunFrames = spec.hitstun + (isCounter ? 4 : 0);
-      def.hitstunLow = spec.hitLevel === 'low';
+      def.hitstunLow = effHitLevel === 'low';
       def.vx = pushDirX * effKnockback;
       def.vz = pushDirZ * effKnockback;
     }
