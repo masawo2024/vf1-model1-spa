@@ -854,31 +854,40 @@ export class Vf1CombatEngine {
     this.recordReplayFrame();
   }
 
+  // V60 FECE77 (epr-16080/16081 @ 0xfece77..0xfed037) exact facing turn-rate constants (16-bit angle: 0x10000 = 2π, scaled 30Hz -> 60Hz)
+  private static readonly V60_TURN_NORMAL_60HZ = (0x071c / 0x10000) * Math.PI * 2 * 0.5; // ±10°/30Hz = ±5.0°/60Hz
+  private static readonly V60_TURN_TRACK_60HZ  = (0x016c / 0x10000) * Math.PI * 2 * 0.5; // ±2°/30Hz  = ±1.0°/60Hz
+  private static readonly V60_TRACK_CONE_RAD   = (0x2aa8 / 0x10000) * Math.PI * 2;       // ±60° cone (0x2AA8)
+
   private updateFacing(me: FighterState, opp: FighterState): void {
-    if (
+    const isNeutral =
       me.state === 'idle' ||
       me.state === 'walk_fwd' ||
       me.state === 'walk_back' ||
       me.state === 'crouch' ||
       me.state === 'guard_high' ||
-      me.state === 'guard_low'
-    ) {
-      const dx = opp.x - me.x;
-      const dz = opp.z - me.z;
-      // Ignore near-overlap (< 0.20m) so passing/rising fighters never snap 180° in 1 frame,
-      // and cap turning rate smoothly (max ~18°/frame at 60Hz) instead of teleporting yaw!
-      if (dx * dx + dz * dz > 0.04) {
-        const target = Math.atan2(dx, dz);
-        let delta = target - me.facingYaw;
-        while (delta > Math.PI) delta -= Math.PI * 2;
-        while (delta < -Math.PI) delta += Math.PI * 2;
-        const maxStep = 0.314; // ~18°/frame
-        if (Math.abs(delta) > maxStep) {
-          me.facingYaw += Math.sign(delta) * maxStep;
-        } else {
-          me.facingYaw = target;
-        }
-      }
+      me.state === 'guard_low';
+    const isTrackingAttack = me.state === 'attack' && me.moveFrame <= 10;
+    if (!isNeutral && !isTrackingAttack) return;
+
+    const dx = opp.x - me.x;
+    const dz = opp.z - me.z;
+    if (dx * dx + dz * dz <= 0.0001) return;
+
+    const target = Math.atan2(dx, dz);
+    let delta = target - me.facingYaw;
+    while (delta > Math.PI) delta -= Math.PI * 2;
+    while (delta < -Math.PI) delta += Math.PI * 2;
+
+    if (isTrackingAttack) {
+      // V60 fecfb0: outside ±60° (0x2AA8), skip turning entirely
+      if (Math.abs(delta) > Vf1CombatEngine.V60_TRACK_CONE_RAD) return;
+      const maxStep = Vf1CombatEngine.V60_TURN_TRACK_60HZ;
+      me.facingYaw += Math.abs(delta) > maxStep ? Math.sign(delta) * maxStep : delta;
+    } else {
+      // V60 fed020..fed037: clamp yaw step to ±0x071C (±10°/30Hz = ±5°/60Hz)
+      const maxStep = Vf1CombatEngine.V60_TURN_NORMAL_60HZ;
+      me.facingYaw += Math.abs(delta) > maxStep ? Math.sign(delta) * maxStep : delta;
     }
   }
 
