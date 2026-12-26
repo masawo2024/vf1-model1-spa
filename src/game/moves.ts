@@ -860,12 +860,12 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
   },
   sarah: {
     bp: 'スピンバックナックル Backfist (←+P)',
-    bk: 'スピンハイキック / クレセント (←+K)',
+    bk: 'スピンハイキック Spin High Kick (←+K)',
     dfP: 'アッパーカット Uppercut (↘+P)',
     dfK: 'ジャックナイフキック Jackknife (↘+K)',
     dashP: 'ライジングエルボー Elbow (→→+P)',
     dashK: 'ダッシュニー / フライングキック (→→+K)',
-    sigPK: 'スピンジャンプキック Jump Spin (P+K)',
+    sigPK: 'ハイステップキック Step High Kick (P+K)',
     sigKG: 'スピンサイドキック Spin Side (K+G)',
     lowKG: 'レッグスライサー Leg Slicer (↓+K+G)',
     pppk: 'マーシャル四連撃 (P-P-P-K)',
@@ -1234,17 +1234,17 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     ppk: [28, 7, 11, 0],
     pppk: [40, 5, 12, 0],    // B2#266 rising kick!
     pppkLow: [38, 11, 18, 0],// B2#630 low spin sweep (peaks f15!)
-    bp: [24, 6, 11, 0],      // B2#226 スピンバックナックル
-    bk: [25, 6, 10, 0],      // B2#625 Cmd[37] スピンハイキック / クレセント (hit30=6..8, MID, dmg=30)
+    bp: [24, 6, 11, 0],      // B2#226 スピンバックナックル (hit30=8..9)
+    bk: [28, 6, 9, 0],       // B2#39 k=24 スピンハイキック (yaw=172->0°, AR y=1.28m, HIGH, dmg=36)
     dfP: [24, 6, 10, 0],     // B2#317 Cmd[0] アッパーカット (hit30=6..8, MID, dmg=20)
-    dfK: [27, 7, 10, 0],     // B2#371 k=104 ジャックナイフキック (hit30=7..8, MID, dmg=10)
+    dfK: [25, 6, 10, 0],     // B2#625 Cmd[37] ジャックナイフキック (yaw=-77°, AL y=1.57m, MID, dmg=30)
     lowKG: [30, 9, 12, 0],   // B2#272 Cmd[18] レッグスライサー (hit30=9..10, LOW, dmg=26)
     dashP: [20, 6, 9, 0],    // B2#35 k=23 ライジングエルボー (hit30=6..7)
     dashK: [34, 7, 11, 0],   // B2#463 Cmd[31] ダッシュニー / フライングキック (hit30=7..9, MID, dmg=30)
-    sigPK: [40, 14, 21, 0],  // B2#278 k=44 スピンジャンプキック (hit30=17..20)
+    sigPK: [24, 7, 10, 0],   // B2#373 k=13 ハイステップキック (hit30=7..8, AL y=1.42m, HIGH, dmg=24)
     sigKG: [27, 10, 13, 0],  // B2#529 Cmd[36] スピンサイドキック (hit30=10..11, MID, dmg=24)
     k: [24, 6, 9, 8],
-    fk: [24, 6, 9, 8],
+    fk: [27, 7, 10, 8],      // B2#371 k=104 サイドキック / ミドル (hit30=7..8, AR y=1.08m, MID, dmg=10)
     kk: [21, 2, 11, 0],      // B2#632 peaks early f2..8!
     pounce: [43, 20, 27, 0],   // B2#228 ROM (43f, rY peak 1.66m, min@21)
     somersault: [30, 4, 12, 0],

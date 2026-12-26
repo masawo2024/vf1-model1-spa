@@ -487,21 +487,21 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     p2: { bank: 2, id: 261 },        // V60 chain (15f) Sarah P-P
     p3: { bank: 2, id: 262 },        // V60 chain (16f) Sarah P-P-P
     pk: { bank: 1, id: 95 },         // V60 chain (23f) Sarah P-K!
-    k: { bank: 2, id: 370 },         // k=11  (24f) Sarah High Kick
-    fk: { bank: 2, id: 373 },        // k=13  (24f) Sarah Knee (-> K-K B2#632!)
+    k: { bank: 2, id: 370 },         // k=11  (24f) Sarah High Kick (AL y=1.42m, HIGH, dmg=30)
+    fk: { bank: 2, id: 371 },        // k=104 (27f) Sarah Mid/Side Kick (→+K, AR y=1.08m, MID, dmg=10)!
     fp: { bank: 2, id: 35 },         // k=23  (20f) Sarah Rising Elbow
     ppk: { bank: 1, id: 103 },       // V60 chain (28f) Sarah P-P-K!
     cp: { bank: 2, id: 354 },        // k=26  (13f) Sarah Low Punch
-    ck: { bank: 2, id: 369 },        // k=28  (24f) Sarah Low Sweep
-    bp: { bank: 2, id: 226 },        // (24f)   スピンバックナックル Spin Backfist (rYaw=-177..161°)!
-    bk: { bank: 2, id: 625 },        // Cmd[37] (25f) スピンハイキック / クレセント (spin=153°, footY=1.60m, no Flamingo in VF1)!
+    ck: { bank: 2, id: 369 },        // k=28  (24f) Sarah Low Sweep (AL y=0.61m, LOW, dmg=8)
+    bp: { bank: 2, id: 226 },        // (24f)   スピンバックナックル Spin Backfist (yaw=0->-133->0°)!
+    bk: { bank: 2, id: 39 },         // k=24    (28f) スピンハイキック Spin High Kick (yaw=172->0°, AR y=1.28m, HIGH, dmg=36)!
     dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) アッパーカット Uppercut (↘+P, MID, dmg=20)!
-    dfK: { bank: 2, id: 371 },       // k=104   (27f) ジャックナイフキック Jackknife Kick (↘+K, MID, dmg=10)!
-    lowKG: { bank: 2, id: 272 },     // Cmd[18] (30f) レッグスライサー Leg Slicer (↓+K+G, LOW, dmg=26)!
+    dfK: { bank: 2, id: 625 },       // Cmd[37] (25f) ジャックナイフキック Jackknife Kick (↘+K, yaw=-77°, AL y=1.57m, MID, dmg=30)!
+    lowKG: { bank: 2, id: 272 },     // Cmd[18] (30f) レッグスライサー Leg Slicer (↓+K+G, pelY=0.73..0.77, AR y=0.79m, LOW, dmg=26)!
     dashP: { bank: 2, id: 35 },      // k=23    (20f) ライジングエルボー Rising Elbow (→→+P)!
-    dashK: { bank: 2, id: 463 },     // Cmd[31] (34f) フライングキック Flying Kick (→→+K, dZ:+1.96m)!
-    sigPK: { bank: 2, id: 278 },     // k=44    (40f) スピンジャンプキック Jump Spin Kick (P+K, spin=180°)!
-    sigKG: { bank: 2, id: 529 },     // Cmd[36] (27f) スピンサイドキック Spin Side Kick (K+G, spin=153°)!
+    dashK: { bank: 2, id: 463 },     // Cmd[31] (34f) ダッシュニー / フライングキック Flying Kick (→→+K, dZ:+1.96m, MID, dmg=30)!
+    sigPK: { bank: 2, id: 373 },     // k=13    (24f) ハイステップキック Step High Kick (P+K, AL y=1.42m, HIGH, dmg=24; replaces air-landing k=44 B2#278)!
+    sigKG: { bank: 2, id: 529 },     // Cmd[36] (27f) スピンサイドキック Spin Side Kick (K+G, yaw=-77°, AL y=1.13m, MID, dmg=24)!
     somersault: { bank: 2, id: 538 }, // V60 chain @0x2639 (30f) サマーソルトキック True Backflip Somersault (footY=2.44m, spin=360°)!
     pppk: { bank: 2, id: 266 },      // V60 chain @0x262f (40f) Sarah P-P-P-K (jumping kick, dZ=1.43m)!
     pppkLow: { bank: 2, id: 630 },   // V60 @0x4a27 (38f) Sarah P-P-P-↓+K TRUE Deep Crouching Low Spin Sweep (pelY=0.62m, footY=0.40m)!
