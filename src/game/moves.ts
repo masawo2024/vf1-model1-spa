@@ -758,11 +758,11 @@ export interface FighterMoveFlavor {
 
 const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
   akira: {
-    bp: '鉄山靠 Tetsuzanko (←+P / ←→+P+K)',
+    bp: '鉄山靠 Tetsuzanko (←+P / ←→→+P+K)',
     bk: '連環腿 Renkantai (←+K)',
     dfP: '猛虎硬爬山 Mouko Kouhazan (↘+P / ↓→+P)',
     dfK: '側腿 Sokutai (↘+K)',
-    dashP: '裡門頂肘 Rimon Chochu (→→+P)',
+    dashP: '上歩頂肘 / 裡門頂肘 (→→+P)',
     dashK: '躍歩飛び蹴り Yakuho Kick (→→+K)',
     sigPK: '崩撃雲身双虎掌 Soukosho (P+K)',
     sigKG: '提膝弾腿 Teishitsu Dantai (K+G)',
@@ -837,12 +837,12 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
   },
   sarah: {
     bp: 'スピンバックナックル Backfist (←+P)',
-    bk: 'ソバット Sobat (←+K)',
+    bk: 'スピンハイキック / クレセント (←+K)',
     dfP: 'アッパーカット Uppercut (↘+P)',
     dfK: 'サイドキック Side Kick (↘+K)',
     dashP: 'ライジングエルボー Elbow (→→+P)',
-    dashK: 'ミラージュ飛び蹴り Mirage (→→+K)',
-    sigPK: 'トルネードキック Tornado (P+K)',
+    dashK: 'フライングキック Flying Kick (→→+K)',
+    sigPK: 'スピンジャンプキック Jump Spin (P+K)',
     sigKG: 'スピンサイドキック Spin Side (K+G)',
     pppk: 'マーシャル四連撃 (P-P-P-K)',
     throwLabel: 'ネックブリーカー (P+G)',
@@ -853,7 +853,7 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     bk: 'スピンヒールキック Spin (←+K)',
     dfP: 'ライトニングアッパー (↘+P)',
     dfK: 'サイドキック Side Kick (↘+K)',
-    dashP: 'フラッシュピストン (→→+P)',
+    dashP: 'ビートバックナックル Backfist (→→+P)',
     dashK: 'ハイスピンキック Spin (→→+K)',
     sigPK: 'ライトニングキック (P+K)',
     sigKG: 'スピンサイドキック (K+G)',

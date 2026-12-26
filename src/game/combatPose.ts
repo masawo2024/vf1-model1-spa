@@ -492,17 +492,17 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     cp: { bank: 2, id: 354 },        // k=26  (13f) Sarah Low Punch
     ck: { bank: 2, id: 369 },        // k=28  (24f) Sarah Low Sweep
     bp: { bank: 2, id: 226 },        // (24f)   スピンバックナックル Spin Backfist (rYaw=-177..161°)!
-    bk: { bank: 2, id: 625 },        // Cmd[37] (25f) ソバット Sobat Kick (no Flamingo stance in VF1; rYaw=-77..0°)!
+    bk: { bank: 2, id: 625 },        // Cmd[37] (25f) スピンハイキック / クレセント (spin=153°, footY=1.60m, no Flamingo in VF1)!
     dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) アッパーカット Uppercut (↘+P)!
     dfK: { bank: 2, id: 272 },       // Cmd[18] (30f) サイドキック Side Kick (↘+K)!
     dashP: { bank: 2, id: 35 },      // k=23    (20f) ライジングエルボー Rising Elbow (→→+P)!
-    dashK: { bank: 2, id: 463 },     // Cmd[31] (34f) ミラージュ飛び蹴り Flying Kick (→→+K, dZ:+1.96m)!
-    sigPK: { bank: 2, id: 278 },     // k=44    (40f) トルネードキック Tornado Kick (P+K, rYaw=0..90°)!
-    sigKG: { bank: 2, id: 529 },     // Cmd[36] (27f) スピンサイドキック Spin Side Kick (K+G, rYaw=-77..0°)!
-    somersault: { bank: 2, id: 538 }, // ↖+K   (30f) サマーソルトキック True Backflip Somersault (footY=2.44m)!
-    pppk: { bank: 2, id: 266 },      // V60 chain (40f) Sarah P-P-P-K Rising Kick Finisher!
-    pppkLow: { bank: 2, id: 630 },   // (38f)   Sarah P-P-P-↓+K TRUE Deep Crouching Low Spin Sweep (pelY=0.62m, footY=0.40m)!
-    kk: { bank: 2, id: 632 },        // V60 chain (21f) Sarah K-K / →+K-K Double Kick!
+    dashK: { bank: 2, id: 463 },     // Cmd[31] (34f) フライングキック Flying Kick (→→+K, dZ:+1.96m)!
+    sigPK: { bank: 2, id: 278 },     // k=44    (40f) スピンジャンプキック Jump Spin Kick (P+K, spin=180°)!
+    sigKG: { bank: 2, id: 529 },     // Cmd[36] (27f) スピンサイドキック Spin Side Kick (K+G, spin=153°)!
+    somersault: { bank: 2, id: 538 }, // V60 chain @0x2639 (30f) サマーソルトキック True Backflip Somersault (footY=2.44m, spin=360°)!
+    pppk: { bank: 2, id: 266 },      // V60 chain @0x262f (40f) Sarah P-P-P-K (jumping kick, dZ=1.43m)!
+    pppkLow: { bank: 2, id: 630 },   // V60 @0x4a27 (38f) Sarah P-P-P-↓+K TRUE Deep Crouching Low Spin Sweep (pelY=0.62m, footY=0.40m)!
+    kk: { bank: 2, id: 632 },        // V60 chain @0x4a5e (21f) Sarah K-K / →+K-K Double Kick!
     throwAtk: { bank: 1, id: 237 },  // Cmd[39] (57f) ネックブリーカー Sarah Standing Throw!
     throwDef: { bank: 1, id: 238 },  // Paired victim motion (V60 u16@13 = vid 239)
     throwMeta: { total30: 57, slam30: 26, atkEnd: [-0.10, 0.90], defEnd: [0.75, 0.39], defEndKdYawOffset: -2.354, atkEndsGrounded: false, damage: 34 },
@@ -539,11 +539,11 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     bk: { bank: 2, id: 628 },        // Cmd[31] (25f) スピンヒールキック Spin Heel Kick (footY=1.45m)!
     dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) ライトニングアッパー Uppercut (↘+P)!
     dfK: { bank: 2, id: 272 },       // Cmd[18] (30f) サイドキック Side Kick (↘+K)!
-    dashP: { bank: 2, id: 199 },     // (20f)   フラッシュピストン Beat Piston Punch (→→+P, true strike)!
+    dashP: { bank: 2, id: 199 },     // (20f)   ビートバックナックル Beat Backfist (→→+P, true strike)!
     dashK: { bank: 2, id: 177 },     // Cmd[2]  (36f) ハイスピンキック High Spin Kick (→→+K)!
     sigPK: { bank: 2, id: 411 },     // k=94    (28f) ライトニングキック Lightning Side Kick (P+K)!
     sigKG: { bank: 2, id: 70 },      // Cmd[36] (27f) スピンサイドキック Spin Side Kick (K+G)!
-    somersault: { bank: 2, id: 538 }, // ↖+K   (30f) サマーソルトキック True Backflip Somersault (footY=2.44m)!
+    somersault: { bank: 2, id: 538 }, // ↖+K   (30f) サマーソルトキック True Backflip Somersault (footY=2.44m, spin=360°)!
     pppk: { bank: 2, id: 64 },       // Spin Kick
     kk: { bank: 2, id: 225 },        // V60 chain (32f) Jacky K-K Spinning Back Kick!
     throwAtk: { bank: 2, id: 33 },   // Cmd[39] (78f) ブレーンバスター Jacky Normal P+G Throw!
