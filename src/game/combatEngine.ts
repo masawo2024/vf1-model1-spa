@@ -1686,12 +1686,12 @@ export class Vf1CombatEngine {
   private startPounceAttack(f: FighterState, opp: FighterState, startY = 0): void {
     this.startAttack(f, 'pounce');
     const timing = getFighterMoveTiming(f.fighterId, 'pounce');
-    // Aim at the downed opponent's ABDOMEN/CHEST (shifted -0.28m along opponent's supine spine behind root/pelvis)
-    // instead of stopping at their knees!
+    // Aim slightly behind the opponent's root/pelvis (+0.08m along supine spine) so the attacker
+    // strikes cleanly over the opponent's abdomen without penetrating inside their torso or neck!
     const oppBackX = -Math.sin(opp.facingYaw);
     const oppBackZ = -Math.cos(opp.facingYaw);
-    const targetX = opp.x + oppBackX * 0.28;
-    const targetZ = opp.z + oppBackZ * 0.28;
+    const targetX = opp.x + oppBackX * 0.08;
+    const targetZ = opp.z + oppBackZ * 0.08;
     const dx = targetX - f.x;
     const dz = targetZ - f.z;
     const flightTime = Math.max(0.2, timing.startup60 * DT);
@@ -1807,9 +1807,9 @@ export class Vf1CombatEngine {
       return;
     }
 
-    // Handle VF1 Down Attacks (Pounce / Ground Strike) against knocked-down opponents!
+    // Handle VF1 Down Attacks (Pounce / Ground Strike) against knocked-down (or just-landing) opponents!
     // Authentic ROM 2-Hit Down Attack for Akira (B2#503 ↓+P: f18 + f30; B2#196 ↑+P: f30 + f44)!
-    if (def.state === 'knockdown') {
+    if (def.state === 'knockdown' || (spec.hitsDowned && def.state === 'juggle' && def.y < 0.35)) {
       if (!spec.hitsDowned) return;
       const isAkira2Hit =
         att.fighterId.startsWith('akira') &&
@@ -1828,8 +1828,17 @@ export class Vf1CombatEngine {
       }
 
       const distDown = Math.hypot(def.x - att.x, def.z - att.z);
-      const maxDownReach = spec.isPounce ? 1.40 : 1.38;
+      const maxDownReach = spec.isPounce ? 1.60 : 1.50;
       if (distDown > maxDownReach) return;
+
+      // Transition just-landing juggle target cleanly to grounded knockdown on down-attack connect
+      if (def.state === 'juggle') {
+        def.state = 'knockdown';
+        def.stateFrame = 30;
+        def.y = 0;
+        def.vy = 0;
+        def.juggleCount = 0;
+      }
 
       att.moveHitCount++;
       if (att.moveHitCount >= maxDownHits) {

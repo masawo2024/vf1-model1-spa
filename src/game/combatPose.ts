@@ -1126,6 +1126,10 @@ export function applyCombatRigPose(
     _romSample[1] = targetRootY;
   }
 
+  // Prevent pounce knees/feet from sinking underground through the ring floor or inside the supine opponent
+  if (f.state === 'attack' && f.moveId === 'pounce') {
+    _romSample[1] = Math.max(0.42, _romSample[1]);
+  }
   const isSyncThrow = f.state === 'throw_exec' || f.state === 'thrown';
   const isGroundedRingOut =
     f.state === 'ringout' && (f.ringoutKind === 'fwd' || f.ringoutKind === 'back');

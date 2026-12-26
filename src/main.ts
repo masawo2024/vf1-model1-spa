@@ -1302,18 +1302,21 @@ class Vf1ViewerApp {
 
       const rigs = this.viewer.getRigs();
       const p1FacingRight = this.combat.p2.x >= this.combat.p1.x;
-      const autoIn = this.moveTester.produceAutoInput(this.combat);
+      const isFighting = this.combat.phase === 'fighting';
+      const autoIn = isFighting ? this.moveTester.produceAutoInput(this.combat) : null;
       const cpuP1In =
-        !autoIn && this.p1CpuEnabled ? this.combat.computeAttractP1Input() : null;
+        isFighting && !autoIn && this.p1CpuEnabled ? this.combat.computeAttractP1Input() : null;
       const manualIn = autoIn || cpuP1In ? null : this.input.sampleP1(p1FacingRight);
       const p1In = autoIn ?? cpuP1In ?? manualIn!;
       const p2In =
-        this.cpuDifficulty === 'human' && !autoIn ? this.input.sampleP2(!p1FacingRight) : null;
+        isFighting && this.cpuDifficulty === 'human' && !autoIn
+          ? this.input.sampleP2(!p1FacingRight)
+          : null;
 
       if (autoIn || cpuP1In) {
         this.input.renderExternalPadState(p1In, p1FacingRight);
         this.wasAutoTesting = true;
-      } else if (this.wasAutoTesting) {
+      } else if (this.wasAutoTesting || !isFighting) {
         this.input.resetExternalPadState();
         this.wasAutoTesting = false;
       }
