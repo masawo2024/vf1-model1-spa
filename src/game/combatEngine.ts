@@ -1870,7 +1870,8 @@ export class Vf1CombatEngine {
   }
 
   private resolveBodyCollision(): void {
-    // Allow jumping over opponent cleanly and never separate during throws, ring-outs, or diving pounces
+    // V60 FFBFE3..FFC437 (epr-16080/16081): exact pushbox separation rules
+    // - Skip during throw lock (bit 0x1A), ring-out (bit 0x19), or diving pounce
     if (this.activeThrow) return;
     if (
       this.p1.state === 'ringout' ||
@@ -1889,15 +1890,29 @@ export class Vf1CombatEngine {
     const dx = this.p2.x - this.p1.x;
     const dz = this.p2.z - this.p1.z;
     const dist = Math.hypot(dx, dz);
-    if (dist < MIN_SEPARATION) {
-      const nx = dist > 0.001 ? dx / dist : Math.sin(this.p1.facingYaw);
-      const nz = dist > 0.001 ? dz / dist : Math.cos(this.p1.facingYaw);
-      // Cap per-frame separation so overlapping fighters glide apart smoothly instead of warping!
-      const push = Math.min(0.08, (MIN_SEPARATION - dist) * 0.52);
-      this.p1.x -= nx * push;
-      this.p1.z -= nz * push;
-      this.p2.x += nx * push;
-      this.p2.z += nz * push;
+    if (dist >= MIN_SEPARATION) return;
+
+    const nx = dist > 0.001 ? dx / dist : Math.sin(this.p1.facingYaw);
+    const nz = dist > 0.001 ? dz / dist : Math.cos(this.p1.facingYaw);
+    const overlap = MIN_SEPARATION - dist;
+
+    // V60 FFC343..FFC35C: if one fighter is grounded/down (bit 0xF) and the other is standing,
+    // push ONLY the standing fighter out (100%); never slide a downed fighter across the mat!
+    const p1Down = this.p1.state === 'knockdown' || this.p1.state === 'getup' || this.p1.state === 'ko';
+    const p2Down = this.p2.state === 'knockdown' || this.p2.state === 'getup' || this.p2.state === 'ko';
+    if (p2Down && !p1Down) {
+      this.p1.x -= nx * overlap;
+      this.p1.z -= nz * overlap;
+    } else if (p1Down && !p2Down) {
+      this.p2.x += nx * overlap;
+      this.p2.z += nz * overlap;
+    } else {
+      // V60 FFC36F..FFC3E7: symmetric 50%/50% split (#3F000000 = 0.5f)
+      const half = overlap * 0.5;
+      this.p1.x -= nx * half;
+      this.p1.z -= nz * half;
+      this.p2.x += nx * half;
+      this.p2.z += nz * half;
     }
   }
 
