@@ -2418,11 +2418,11 @@ class Vf1ViewerApp {
         triggerChip1(19, RATE_REG3_00, 0.78, 0);
         break;
       case 'hitCounter':
-        // Authentic 1993 VF1 Counter-Hit "ガキーン!!" metallic clang proved from V60 0x1a90b / 0x3bfdf (note=0x17 -> Chip 1 #23,
-        // 383ms 3.0-3.5kHz bright metallic ring @ native 24 kHz) layered with sharp crack (#19) & metallic ping (#55)!
+        // Authentic 1993 VF1 Counter-Hit "ガキーン!!" metallic clang (Chip 1 sampleIndex 23,
+        // 383ms bright metallic ring @ native 24 kHz) boosted clearly over crisp crack (#19) & ring (#55)!
         triggerChip1(23, RATE_REG3_00, 1.0, 0);
-        triggerChip1(19, RATE_REG3_00, 0.74, 0);
-        triggerChip1(55, RATE_REG3_00, 0.48, 0);
+        triggerChip1(55, RATE_REG3_00, 0.65, 0);
+        triggerChip1(19, RATE_REG3_00, 0.45, 0);
         break;
       case 'guard':
         // Authentic Chip 1 tight guard block thud (#32)
