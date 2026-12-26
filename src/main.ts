@@ -1,3 +1,5 @@
+declare const __VF1_BUILD_TIME__: string;
+
 import './style.css';
 import { loadModel1RomZip, tgpSin, type Model1RomSet } from './model1/romLoader';
 import { clearCachedRom, loadCachedRom, saveCachedRom } from './model1/romCache';
@@ -823,6 +825,7 @@ class Vf1ViewerApp {
           </div>
 
           <div class="hud-top-right">
+            <div class="hud-build-ts" id="hud-build-ts">v81 · ${__VF1_BUILD_TIME__}</div>
             <div class="hud-fps" id="hud-fps">-- FPS</div>
             <div id="hud-framems">CPU render: -- ms</div>
             <div id="hud-tris">Tris: -- | Calls: --</div>

@@ -43,8 +43,22 @@ function localRomDevPlugin(): Plugin {
   };
 }
 
+function formatBuildTimestampJst(): string {
+  const now = new Date();
+  const jst = new Date(now.getTime() + 9 * 60 * 60 * 1000);
+  const y = jst.getUTCFullYear();
+  const m = String(jst.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(jst.getUTCDate()).padStart(2, '0');
+  const hh = String(jst.getUTCHours()).padStart(2, '0');
+  const mm = String(jst.getUTCMinutes()).padStart(2, '0');
+  return `${y}-${m}-${d} ${hh}:${mm} JST`;
+}
+
 export default defineConfig({
   base: './',
+  define: {
+    __VF1_BUILD_TIME__: JSON.stringify(formatBuildTimestampJst()),
+  },
   plugins: [localRomDevPlugin()],
   server: {
     port: 5173,

@@ -435,6 +435,15 @@ input[type='range'] {
   min-width: 185px;
 }
 
+.hud-build-ts {
+  font-size: 11px;
+  font-weight: 700;
+  color: #fde047;
+  letter-spacing: 0.02em;
+  margin-bottom: 2px;
+  white-space: nowrap;
+}
+
 .hud-fps {
   font-size: 16px;
   font-weight: 700;
@@ -631,6 +640,10 @@ input[type='range'] {
   padding: 5px 9px;
   font-size: 10px;
   opacity: 0.84;
+}
+
+.viewport-wrap.playing .hud-top-right .hud-build-ts {
+  font-size: 10px;
 }
 
 .viewport-wrap.playing .hud-top-right .hud-fps {
