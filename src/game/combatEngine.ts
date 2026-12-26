@@ -788,8 +788,8 @@ export class Vf1CombatEngine {
           return;
         }
         // Authentic 1993 VF1 ↑+P Leaping Down Attack (追い討ち) jump-cancel forgiveness:
-        // - Short ↑ tap (stateFrame < 6): authentic ROM low-hop pounce from Y=0.
-        // - Longer ↑ hold (stateFrame 6..28): keep climbing height f.y (high-leap down attack!) and arc cleanly
+        // - Short ↑ tap (stateFrame < 4): authentic ROM low-hop pounce from Y=0.
+        // - Longer ↑ hold (stateFrame 4..28): keep climbing height f.y (big high-leap down attack!) and arc cleanly
         //   down to Y=0 right as the attack hits!
         const oppDownForPounce =
           opp.state === 'knockdown' || (opp.state === 'juggle' && opp.y < 0.45 && opp.vy <= 0);
@@ -800,8 +800,8 @@ export class Vf1CombatEngine {
           !opp.downHitTaken &&
           Math.hypot(opp.x - f.x, opp.z - f.z) < 4.5
         ) {
-          const isHighHold = f.stateFrame >= 6 && f.y > 0.12;
-          const keepY = isHighHold ? f.y : 0;
+          const isHighHold = f.stateFrame >= 4 && f.y > 0.06;
+          const keepY = isHighHold ? Math.max(f.y, 0.45) : 0;
           this.startPounceAttack(f, opp, keepY);
           return;
         }
@@ -1686,27 +1686,30 @@ export class Vf1CombatEngine {
   private startPounceAttack(f: FighterState, opp: FighterState, startY = 0): void {
     this.startAttack(f, 'pounce');
     const timing = getFighterMoveTiming(f.fighterId, 'pounce');
-    // Aim slightly behind the opponent's root/pelvis (+0.08m along supine spine) so the attacker
-    // strikes cleanly over the opponent's abdomen without penetrating inside their torso or neck!
-    const oppBackX = -Math.sin(opp.facingYaw);
-    const oppBackZ = -Math.cos(opp.facingYaw);
-    const targetX = opp.x + oppBackX * 0.08;
-    const targetZ = opp.z + oppBackZ * 0.08;
+    // Stand slightly beside the downed opponent's torso (0.36m standoff along approach vector) so the
+    // striking fist/elbow/foot hits the opponent's belly while knees/legs stay cleanly outside their body mesh!
+    const rawDx = opp.x - f.x;
+    const rawDz = opp.z - f.z;
+    const rawDist = Math.hypot(rawDx, rawDz);
+    const ux = rawDist > 0.001 ? rawDx / rawDist : Math.sin(f.facingYaw);
+    const uz = rawDist > 0.001 ? rawDz / rawDist : Math.cos(f.facingYaw);
+    const targetX = opp.x - ux * 0.36;
+    const targetZ = opp.z - uz * 0.36;
     const dx = targetX - f.x;
     const dz = targetZ - f.z;
     const flightTime = Math.max(0.2, timing.startup60 * DT);
     // Short ↑ tap: pure Bank 2 ROM rY curve (startY = 0).
-    // Longer ↑ hold: preserve the airborne height and arc cleanly down onto the opponent's abdomen!
-    if (startY > 0.12) {
+    // Longer ↑ hold: preserve the airborne height and arc high over the opponent onto their abdomen!
+    if (startY > 0.06) {
       f.y = startY;
-      f.vy = Math.max(0.5, (0 - startY - 0.5 * VF1_GRAVITY * flightTime * flightTime) / flightTime);
+      f.vy = Math.max(1.2, (0 - startY - 0.5 * VF1_GRAVITY * flightTime * flightTime) / flightTime);
     } else {
       f.y = 0;
       f.vy = 0;
     }
     f.vx = Math.max(-5.8, Math.min(5.8, dx / flightTime));
     f.vz = Math.max(-5.8, Math.min(5.8, dz / flightTime));
-    f.facingYaw = Math.atan2(dx, dz);
+    f.facingYaw = Math.atan2(rawDx, rawDz);
   }
 
   private resolveBodyCollision(): void {
@@ -2492,21 +2495,26 @@ export class Vf1CombatEngine {
 
     // Difficulty parameters
     const blockProb = this.difficulty === 'easy' ? 0.2 : this.difficulty === 'normal' ? 0.52 : 0.78;
-    const aggroProb = this.difficulty === 'easy' ? 0.025 : this.difficulty === 'normal' ? 0.055 : 0.095;
-    const comboProb = this.difficulty === 'easy' ? 0.25 : this.difficulty === 'normal' ? 0.62 : 0.88;
+    const aggroProb = this.difficulty === 'easy' ? 0.04 : this.difficulty === 'normal' ? 0.09 : 0.14;
+    const comboProb = this.difficulty === 'easy' ? 0.40 : this.difficulty === 'normal' ? 0.78 : 0.94;
 
-    // 1. Continue authentic per-fighter ROM combo chain if attacking!
+    // 1. Continue authentic per-fighter ROM combo chain if attacking (generous chain window)!
     if (
       me.state === 'attack' &&
       me.moveId &&
       (me.moveId === 'p1' || me.moveId === 'p2' || me.moveId === 'p3' || me.moveId === 'k' || me.moveId === 'ppbp')
     ) {
       const timing = getFighterMoveTiming(me.fighterId, me.moveId);
-      if (me.moveFrame === timing.chain60 - 2 && dist < 1.85 && Math.random() < comboProb) {
+      if (
+        me.moveFrame >= timing.chain60 - 4 &&
+        me.moveFrame <= timing.chain60 + 2 &&
+        dist < 2.1 &&
+        Math.random() < comboProb
+      ) {
         const wantP = getFighterComboNext(me.fighterId, me.moveId, 'p', { down: false, back: false });
         const wantK = getFighterComboNext(me.fighterId, me.moveId, 'k', { down: false, back: false });
         if (wantP && wantK) {
-          if (Math.random() < 0.58) inp.pPressed = true;
+          if (Math.random() < 0.56) inp.pPressed = true;
           else inp.kPressed = true;
           return inp;
         } else if (wantP) {
@@ -2514,35 +2522,47 @@ export class Vf1CombatEngine {
           return inp;
         } else if (wantK) {
           inp.kPressed = true;
-          if (me.moveId === 'p3' && Math.random() < 0.35) inp.down = true;
+          if (me.moveId === 'p3' && Math.random() < 0.45) inp.down = true;
           return inp;
         }
       }
     }
 
     // 2. Juggle follow-up when player is floating in mid-air!
-    if (opp.state === 'juggle' && dist < 1.9 && opp.y > 0.25 && opp.y < 1.65) {
-      if (Math.random() < comboProb * 0.2) {
+    if (opp.state === 'juggle' && dist < 2.0 && opp.y > 0.20 && opp.y < 1.75) {
+      if (Math.random() < comboProb * 0.28) {
         inp.pPressed = true;
         return inp;
       }
     }
 
-    // 2b. Aggressive 1993 VF1 CPU Down Attack (↑+P leaping pounce onto knocked-down opponent!)
+    // 2b. Aggressive 1993 VF1 CPU Down Attack (↑+P short-hop & high-leap pounce onto knocked-down opponent!)
     if (
-      (opp.state === 'knockdown' || (opp.state === 'juggle' && opp.y < 0.24 && opp.vy <= 0)) &&
+      (opp.state === 'knockdown' || (opp.state === 'juggle' && opp.y < 0.35 && opp.vy <= 0)) &&
       !opp.downHitTaken &&
       me.state !== 'attack' &&
       me.state !== 'knockdown' &&
       me.state !== 'getup' &&
-      dist < 3.6
+      dist < 4.0
     ) {
-      const pounceProb =
-        this.difficulty === 'easy' ? 0.08 : this.difficulty === 'normal' ? 0.24 : 0.45;
-      if (Math.random() < pounceProb) {
+      // If already climbing in a jump for a high-leap pounce, press P cleanly after 6-10 frames!
+      if (me.state === 'jump' && me.stateFrame >= 6 && me.stateFrame <= 14) {
         inp.up = true;
         inp.p = true;
         inp.pPressed = true;
+        return inp;
+      }
+      const pounceProb =
+        this.difficulty === 'easy' ? 0.12 : this.difficulty === 'normal' ? 0.30 : 0.52;
+      if (me.state !== 'jump' && Math.random() < pounceProb) {
+        if (Math.random() < 0.55) {
+          // Initiate a true high-leap pounce: jump up first, press P 6-10f later!
+          inp.up = true;
+        } else {
+          inp.up = true;
+          inp.p = true;
+          inp.pPressed = true;
+        }
         return inp;
       }
     }
@@ -2578,29 +2598,52 @@ export class Vf1CombatEngine {
       this.aiDecisionCooldown--;
     }
 
-    // 5. Offensive decision when in range
-    if (this.aiDecisionCooldown === 0 && dist < 1.95 && Math.random() < aggroProb) {
+    // 5. Aggressive Offensive decision: throws, big signature moves & multi-hit combos!
+    if (this.aiDecisionCooldown === 0 && dist < 2.25 && Math.random() < aggroProb) {
       const r = Math.random();
-      if (dist < 1.15 && (opp.state === 'guard_high' || opp.state === 'guard_low') && r < 0.45) {
+      const oppThrowable =
+        opp.state === 'idle' ||
+        opp.state === 'walk_fwd' ||
+        opp.state === 'walk_back' ||
+        opp.state === 'guard_high' ||
+        opp.state === 'guard_low';
+      const throwChance =
+        opp.state === 'guard_high' || opp.state === 'guard_low' ? 0.58 : 0.36;
+      if (dist < 1.18 && oppThrowable && r < throwChance) {
+        const tr = Math.random();
         if (me.fighterId.startsWith('akira')) {
-          inp.back = true; // VF1 Akira has no neutral P+G throw — uses directional command throw!
+          // Akira has no neutral P+G throw — use →+P+G / ←+P+G command throws!
+          if (tr < 0.5) inp.forward = true;
+          else inp.back = true;
+        } else if (tr < 0.4) {
+          inp.forward = true;
+        } else if (tr < 0.72) {
+          inp.back = true;
         }
         inp.throwPressed = true;
-      } else if (r < 0.28) {
-        inp.pPressed = true; // Jab -> combo
-      } else if (r < 0.48) {
+      } else if (r < 0.26) {
+        inp.pPressed = true; // Jab -> P-P-P-K / P-P-P-↓+K combo!
+      } else if (r < 0.40) {
+        inp.back = true;
+        inp.pPressed = true; // Big Signature Strike (e.g. Akira Tetsuzanko ←+P!)
+      } else if (r < 0.54) {
         inp.forward = true;
-        inp.pPressed = true; // Mid Elbow
-      } else if (r < 0.66) {
+        inp.pPressed = true; // Mid Elbow / Palm
+      } else if (r < 0.67) {
         inp.forward = true;
         inp.kPressed = true; // Launching Knee!
-      } else if (r < 0.82) {
+      } else if (r < 0.78) {
+        inp.pkPressed = true; // Big 2-button Special (P+K)
+      } else if (r < 0.88) {
+        inp.kgPressed = true; // Big 2-button Special (K+G)
+      } else if (r < 0.95) {
         inp.down = true;
-        inp.kPressed = true; // Low Sweep
+        inp.kPressed = true; // Low Sweep (knockdown -> down attack!)
       } else {
-        inp.kPressed = true; // High Kick
+        inp.back = true;
+        inp.kPressed = true; // Big High Kick
       }
-      this.aiDecisionCooldown = this.difficulty === 'easy' ? 28 : this.difficulty === 'normal' ? 16 : 9;
+      this.aiDecisionCooldown = this.difficulty === 'easy' ? 22 : this.difficulty === 'normal' ? 12 : 7;
       return inp;
     }
 
