@@ -768,6 +768,8 @@ export class Model1Viewer {
   public setStageRingScale(scaleXZ: number): void {
     if (this.stageRingHolder) {
       this.stageRingHolder.scale.set(scaleXZ, 1, scaleXZ);
+      this.stageRingHolder.updateMatrix();
+      this.stageRingHolder.updateMatrixWorld(true);
     }
     const ringHalf = scaleXZ > 0 ? 4.02 * scaleXZ : 999.0;
     this.shadowMaterial.uniforms.uRingHalf.value = ringHalf;

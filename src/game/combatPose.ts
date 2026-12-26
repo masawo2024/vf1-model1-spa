@@ -1147,9 +1147,12 @@ export function applyCombatRigPose(
     _romSample[1] = targetRootY;
   }
 
-  // Keep pounce pelvis >= 0.62m so bent knees/feet remain cleanly outside the floor and supine opponent's mesh!
+  // Keep BOTH short-hop and high-leap pounce outside the floor & supine opponent mesh:
+  // zero baked root XZ lunge so the clip never drags knees inside the downed body, and clamp pelvis >= 0.72m!
   if (f.state === 'attack' && f.moveId === 'pounce') {
-    _romSample[1] = Math.max(0.62, _romSample[1]);
+    _romSample[0] = 0;
+    _romSample[1] = Math.max(0.72, _romSample[1]);
+    _romSample[2] = 0;
   }
   const isSyncThrow = f.state === 'throw_exec' || f.state === 'thrown';
   const isGroundedRingOut =

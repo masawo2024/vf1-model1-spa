@@ -1797,15 +1797,15 @@ export class Vf1CombatEngine {
   private startPounceAttack(f: FighterState, opp: FighterState, startY = 0): void {
     this.startAttack(f, 'pounce');
     const timing = getFighterMoveTiming(f.fighterId, 'pounce');
-    // Stop cleanly outside the downed opponent's body mesh (0.68m standoff > MIN_SEPARATION 0.62m)
-    // so knees/legs NEVER clip inside the supine opponent while the strike lands on their abdomen!
+    // Stop cleanly outside the downed opponent's body mesh (0.72m standoff)
+    // so knees/legs NEVER clip inside the supine opponent on BOTH short-hop and high-leap pounce!
     const rawDx = opp.x - f.x;
     const rawDz = opp.z - f.z;
     const rawDist = Math.hypot(rawDx, rawDz);
     const ux = rawDist > 0.001 ? rawDx / rawDist : Math.sin(f.facingYaw);
     const uz = rawDist > 0.001 ? rawDz / rawDist : Math.cos(f.facingYaw);
-    const targetX = opp.x - ux * 0.68;
-    const targetZ = opp.z - uz * 0.68;
+    const targetX = opp.x - ux * 0.72;
+    const targetZ = opp.z - uz * 0.72;
     const dx = targetX - f.x;
     const dz = targetZ - f.z;
     const flightTime = Math.max(0.2, timing.startup60 * DT);
@@ -1826,10 +1826,9 @@ export class Vf1CombatEngine {
   }
 
   private resolveBodyCollision(): void {
-    // Allow jumping over opponent cleanly and never separate during a synchronized throw or leaping pounce!
+    // Allow jumping over opponent cleanly and never separate during a synchronized throw
     if (this.activeThrow) return;
-    if (this.p1.moveId === 'pounce' || this.p2.moveId === 'pounce') return;
-    if (Math.abs(this.p1.y - this.p2.y) > 0.95) return;
+    if (Math.abs(this.p1.y - this.p2.y) > 0.65) return;
 
     const dx = this.p2.x - this.p1.x;
     const dz = this.p2.z - this.p1.z;
