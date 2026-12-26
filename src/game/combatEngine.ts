@@ -847,8 +847,19 @@ export class Vf1CombatEngine {
     ) {
       const dx = opp.x - me.x;
       const dz = opp.z - me.z;
-      if (dx * dx + dz * dz > 0.002) {
-        me.facingYaw = Math.atan2(dx, dz);
+      // Ignore near-overlap (< 0.20m) so passing/rising fighters never snap 180° in 1 frame,
+      // and cap turning rate smoothly (max ~18°/frame at 60Hz) instead of teleporting yaw!
+      if (dx * dx + dz * dz > 0.04) {
+        const target = Math.atan2(dx, dz);
+        let delta = target - me.facingYaw;
+        while (delta > Math.PI) delta -= Math.PI * 2;
+        while (delta < -Math.PI) delta += Math.PI * 2;
+        const maxStep = 0.314; // ~18°/frame
+        if (Math.abs(delta) > maxStep) {
+          me.facingYaw += Math.sign(delta) * maxStep;
+        } else {
+          me.facingYaw = target;
+        }
       }
     }
   }
@@ -1367,9 +1378,22 @@ export class Vf1CombatEngine {
       }
 
       if (f.moveFrame >= timing.total60) {
-        f.state = 'idle';
-        f.moveId = null;
-        f.stateFrame = 0;
+        const endedMove = f.moveId;
+        const baseKey = f.fighterId.replace(/-2p$/, '');
+        // Wolf B2#227 (37f) ends lying flat on the mat (rootY = 0.10m) — smoothly transition through
+        // ROM getup instead of popping straight to standing idle in 1 frame!
+        if (endedMove === 'pounce' && baseKey === 'wolf') {
+          f.state = 'getup';
+          f.getupKind = 'normal';
+          f.moveId = null;
+          f.stateFrame = 0;
+          f.vx = 0;
+          f.vz = 0;
+        } else {
+          f.state = 'idle';
+          f.moveId = null;
+          f.stateFrame = 0;
+        }
       }
       return;
     }
@@ -1838,21 +1862,36 @@ export class Vf1CombatEngine {
     }
     f.vx = Math.max(-5.8, Math.min(5.8, dx / flightTime));
     f.vz = Math.max(-5.8, Math.min(5.8, dz / flightTime));
-    f.facingYaw = Math.atan2(rawDx, rawDz);
+    if (rawDist > 0.15) {
+      f.facingYaw = Math.atan2(rawDx, rawDz);
+    }
   }
 
   private resolveBodyCollision(): void {
-    // Allow jumping over opponent cleanly and never separate during a synchronized throw
+    // Allow jumping over opponent cleanly and never separate during throws, ring-outs, or diving pounces
     if (this.activeThrow) return;
+    if (
+      this.p1.state === 'ringout' ||
+      this.p2.state === 'ringout' ||
+      this.p1.state === 'throw_exec' ||
+      this.p2.state === 'throw_exec' ||
+      this.p1.state === 'thrown' ||
+      this.p2.state === 'thrown' ||
+      (this.p1.state === 'attack' && this.p1.moveId === 'pounce') ||
+      (this.p2.state === 'attack' && this.p2.moveId === 'pounce')
+    ) {
+      return;
+    }
     if (Math.abs(this.p1.y - this.p2.y) > 0.65) return;
 
     const dx = this.p2.x - this.p1.x;
     const dz = this.p2.z - this.p1.z;
     const dist = Math.hypot(dx, dz);
     if (dist < MIN_SEPARATION) {
-      const nx = dist > 0.001 ? dx / dist : 1;
-      const nz = dist > 0.001 ? dz / dist : 0;
-      const push = (MIN_SEPARATION - dist) * 0.52;
+      const nx = dist > 0.001 ? dx / dist : Math.sin(this.p1.facingYaw);
+      const nz = dist > 0.001 ? dz / dist : Math.cos(this.p1.facingYaw);
+      // Cap per-frame separation so overlapping fighters glide apart smoothly instead of warping!
+      const push = Math.min(0.08, (MIN_SEPARATION - dist) * 0.52);
       this.p1.x -= nx * push;
       this.p1.z -= nz * push;
       this.p2.x += nx * push;
