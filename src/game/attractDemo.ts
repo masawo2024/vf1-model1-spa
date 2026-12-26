@@ -48,13 +48,13 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     id: 'cut1_sarah_vs_kage',
     start30: 0,
     end30: 194,
-    p1Id: 'sarah',
-    p2Id: 'kage',
+    p1Id: 'kage',
+    p2Id: 'sarah',
     stageRingId: 'jacky',
     p1Start: [-0.70, 0.00],
     p2Start: [0.70, 0.00],
-    p1Name: 'SARAH BRYANT',
-    p2Name: 'KAGE-MARU',
+    p1Name: 'KAGE-MARU',
+    p2Name: 'SARAH BRYANT',
   },
   {
     id: 'cut2_pai_vs_jacky',
@@ -290,6 +290,10 @@ export class Vf1AttractDemoDirector {
         if (ev0.bank === 1 && ev0.id === 238) {
           p1.directRomMotion = { bank: 1, id: 237, frameFloat: age0, loop: false, useRomY: true };
           p2.directRomMotion = { bank: 1, id: 238, frameFloat: age0, loop: false, useRomY: true };
+        } else if (ev0.bank === 2 && ev0.id === 78) {
+          // Cut 5: Kage's paired throw vs Sarah (using ROM B2#92 / B2#93 Hagakure toss pair!)
+          p1.directRomMotion = { bank: 2, id: 92, frameFloat: age0, loop: false, useRomY: true };
+          p2.directRomMotion = { bank: 2, id: 93, frameFloat: age0, loop: false, useRomY: true };
         } else {
           p1.directRomMotion = {
             bank: ev0.bank,

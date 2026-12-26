@@ -256,6 +256,27 @@ class Vf1ViewerApp {
               </label>
 
               <label class="field">
+                バトル時間 (Round Timer)
+                <select id="play-timer-select">
+                  <option value="30" selected>30秒 (Arcade VF1)</option>
+                  <option value="45">45秒</option>
+                  <option value="60">60秒</option>
+                  <option value="99">99秒</option>
+                  <option value="0">∞ (無制限)</option>
+                </select>
+              </label>
+
+              <label class="field">
+                ステージサイズ (Ring Size)
+                <select id="play-ring-size-select">
+                  <option value="8" selected>8m×8m (標準・Sudden Death)</option>
+                  <option value="12">12m×12m (ワイド)</option>
+                  <option value="16">16m×16m (大)</option>
+                  <option value="inf">∞ (リングアウトなし)</option>
+                </select>
+              </label>
+
+              <label class="field">
                 画質 / パフォーマンス (Quality / FPS)
                 <select id="play-quality-select">
                   <option value="high">高画質 (High — DPR 2.0x / 実影)</option>
@@ -998,6 +1019,15 @@ class Vf1ViewerApp {
       this.cpuDifficulty = (e.target as HTMLSelectElement).value as CpuDifficulty;
       this.combat.setDifficulty(this.cpuDifficulty);
       this.input.setLocal2P(this.cpuDifficulty === 'human');
+    });
+    this.el<HTMLSelectElement>('play-timer-select').addEventListener('change', (e) => {
+      const sec = Number((e.target as HTMLSelectElement).value);
+      this.combat.setRoundTimeLimit(Number.isFinite(sec) ? sec : 30);
+    });
+    this.el<HTMLSelectElement>('play-ring-size-select').addEventListener('change', (e) => {
+      const mode = (e.target as HTMLSelectElement).value as '8' | '12' | '16' | 'inf';
+      const ringSpec = STAGE_RINGS.find((r) => r.id === this.stageRingId);
+      this.combat.setRingSizeMode(mode, ringSpec?.ringIds !== null);
     });
     this.el<HTMLSelectElement>('play-ring-select').addEventListener('change', (e) => {
       this.stageRingId = (e.target as HTMLSelectElement).value;
@@ -2112,7 +2142,7 @@ class Vf1ViewerApp {
     const p2Pct = Math.max(0, Math.min(100, (snap.p2.hp / snap.p2.maxHp) * 100));
     const p2Trail = Math.max(0, Math.min(100, (snap.p2.trailHp / snap.p2.maxHp) * 100));
 
-    const isInfTimer = this.moveTester.isAutoRunning;
+    const isInfTimer = this.moveTester.isAutoRunning || !!snap.timerUnlimited;
     const key = [
       p1Pct.toFixed(1),
       p1Trail.toFixed(1),

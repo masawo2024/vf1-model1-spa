@@ -181,6 +181,7 @@ export interface MatchHudSnapshot {
   roundsToWin: number;
   timerSec: number;
   timerCentis: number;
+  timerUnlimited?: boolean;
   isReplay: boolean;
   bannerTitle: string;
   bannerSub: string;
@@ -320,6 +321,10 @@ export class Vf1CombatEngine {
   public phaseFrame = 0;
   public roundNumber = 1;
   public timerFrames = ROUND_TIME_FRAMES;
+  /** 0 = unlimited (∞); otherwise 60Hz frames per round (default 30s = 1800) */
+  public roundTimeLimitFrames = ROUND_TIME_FRAMES;
+  public ringHalfOverride: number | null = null;
+  public ringOutDisabledByUser = false;
   public hitstopFrames = 0;
   public slowMoCounter = 0;
   public ringHalfExtent = 3.72;
@@ -393,8 +398,38 @@ export class Vf1CombatEngine {
   }
 
   public setRingBounds(hasStageRing: boolean): void {
-    this.ringOutEnabled = hasStageRing;
-    this.ringHalfExtent = hasStageRing ? 3.72 : 4.5;
+    if (this.ringOutDisabledByUser) {
+      this.ringOutEnabled = false;
+      this.ringHalfExtent = 8.0;
+    } else if (this.ringHalfOverride !== null) {
+      this.ringOutEnabled = hasStageRing;
+      this.ringHalfExtent = this.ringHalfOverride;
+    } else {
+      this.ringOutEnabled = hasStageRing;
+      this.ringHalfExtent = hasStageRing ? 3.72 : 4.5;
+    }
+  }
+
+  public setRoundTimeLimit(seconds: number): void {
+    this.roundTimeLimitFrames = seconds <= 0 ? 0 : Math.round(seconds * 60);
+    if (this.phase === 'fighting' || this.phase === 'intro') {
+      this.timerFrames = this.roundTimeLimitFrames;
+    }
+  }
+
+  public setRingSizeMode(mode: '8' | '12' | '16' | 'inf', hasStageRing = true): void {
+    if (mode === 'inf') {
+      this.ringOutDisabledByUser = true;
+      this.ringHalfOverride = 8.0;
+      this.ringOutEnabled = false;
+      this.ringHalfExtent = 8.0;
+    } else {
+      this.ringOutDisabledByUser = false;
+      const half = mode === '8' ? 3.72 : mode === '12' ? 5.72 : 7.72;
+      this.ringHalfOverride = half;
+      this.ringOutEnabled = hasStageRing;
+      this.ringHalfExtent = half;
+    }
   }
 
   public setDifficulty(diff: CpuDifficulty): void {
@@ -470,7 +505,7 @@ export class Vf1CombatEngine {
     this.replayClip.length = 0;
     this.replaySubTick = 0;
     this.replayDone = false;
-    this.timerFrames = ROUND_TIME_FRAMES;
+    this.timerFrames = this.roundTimeLimitFrames;
     this.hitstopFrames = 0;
     this.slowMoCounter = 0;
     this.activeThrow = null;
@@ -696,7 +731,7 @@ export class Vf1CombatEngine {
     }
 
     // === ACTIVE FIGHTING PHASE ===
-    if (this.timerFrames > 0) {
+    if (this.roundTimeLimitFrames > 0 && this.timerFrames > 0) {
       this.timerFrames--;
       if (this.timerFrames === 0) {
         this.resolveTimeOver();
@@ -2037,10 +2072,12 @@ export class Vf1CombatEngine {
 
     const rHit = Math.min(0.11, spec.hitRadius * 0.62);
     const effReach = Math.min(0.07, spec.reachOffset * 0.45);
-    // Authentic tight 1993 Model 1 defender hurtbox sphere radii (match real polygonal body bounds!)
-    const HURT_HEAD_R = 0.12;
-    const HURT_TORSO_R = 0.16;
-    const HURT_PELVIS_R = 0.15;
+    // Defender hurtbox sphere radii — expand modestly when standing guard raises BOTH forearms in front of
+    // face/chest so high/mid strikes hitting blocking arms cleanly register as GUARDED instead of whiffing!
+    const isGuardHigh = def.state === 'guard_high';
+    const HURT_HEAD_R = isGuardHigh ? 0.23 : 0.13;
+    const HURT_TORSO_R = isGuardHigh ? 0.27 : 0.17;
+    const HURT_PELVIS_R = isGuardHigh ? 0.23 : 0.15;
     let hitConnected = false;
 
     if (attRig) {
@@ -2634,9 +2671,9 @@ export class Vf1CombatEngine {
         return inp;
       }
       const pounceProb =
-        this.difficulty === 'easy' ? 0.12 : this.difficulty === 'normal' ? 0.30 : 0.52;
+        this.difficulty === 'easy' ? 0.16 : this.difficulty === 'normal' ? 0.36 : 0.58;
       if (me.state !== 'jump' && Math.random() < pounceProb) {
-        if (Math.random() < 0.55) {
+        if (Math.random() < 0.85) {
           // Initiate a true high-leap pounce: jump up first, press P 6-10f later!
           inp.up = true;
         } else {
@@ -2861,6 +2898,7 @@ export class Vf1CombatEngine {
       roundsToWin: ROUNDS_TO_WIN,
       timerSec,
       timerCentis,
+      timerUnlimited: this.roundTimeLimitFrames === 0,
       isReplay: this.phase === 'replay',
       bannerTitle: this.bannerTitle,
       bannerSub: this.bannerSub,

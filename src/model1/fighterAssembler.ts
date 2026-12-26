@@ -1057,6 +1057,13 @@ export function buildFighterRig(
     if (!entry) return null;
     // PROVED FROM BANK 0 ROM: All 7 non-Akira 2P heads (#378 Pai, #388 Lau, #275 Wolf, #307 Jeffry,
     // #347 Kage, #323 Sarah, #291 Jacky) are stored at exact 0.1x scale (maxDim ~ 0.028..0.042m vs 0.28..0.42m)!
+    // Use Jacky 1P's real blonde head (#147) for jacky-2p (B0#291 is mismatched/10x-scaled)
+    if (offset === 5 && def.id === 'jacky-2p' && catalog.byBank[0]?.[147]) {
+      const realHead = catalog.byBank[0][147];
+      const holder = buildMeshHolder(0, realHead, rotX, rotY, rotZ, posX, posY, posZ, true, false, 1.0);
+      parent.add(holder);
+      return realHead;
+    }
     // Scale vertices by 10.0x BEFORE stub-stripping so every 2P head matches 1P proportion to 0.001m!
     const maxDim = Math.max(entry.meta.sizeX, entry.meta.sizeY, entry.meta.sizeZ);
     const vScale = offset === 5 && maxDim > 0 && maxDim < 0.08 ? 10.0 : 1.0;
