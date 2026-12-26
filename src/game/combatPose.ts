@@ -139,6 +139,8 @@ export interface FighterV60MotionTable {
   dashK: MotionRef;
   sigPK: MotionRef;
   sigKG: MotionRef;
+  /** Authentic 1993 VF1 ↓+K+G (e.g. Sarah Leg Slicer / Shin Slicer B2#272 Cmd[18], hitLevel=LOW) */
+  lowKG?: MotionRef;
   /** Authentic VF1 ↖+K (Back-Up + K) Somersault Kick */
   somersault?: MotionRef;
   pppk: MotionRef;
@@ -493,8 +495,9 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     ck: { bank: 2, id: 369 },        // k=28  (24f) Sarah Low Sweep
     bp: { bank: 2, id: 226 },        // (24f)   スピンバックナックル Spin Backfist (rYaw=-177..161°)!
     bk: { bank: 2, id: 625 },        // Cmd[37] (25f) スピンハイキック / クレセント (spin=153°, footY=1.60m, no Flamingo in VF1)!
-    dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) アッパーカット Uppercut (↘+P)!
-    dfK: { bank: 2, id: 272 },       // Cmd[18] (30f) サイドキック Side Kick (↘+K)!
+    dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) アッパーカット Uppercut (↘+P, MID, dmg=20)!
+    dfK: { bank: 2, id: 371 },       // k=104   (27f) ジャックナイフキック Jackknife Kick (↘+K, MID, dmg=10)!
+    lowKG: { bank: 2, id: 272 },     // Cmd[18] (30f) レッグスライサー Leg Slicer (↓+K+G, LOW, dmg=26)!
     dashP: { bank: 2, id: 35 },      // k=23    (20f) ライジングエルボー Rising Elbow (→→+P)!
     dashK: { bank: 2, id: 463 },     // Cmd[31] (34f) フライングキック Flying Kick (→→+K, dZ:+1.96m)!
     sigPK: { bank: 2, id: 278 },     // k=44    (40f) スピンジャンプキック Jump Spin Kick (P+K, spin=180°)!
@@ -776,6 +779,7 @@ function selectRomClip(
       else if (moveId === 'dashK') clip = getMotion(catalog, tbl.dashK);
       else if (moveId === 'sigPK') clip = getMotion(catalog, tbl.sigPK);
       else if (moveId === 'sigKG') clip = getMotion(catalog, tbl.sigKG);
+      else if (moveId === 'lowKG') clip = getMotion(catalog, tbl.lowKG ?? tbl.ck);
       else if (moveId === 'somersault') clip = getMotion(catalog, tbl.somersault ?? tbl.sigKG);
       else if (moveId === 'pppk') clip = getMotion(catalog, tbl.pppk);
       else if (moveId === 'pppkLow') clip = getMotion(catalog, tbl.pppkLow ?? tbl.pppk);

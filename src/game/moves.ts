@@ -25,6 +25,7 @@ export type MoveId =
   | 'dashK'
   | 'sigPK'
   | 'sigKG'
+  | 'lowKG'
   | 'somersault'
   | 'jp'
   | 'jk'
@@ -720,6 +721,27 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     hitsDowned: true,
     sfxHeavy: true,
   },
+  lowKG: {
+    id: 'lowKG',
+    label: 'レッグスライサー Leg Slicer (↓+K+G)',
+    startup: 18,
+    active: 6,
+    recovery: 36,
+    damage: 26,
+    hitLevel: 'low',
+    knockback: 2.2,
+    blockPush: 1.8,
+    launchY: 2.0,
+    hitstun: 26,
+    blockstun: 16,
+    hitstop: 7,
+    activeLimb: 'ankleR',
+    reachOffset: 0.22,
+    hitRadius: 0.22,
+    lungeSpeed: 2.4,
+    isSweep: true,
+    sfxHeavy: true,
+  },
   somersault: {
     id: 'somersault',
     label: 'サマーソルトキック Somersault (↖+K)',
@@ -751,6 +773,7 @@ export interface FighterMoveFlavor {
   dashK: string;
   sigPK: string;
   sigKG: string;
+  lowKG?: string;
   pppk: string;
   throwLabel: string;
   pounce: string;
@@ -839,11 +862,12 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     bp: 'スピンバックナックル Backfist (←+P)',
     bk: 'スピンハイキック / クレセント (←+K)',
     dfP: 'アッパーカット Uppercut (↘+P)',
-    dfK: 'サイドキック Side Kick (↘+K)',
+    dfK: 'ジャックナイフキック Jackknife (↘+K)',
     dashP: 'ライジングエルボー Elbow (→→+P)',
-    dashK: 'フライングキック Flying Kick (→→+K)',
+    dashK: 'ダッシュニー / フライングキック (→→+K)',
     sigPK: 'スピンジャンプキック Jump Spin (P+K)',
     sigKG: 'スピンサイドキック Spin Side (K+G)',
+    lowKG: 'レッグスライサー Leg Slicer (↓+K+G)',
     pppk: 'マーシャル四連撃 (P-P-P-K)',
     throwLabel: 'ネックブリーカー (P+G)',
     pounce: 'ジャンピングスタンプ (↑+P)',
@@ -958,6 +982,7 @@ export function getFighterMoveLabel(fighterId: string, moveId: MoveId): string {
     if (moveId === 'dashK') return fl.dashK;
     if (moveId === 'sigPK') return fl.sigPK;
     if (moveId === 'sigKG') return fl.sigKG;
+    if (moveId === 'lowKG' && fl.lowKG) return fl.lowKG;
     if (moveId === 'pppk') return fl.pppk;
     if (moveId === 'throw') return fl.throwLabel;
     if (moveId === 'pounce') return fl.pounce;
@@ -1045,6 +1070,12 @@ const FIGHTER_COMBO_SUMMARY: Record<string, string> = {
   dural: 'P-P-P-K · P-P-K · P-K',
 };
 
+export function hasFighterLowKG(fighterId: string): boolean {
+  const base = fighterId.replace(/-2p$/, '');
+  const key = base.startsWith('akira') ? 'akira' : base;
+  return !!FIGHTER_MOVE_FLAVOR[key]?.lowKG;
+}
+
 export function hasFighterSomersault(fighterId: string): boolean {
   const base = fighterId.replace(/-2p$/, '');
   const key = base.startsWith('akira') ? 'akira' : base;
@@ -1068,6 +1099,9 @@ export function getFighterCommandList(fighterId: string): Array<[string, string]
     ['P + K (or I)', fl.sigPK],
     ['K + G (or O)', fl.sigKG],
   ];
+  if (fl.lowKG) {
+    rows.push(['↓ + K + G', fl.lowKG]);
+  }
   if (hasFighterSomersault(key)) {
     rows.push(['↖ + K (後上+K)', 'サマーソルトキック Somersault Kick']);
   }
@@ -1201,13 +1235,14 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     pppk: [40, 5, 12, 0],    // B2#266 rising kick!
     pppkLow: [38, 11, 18, 0],// B2#630 low spin sweep (peaks f15!)
     bp: [24, 6, 11, 0],      // B2#226 スピンバックナックル
-    bk: [25, 5, 10, 0],      // B2#625 フラミンゴソバット
-    dfP: [24, 5, 11, 0],     // B2#317 アッパーカット
-    dfK: [30, 7, 11, 0],     // B2#272 サイドキック
-    dashP: [20, 4, 9, 0],    // B2#35 ライジングエルボー
-    dashK: [34, 5, 13, 0],   // B2#463 ミラージュ飛び蹴り
-    sigPK: [40, 12, 20, 0],  // B2#278 トルネードキック (peaks f16!)
-    sigKG: [27, 8, 13, 0],   // B2#529 スピンサイドキック (peaks f10!)
+    bk: [25, 6, 10, 0],      // B2#625 Cmd[37] スピンハイキック / クレセント (hit30=6..8, MID, dmg=30)
+    dfP: [24, 6, 10, 0],     // B2#317 Cmd[0] アッパーカット (hit30=6..8, MID, dmg=20)
+    dfK: [27, 7, 10, 0],     // B2#371 k=104 ジャックナイフキック (hit30=7..8, MID, dmg=10)
+    lowKG: [30, 9, 12, 0],   // B2#272 Cmd[18] レッグスライサー (hit30=9..10, LOW, dmg=26)
+    dashP: [20, 6, 9, 0],    // B2#35 k=23 ライジングエルボー (hit30=6..7)
+    dashK: [34, 7, 11, 0],   // B2#463 Cmd[31] ダッシュニー / フライングキック (hit30=7..9, MID, dmg=30)
+    sigPK: [40, 14, 21, 0],  // B2#278 k=44 スピンジャンプキック (hit30=17..20)
+    sigKG: [27, 10, 13, 0],  // B2#529 Cmd[36] スピンサイドキック (hit30=10..11, MID, dmg=24)
     k: [24, 6, 9, 8],
     fk: [24, 6, 9, 8],
     kk: [21, 2, 11, 0],      // B2#632 peaks early f2..8!

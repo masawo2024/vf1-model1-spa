@@ -13,6 +13,7 @@ import {
   getFighterMoveLabel,
   getFighterMoveTiming,
   hasFighterCmdThrow,
+  hasFighterLowKG,
   hasFighterSomersault,
   VF1_MOVES,
   type MoveId,
@@ -1324,7 +1325,7 @@ export class Vf1CombatEngine {
           return;
         }
         if (f.moveFrame <= 4 && (inp.kgPressed || (inp.k && inp.g))) {
-          this.startAttack(f, 'sigKG');
+          this.startAttack(f, inp.down && hasFighterLowKG(f.fighterId) ? 'lowKG' : 'sigKG');
           return;
         }
       }
@@ -1419,7 +1420,7 @@ export class Vf1CombatEngine {
       return;
     }
     if (inp.kgPressed || (inp.kPressed && inp.g) || (inp.gPressed && inp.k)) {
-      this.startAttack(f, 'sigKG');
+      this.startAttack(f, inp.down && hasFighterLowKG(f.fighterId) ? 'lowKG' : 'sigKG');
       return;
     }
 

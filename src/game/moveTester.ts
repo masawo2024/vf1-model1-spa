@@ -3,6 +3,7 @@ import {
   FIGHTER_CMD_THROWS,
   getFighterMoveLabel,
   getFighterMoveTiming,
+  hasFighterLowKG,
   hasFighterSomersault,
   type MoveId,
 } from './moves';
@@ -252,6 +253,19 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
   }
 
   // 9. Somersault Kick (↖+K = Back+Up+K) for Sarah, Pai, Jacky, Kage, Dural!
+  if (hasFighterLowKG(key)) {
+    cases.push({
+      id: 'lowKG',
+      name: lbl('lowKG'),
+      command: '↓ + K+G',
+      expectedSeq: ['lowKG'],
+      setup: 'close',
+      buildSteps: () => [
+        { frames: 2, dir: 'D', k: true, g: true, kTap: true, gTap: true },
+        { frames: 48, dir: 'N' },
+      ],
+    });
+  }
   if (hasFighterSomersault(key)) {
     cases.push({
       id: 'somersault',
