@@ -1704,10 +1704,11 @@ export function stepFighterHairPhysics(rig: FighterRig, dtSec: number): void {
   const isBelowDeck = _vPelvisSphereW.y < 0.0 || _vHeadSphereW.y < 0.05;
   const floorY = isBelowDeck ? -0.49 : rig.root.position.y + 0.02;
   const isSupineNearFloor = _vHeadSphereW.y - floorY < 0.42;
-  // Frame-rate independent air damping (~0.91 per 60Hz frame — crisp Model 1 whip without runaway ringing)
-  const stepDamp = Math.pow(0.91, dt * 60);
+  // Frame-rate independent heavy air damping (~0.76 per 60Hz frame — slow, silky-smooth Model 1 follow-through,
+  // zero wild thrashing on Sarah's ponytail, Pai's twin braids, or Lau's braid!)
+  const stepDamp = Math.pow(0.76, dt * 60);
   const dtSq = dt * dt;
-  const maxDisp = 0.19 * (dt * 60);
+  const maxDisp = 0.065 * (dt * 60);
   const maxDispSq = maxDisp * maxDisp;
 
   for (let i = 0; i < rig.hairLinks.length; i++) {
@@ -1741,13 +1742,13 @@ export function stepFighterHairPhysics(rig: FighterRig, dtSec: number): void {
         hl.tipWorld.y -= 2.2 * dtSq;
         hl.tipWorld.addScaledVector(_vRestDirW, 48.0 * dtSq);
       } else {
-        const grav = isBelt ? 13.5 : 10.2;
+        const grav = isBelt ? 15.0 : 13.5;
         hl.tipWorld.y -= grav * dtSq;
 
-        // Gentle elastic pull toward natural rest silhouette; keep root pliable so hair/braids swing
-        // naturally from the scalp instead of feeling stiff at link 0!
-        const restScale = isSupineNearFloor ? 0.12 : 1.0;
-        const restPull = (isRoot ? 3.4 : 2.0) * restScale;
+        // Smooth elastic pull toward natural rest silhouette; calm, damped motion from the scalp downward
+        // (relax strongly when lying supine so hair drapes smoothly onto the floor!).
+        const restScale = isSupineNearFloor ? 0.15 : 1.0;
+        const restPull = (isRoot ? 5.5 : 3.2) * restScale;
         hl.tipWorld.addScaledVector(_vRestDirW, restPull * dtSq);
       }
     }
