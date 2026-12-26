@@ -927,22 +927,19 @@ export class Vf1CombatEngine {
           this.startAttack(f, 'somersault');
           return;
         }
-        // Authentic 1993 VF1 ↑+P Leaping Down Attack (追い討ち) jump-cancel forgiveness:
-        // - Short ↑ tap (stateFrame < 3): authentic ROM low-hop pounce from Y=0.
-        // - Longer ↑ hold (stateFrame 3..38): keep climbing height f.y (big high-leap down attack!) and arc cleanly
-        //   down to Y=0 right as the attack hits!
+        // Authentic 1993 VF1 V60 0xFE9D93..0xFE9E09 ↑+P Leaping Down Attack (追い討ち):
+        // Cancel jump into the fighter's exact ROM Bank 2 pounce script (k=130).
+        // Zero separate physics f.y/f.vy parabola (prevents double-height & mid-air flailing 'jump' legs!).
         const oppDownForPounce =
           opp.state === 'knockdown' || (opp.state === 'juggle' && opp.y < 0.45 && opp.vy <= 0);
         if (
-          f.stateFrame <= 38 &&
+          f.stateFrame <= 45 &&
           inp.pPressed &&
           oppDownForPounce &&
           !opp.downHitTaken &&
-          Math.hypot(opp.x - f.x, opp.z - f.z) < 4.5
+          Math.hypot(opp.x - f.x, opp.z - f.z) < 4.8
         ) {
-          const isHighHold = f.stateFrame >= 3 && f.y > 0.04;
-          const keepY = isHighHold ? Math.max(f.y, 0.55) : 0;
-          this.startPounceAttack(f, opp, keepY);
+          this.startPounceAttack(f, opp, 0);
           return;
         }
         if (inp.kPressed) {
@@ -1864,7 +1861,7 @@ export class Vf1CombatEngine {
   }
 
   /** Authentic 1993 VF1 Leaping Down Attack (↑+P Pounce — 1:1 port of V60 0xFECAF3..0xFECCC2!) */
-  private startPounceAttack(f: FighterState, opp: FighterState, startY = 0): void {
+  private startPounceAttack(f: FighterState, opp: FighterState, _startY = 0): void {
     this.startAttack(f, 'pounce');
     const timing = getFighterMoveTiming(f.fighterId, 'pounce');
     // V60 fecb0b..fecb19: snapshot opponent world position (opp.x, opp.z) minus strike standoff (0.45m)
@@ -1879,23 +1876,17 @@ export class Vf1CombatEngine {
     const dz = targetZ - f.z;
     // V60 fecc51..fecc5c: remainingFrames = (hitFrame659 - currentFrame) + 1
     const remainingFrames = Math.max(1, timing.startup60 - f.moveFrame + 1);
-    const flightTime = remainingFrames * DT;
     // V60 fecc60..fecc82: exact uncapped per-frame homing step (16EC, 16F4)
     f.pounceHitFrame60 = timing.startup60;
     f.pounceStepX = dx / remainingFrames;
     f.pounceStepZ = dz / remainingFrames;
+    // V60 0xFE9E02 -> FEE054: drive vertical arc SOLELY from the real ROM Bank 2 rY curve!
+    // Setting f.y = 0, f.vy = 0 eliminates double-height floating, flailing 'jump' legs, and hit-window desync!
+    f.y = 0;
+    f.vy = 0;
     f.vx = 0;
     f.vz = 0;
-    // Longer ↑ hold: preserve the airborne height and arc cleanly onto y=0 at remainingFrames!
-    if (startY > 0.04) {
-      f.y = startY;
-      f.vy = (0 - startY - 0.5 * VF1_GRAVITY * flightTime * flightTime) / flightTime;
-      f.lastMoveLabel = '大ダウン攻撃 (↑長押し+P)';
-    } else {
-      f.y = 0;
-      f.vy = 0;
-      f.lastMoveLabel = '小ダウン攻撃 (↑短押し+P)';
-    }
+    f.lastMoveLabel = 'ダウン攻撃 (↑+P)';
     if (rawDist > 0.15) {
       f.facingYaw = Math.atan2(rawDx, rawDz);
     }
