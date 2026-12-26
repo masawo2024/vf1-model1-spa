@@ -853,15 +853,14 @@ function selectRomClip(
     case 'knockdown':
     case 'ko': {
       // Authentic 1993 VF1 ROM supine down-hit reaction:
-      // - No trampoline bounce! On impact play B1#26 f=24..29 (rY 0.18->0.10m, subtle 8cm mat slap)
-      //   followed immediately by B1#116 f=0..4 (exact ROM supine flinch & settle into B1#117).
+      // - Smoothly play B1#26 f=27..29 (micro mat settle, ZERO sit-up jump) -> B1#116 f=0..4 (exact ROM supine flinch).
       if (f.downHitReactFrames && f.downHitReactFrames > 0) {
         const elapsed = 24 - f.downHitReactFrames;
-        if (elapsed < 12) {
+        if (elapsed < 6) {
           const clip = b1.get(26) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
           return {
             clip,
-            frameFloat: clip ? Math.min(clip.frameCount - 1, 24 + elapsed * 0.45) : 0,
+            frameFloat: clip ? Math.min(clip.frameCount - 1, 27 + elapsed * 0.35) : 0,
             loop: false,
             useRomY: true,
           };
@@ -869,7 +868,7 @@ function selectRomClip(
         const clip = b1.get(116) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
         return {
           clip,
-          frameFloat: clip ? Math.min(clip.frameCount - 1, (elapsed - 12) * 0.4) : 0,
+          frameFloat: clip ? Math.min(clip.frameCount - 1, (elapsed - 6) * 0.25) : 0,
           loop: false,
           useRomY: true,
         };

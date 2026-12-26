@@ -810,7 +810,7 @@ class Vf1ViewerApp {
           </div>
 
           <div class="hud-bottom-bar" id="hud-bottom">
-            Move: A/D/W/S · P: J/Z · K: K/X · G: L/C · Throw: U/Space
+            Move: A/D/W/S · P: J/X · K: K/C · G: L/Z · Throw: U/Space
           </div>
 
           <div id="drop-overlay" class="drop-overlay">

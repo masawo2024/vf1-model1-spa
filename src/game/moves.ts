@@ -1283,7 +1283,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     k: [25, 7, 11, 0],
     fk: [25, 7, 11, 0],
     lowDown: [25, 9, 13, 0],
-    pounce: [65, 33, 40, 0],   // B2#197 ROM (65f, rY peak 2.49m, min@35)
+    pounce: [65, 22, 28, 0],   // B2#197 ROM (65f, rY peak 2.49m, drops f20->f24 crash impact!)
     somersault: [30, 4, 12, 0],
   },
 };

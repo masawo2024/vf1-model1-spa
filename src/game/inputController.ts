@@ -445,9 +445,9 @@ export class Vf1InputController {
     const up = k.has('KeyW') || (allowArrows && k.has('ArrowUp')) || sd.up;
     const down = k.has('KeyS') || (allowArrows && k.has('ArrowDown')) || sd.down;
 
-    const p = k.has('KeyJ') || k.has('KeyZ') || act.p;
-    const kick = k.has('KeyK') || k.has('KeyX') || act.k;
-    const g = k.has('KeyL') || k.has('KeyC') || act.g;
+    const p = k.has('KeyJ') || k.has('KeyX') || act.p;
+    const kick = k.has('KeyK') || k.has('KeyC') || act.k;
+    const g = k.has('KeyL') || k.has('KeyZ') || act.g;
     const thr = k.has('KeyU') || k.has('Space') || act.throw || (p && g);
     const pkBtn = k.has('KeyI') || (p && kick);
     const kgBtn = k.has('KeyO') || (kick && g);
@@ -496,7 +496,70 @@ export class Vf1InputController {
     this.p1Prev.fwd = forward;
     this.p1Prev.back = back;
 
+    // Mirror PC keyboard inputs onto the Astro City virtual stick & action buttons live
+    // (skip when user is actively touching the virtual stick/buttons directly)
+    if (this.stickPointerId === null && this.actionPointers.size === 0 && !this.editMode) {
+      this.renderKeyboardPadState(rawLeft, rawRight, up, down, p, kick, g, thr);
+    }
+
     return out;
+  }
+
+  private renderKeyboardPadState(
+    left: boolean,
+    right: boolean,
+    up: boolean,
+    down: boolean,
+    p: boolean,
+    k: boolean,
+    g: boolean,
+    thr: boolean
+  ): void {
+    const dx = (right ? 1 : 0) - (left ? 1 : 0);
+    const dy = (down ? 1 : 0) - (up ? 1 : 0);
+    let dirTag = '';
+    if (up && left) dirTag = 'nw';
+    else if (up && right) dirTag = 'ne';
+    else if (down && left) dirTag = 'sw';
+    else if (down && right) dirTag = 'se';
+    else if (up) dirTag = 'n';
+    else if (down) dirTag = 's';
+    else if (left) dirTag = 'w';
+    else if (right) dirTag = 'e';
+
+    const gate = this.stickGateEl;
+    if (gate) {
+      const localRadius = Math.max(24, (gate.offsetWidth || 120) * 0.5);
+      const travel = localRadius * 0.68;
+      const mag = Math.hypot(dx, dy);
+      const localDx = mag > 0 ? (dx / mag) * travel : 0;
+      const localDy = mag > 0 ? (dy / mag) * travel : 0;
+      if (this.stickBallEl) {
+        this.stickBallEl.classList.toggle('active', mag > 0);
+        this.stickBallEl.style.transform =
+          mag > 0
+            ? `translate(calc(-50% + ${localDx.toFixed(1)}px), calc(-50% + ${localDy.toFixed(1)}px))`
+            : 'translate(-50%, -50%)';
+      }
+      if (this.stickShaftEl) {
+        const shaftLen = Math.hypot(localDx, localDy);
+        const shaftDeg = (Math.atan2(localDy, localDx) * 180) / Math.PI;
+        this.stickShaftEl.style.width = `${shaftLen.toFixed(1)}px`;
+        this.stickShaftEl.style.transform = `translateY(-50%) rotate(${shaftDeg.toFixed(1)}deg)`;
+        this.stickShaftEl.style.opacity = shaftLen > 2 ? '1' : '0';
+      }
+      if (this.stickDirDots) {
+        this.stickDirDots.forEach((dot) => {
+          dot.classList.toggle('lit', dirTag !== '' && dot.dataset.stickDir === dirTag);
+        });
+      }
+    }
+
+    const kbBtn: Record<ActionButton, boolean> = { p, k, g, throw: thr };
+    for (const el of this.actionButtonsEl) {
+      const name = el.dataset.vbtn as ActionButton;
+      el.classList.toggle('pressed', !!kbBtn[name]);
+    }
   }
 
   /**
