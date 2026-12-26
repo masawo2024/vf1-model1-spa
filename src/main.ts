@@ -131,6 +131,8 @@ class Vf1ViewerApp {
   private spectateNextTimer = 0;
   private playSfxEnabled = true;
   private playBgmEnabled = true;
+  private audioUserMuted = false;
+  private isPaused = false;
   private selectedBgmSlot = 4; // Stage 8: Akira (Dawn) — matches default 'akira' stage!
   private showTouchPad = false;
   private vpadEditMode = false;
@@ -651,7 +653,8 @@ class Vf1ViewerApp {
           <div id="viewport" style="width:100%;height:100%;"></div>
 
           <button id="btn-exit-fs" class="btn btn-sm btn-exit-fs">☰ Setup / Exit</button>
-          <button id="btn-audio-pill" class="audio-pill locked" title="クリックまたはキー入力で MultiPCM 音声を有効化">🔇 Click / Key for MultiPCM Audio</button>
+          <button id="btn-audio-pill" class="audio-pill active" title="音声 ON / OFF 切替">🔊</button>
+          <button id="btn-hud-pause" class="hud-pause-pill" title="一時停止 / 再開">⏸</button>
           <button id="btn-vpad-quick-edit" class="vpad-quick-edit-pill" title="仮想パッドの位置・サイズをスワイプ＆−/＋で調整">⚙ 配置</button>
 
           <!-- 1993 VIRTUA FIGHTER 1 ARCADE HUD (Exact 1993 Model 1 Layout) -->
@@ -825,7 +828,7 @@ class Vf1ViewerApp {
           </div>
 
           <div class="hud-top-right">
-            <div class="hud-build-ts" id="hud-build-ts">v81 · ${__VF1_BUILD_TIME__}</div>
+            <div class="hud-build-ts" id="hud-build-ts">v82 · ${__VF1_BUILD_TIME__}</div>
             <div class="hud-fps" id="hud-fps">-- FPS</div>
             <div id="hud-framems">CPU render: -- ms</div>
             <div id="hud-tris">Tris: -- | Calls: --</div>
@@ -1161,16 +1164,41 @@ class Vf1ViewerApp {
         this.updateAudioPillUi();
       });
     });
-    this.el('btn-audio-pill').addEventListener('click', () => {
-      void this.audio.unlock().then((ok) => {
-        if (ok) {
-          this.playSfxEnabled = true;
-          this.el<HTMLInputElement>('chk-play-sfx').checked = true;
-          this.playCombatSfx({ kind: 'roundGo' });
-          this.startPlayBgmIfReady();
-        }
+    this.el('btn-audio-pill').addEventListener('click', (e) => {
+      e.stopPropagation();
+      const isCurrentlyOn = this.playSfxEnabled || this.playBgmEnabled;
+      if (isCurrentlyOn && !this.audioUserMuted) {
+        // Toggle OFF
+        this.audioUserMuted = true;
+        this.playSfxEnabled = false;
+        this.playBgmEnabled = false;
+        this.el<HTMLInputElement>('chk-play-sfx').checked = false;
+        this.el<HTMLInputElement>('chk-play-bgm').checked = false;
+        this.bgm.setEnabled(false, this.audio.getContext());
         this.updateAudioPillUi();
-      });
+      } else {
+        // Toggle ON & unlock Web Audio
+        this.audioUserMuted = false;
+        this.playSfxEnabled = true;
+        this.playBgmEnabled = true;
+        this.el<HTMLInputElement>('chk-play-sfx').checked = true;
+        this.el<HTMLInputElement>('chk-play-bgm').checked = true;
+        void this.audio.unlock().then((ok) => {
+          if (ok) {
+            this.playCombatSfx({ kind: 'roundGo' });
+            this.startPlayBgmIfReady();
+          }
+          this.updateAudioPillUi();
+        });
+      }
+    });
+    this.el('btn-hud-pause').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.isPaused = !this.isPaused;
+      const pBtn = this.el('btn-hud-pause');
+      pBtn.textContent = this.isPaused ? '▶' : '⏸';
+      pBtn.classList.toggle('paused', this.isPaused);
+      pBtn.title = this.isPaused ? '再開' : '一時停止';
     });
     this.el<HTMLInputElement>('chk-touch-pad').addEventListener('change', (e) => {
       this.showTouchPad = (e.target as HTMLInputElement).checked;
@@ -1211,8 +1239,15 @@ class Vf1ViewerApp {
       }
     });
 
-    // Reliably unlock Web Audio on ANY user gesture and keep listeners until AudioContext is ACTUALLY running!
+    // Attempt immediate audio unlock on startup; fallback to first gesture ONLY if user hasn't manually muted!
+    void this.audio.unlock().then((ok) => {
+      if (ok && !this.audioUserMuted) {
+        this.startPlayBgmIfReady();
+      }
+      this.updateAudioPillUi();
+    });
     const unlockAudioHandler = () => {
+      if (this.audioUserMuted) return;
       if (this.audio.isRunning()) {
         window.removeEventListener('pointerdown', unlockAudioHandler, true);
         window.removeEventListener('keydown', unlockAudioHandler, true);
@@ -1221,7 +1256,7 @@ class Vf1ViewerApp {
         return;
       }
       void this.audio.unlock().then((ok) => {
-        if (ok) {
+        if (ok && !this.audioUserMuted) {
           this.startPlayBgmIfReady();
           window.removeEventListener('pointerdown', unlockAudioHandler, true);
           window.removeEventListener('keydown', unlockAudioHandler, true);
@@ -1386,6 +1421,9 @@ class Vf1ViewerApp {
         this.wasAutoTesting = false;
       }
 
+      if (this.isPaused) {
+        return this.combat.getRenderFrame();
+      }
       this.combat.replayEnabled = !this.moveTester.isAutoRunning;
       this.combat.step(p1In, p2In, rigs.p1, rigs.p2);
       this.moveTester.observeAfterStep(this.combat.p1, manualIn, this.combat.p2);
@@ -2299,18 +2337,15 @@ class Vf1ViewerApp {
   private updateAudioPillUi(): void {
     const pill = document.getElementById('btn-audio-pill');
     if (!pill) return;
-    if (!this.playSfxEnabled && !this.playBgmEnabled) {
-      pill.textContent = '🔇 MultiPCM Muted';
+    const isOn = (this.playSfxEnabled || this.playBgmEnabled) && !this.audioUserMuted;
+    if (!isOn) {
+      pill.textContent = '🔇';
+      pill.title = '音声 OFF（タップで ON）';
       pill.className = 'audio-pill locked';
-    } else if (this.audio.isRunning()) {
-      const slot = this.bgm.getCurrentSlotId();
-      pill.textContent = this.bgm.isPlaying()
-        ? `🔊 MultiPCM + BGM #${String(slot).padStart(2, '0')} ON`
-        : '🔊 MultiPCM ON';
-      pill.className = 'audio-pill active';
     } else {
-      pill.textContent = '🔇 Click / Key for MultiPCM + BGM';
-      pill.className = 'audio-pill locked';
+      pill.textContent = '🔊';
+      pill.title = '音声 ON（タップで OFF）';
+      pill.className = 'audio-pill active';
     }
   }
 
