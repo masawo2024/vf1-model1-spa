@@ -491,14 +491,14 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     ppk: { bank: 1, id: 103 },       // V60 chain (28f) Sarah P-P-K!
     cp: { bank: 2, id: 354 },        // k=26  (13f) Sarah Low Punch
     ck: { bank: 2, id: 369 },        // k=28  (24f) Sarah Low Sweep
-    bp: { bank: 2, id: 226 },        // (24f)   スピンバックナックル Spin Backfist (true strike, replacing jump-kick B2#463)!
-    bk: { bank: 2, id: 625 },        // Cmd[37] (25f) フラミンゴソバット Sobat (footY=1.60m)!
+    bp: { bank: 2, id: 226 },        // (24f)   スピンバックナックル Spin Backfist (rYaw=-177..161°)!
+    bk: { bank: 2, id: 625 },        // Cmd[37] (25f) ソバット Sobat Kick (no Flamingo stance in VF1; rYaw=-77..0°)!
     dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) アッパーカット Uppercut (↘+P)!
     dfK: { bank: 2, id: 272 },       // Cmd[18] (30f) サイドキック Side Kick (↘+K)!
-    dashP: { bank: 2, id: 35 },      // k=23    (20f) ライジングエルボー Rising Elbow (→→+P, true strike)!
+    dashP: { bank: 2, id: 35 },      // k=23    (20f) ライジングエルボー Rising Elbow (→→+P)!
     dashK: { bank: 2, id: 463 },     // Cmd[31] (34f) ミラージュ飛び蹴り Flying Kick (→→+K, dZ:+1.96m)!
-    sigPK: { bank: 2, id: 278 },     // k=44    (40f) トルネードキック Tornado Spin (P+K)!
-    sigKG: { bank: 2, id: 529 },     // Cmd[36] (27f) スピンサイドキック Spin Side Kick (K+G)!
+    sigPK: { bank: 2, id: 278 },     // k=44    (40f) トルネードキック Tornado Kick (P+K, rYaw=0..90°)!
+    sigKG: { bank: 2, id: 529 },     // Cmd[36] (27f) スピンサイドキック Spin Side Kick (K+G, rYaw=-77..0°)!
     somersault: { bank: 2, id: 538 }, // ↖+K   (30f) サマーソルトキック True Backflip Somersault (footY=2.44m)!
     pppk: { bank: 2, id: 266 },      // V60 chain (40f) Sarah P-P-P-K Rising Kick Finisher!
     pppkLow: { bank: 2, id: 630 },   // (38f)   Sarah P-P-P-↓+K TRUE Deep Crouching Low Spin Sweep (pelY=0.62m, footY=0.40m)!

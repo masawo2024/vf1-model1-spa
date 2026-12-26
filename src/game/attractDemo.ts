@@ -284,13 +284,21 @@ export class Vf1AttractDemoDirector {
       const ev1 = findActiveChoreoEvent(1, cut.start30, f30);
 
       if (ev0) {
-        p1.directRomMotion = {
-          bank: ev0.bank,
-          id: ev0.id,
-          frameFloat: Math.max(0, f30 - ev0.frame30),
-          loop: false,
-          useRomY: true,
-        };
+        const age0 = Math.max(0, f30 - ev0.frame30);
+        // ROM paired throw fix: B1#238 in Cut 4 (0x123cc[8], flags=0x000f) is Sarah's Neck Breaker VICTIM clip!
+        // Pair attacker B1#237 (left) with victim B1#238 (right) straight from V60 Cmd[39].
+        if (ev0.bank === 1 && ev0.id === 238) {
+          p1.directRomMotion = { bank: 1, id: 237, frameFloat: age0, loop: false, useRomY: true };
+          p2.directRomMotion = { bank: 1, id: 238, frameFloat: age0, loop: false, useRomY: true };
+        } else {
+          p1.directRomMotion = {
+            bank: ev0.bank,
+            id: ev0.id,
+            frameFloat: age0,
+            loop: false,
+            useRomY: true,
+          };
+        }
       } else {
         p1.state = 'idle';
         p1.stateFrame = Math.floor((f30 - cut.start30) * 2);
@@ -304,7 +312,7 @@ export class Vf1AttractDemoDirector {
           loop: false,
           useRomY: true,
         };
-      } else {
+      } else if (!p2.directRomMotion) {
         p2.state = 'idle';
         p2.stateFrame = Math.floor((f30 - cut.start30) * 2);
       }
