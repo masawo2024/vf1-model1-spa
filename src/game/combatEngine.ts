@@ -2028,8 +2028,17 @@ export class Vf1CombatEngine {
       return;
     }
 
-    // Handle VF1 Down Attacks (Pounce / Ground Strike) using unified V60 bit 0xF check (0xfedc8b..0xfee1b6)
-    if (this.isOpponentDownTargetable(def, 0.35) && spec.hitsDowned) {
+    // Handle VF1 Down Attacks (Pounce / Ground Strike):
+    // Once a pounce is already committed/airborne, connect cleanly on landing as long as the opponent
+    // is still in knockdown, rising normal getup (V60 bit 0xF not yet cleared until returning to idle!),
+    // or just touching the mat — never drop to 0 dmg just because opponent's stateFrame crossed 40 mid-flight!
+    const isLandingDownHit =
+      spec.hitsDowned &&
+      (def.state === 'knockdown' ||
+        (spec.isPounce && def.state === 'getup' && (def.getupKind ?? 'normal') === 'normal') ||
+        (def.state === 'getup' && (def.getupKind ?? 'normal') === 'normal' && def.stateFrame < 40) ||
+        (def.state === 'juggle' && def.y < 0.35));
+    if (isLandingDownHit) {
       if (!spec.hitsDowned) return;
       const isAkira2Hit =
         att.fighterId.startsWith('akira') &&
