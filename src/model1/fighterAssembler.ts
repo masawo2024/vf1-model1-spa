@@ -160,14 +160,14 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     },
     headProp: {
       // Bank 0 #210 (125p blue/gold Chinese cap) is stored at 0.1x scale in ROM!
-      // Oval proportion matching 2P Pai #368 (D/W = 1.15):
-      //   scaleVec=[8.6, 8.6, 11.4] -> W=0.1789m, D=0.2053m, Z=[-0.1065..+0.0989]
-      //   Covers BOTH forehead (+0.0793m, clipF=0) AND rear skull (-0.1027m, clipB=0)!
+      // Exact vertex-verified oval fit:
+      //   X=8.6 (snug W=0.1789m), Y=12.2 (blue inner ceiling clears skullMaxY=0.2442m),
+      //   Z=12.4 at pos.z=-0.010 (Z=[-0.122..+0.102] covers BOTH forehead +0.079m and rear skull -0.103m)!
       objectId: 210,
-      pos: [0, 0.180, -0.002],
+      pos: [0, 0.179, -0.010],
       rot: [Math.PI - 0.04, 0, 0],
       scale: 8.6,
-      scaleVec: [8.6, 8.6, 11.4],
+      scaleVec: [8.6, 12.2, 12.4],
     },
     hairChains: [
       {

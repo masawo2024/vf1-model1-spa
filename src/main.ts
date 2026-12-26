@@ -126,6 +126,7 @@ class Vf1ViewerApp {
   private isPlayMode = true;
   private romCachedInBrowser = false;
   private cpuDifficulty: CpuDifficulty = 'normal';
+  private p1CpuEnabled = false;
   private playSfxEnabled = true;
   private playBgmEnabled = true;
   private selectedBgmSlot = 4; // Stage 8: Akira (Dawn) — matches default 'akira' stage!
@@ -217,8 +218,16 @@ class Vf1ViewerApp {
               </div>
 
               <label class="field">
-                1P Fighter (Player)
+                1P Fighter (Player / CPU)
                 <select id="play-p1-select"></select>
+              </label>
+
+              <label class="field">
+                1P Mode (手動 / CPU観戦)
+                <select id="play-p1-mode-select">
+                  <option value="human" selected>1P — Player (手動操作)</option>
+                  <option value="cpu">1P — CPU (CPU同士バトル観戦)</option>
+                </select>
               </label>
 
               <label class="field">
@@ -979,6 +988,13 @@ class Vf1ViewerApp {
       this.el<HTMLSelectElement>('p1-fighter-select').value = this.p1FighterId;
       this.enterPlayMode(true);
     });
+    this.el<HTMLSelectElement>('play-p1-mode-select').addEventListener('change', (e) => {
+      this.p1CpuEnabled = (e.target as HTMLSelectElement).value === 'cpu';
+      if (!this.p1CpuEnabled && !this.moveTester.isAutoRunning) {
+        this.input.resetExternalPadState();
+        this.wasAutoTesting = false;
+      }
+    });
     this.el<HTMLSelectElement>('play-p2-select').addEventListener('change', (e) => {
       this.p2FighterId = (e.target as HTMLSelectElement).value;
       this.el<HTMLSelectElement>('p2-fighter-select').value = this.p2FighterId;
@@ -1289,13 +1305,15 @@ class Vf1ViewerApp {
       const rigs = this.viewer.getRigs();
       const p1FacingRight = this.combat.p2.x >= this.combat.p1.x;
       const autoIn = this.moveTester.produceAutoInput(this.combat);
-      const manualIn = autoIn ? null : this.input.sampleP1(p1FacingRight);
-      const p1In = autoIn ?? manualIn!;
+      const cpuP1In =
+        !autoIn && this.p1CpuEnabled ? this.combat.computeAttractP1Input() : null;
+      const manualIn = autoIn || cpuP1In ? null : this.input.sampleP1(p1FacingRight);
+      const p1In = autoIn ?? cpuP1In ?? manualIn!;
       const p2In =
         this.cpuDifficulty === 'human' && !autoIn ? this.input.sampleP2(!p1FacingRight) : null;
 
-      if (autoIn) {
-        this.input.renderExternalPadState(autoIn, p1FacingRight);
+      if (autoIn || cpuP1In) {
+        this.input.renderExternalPadState(p1In, p1FacingRight);
         this.wasAutoTesting = true;
       } else if (this.wasAutoTesting) {
         this.input.resetExternalPadState();
@@ -2057,7 +2075,11 @@ class Vf1ViewerApp {
     const pOn = inp.p || inp.pPressed;
     const kOn = inp.k || inp.kPressed;
     const gOn = inp.g || inp.gPressed;
-    const mode = this.moveTester.isAutoRunning ? 'AUTO' : 'MANUAL';
+    const mode = this.moveTester.isAutoRunning
+      ? 'AUTO'
+      : this.p1CpuEnabled
+        ? '1P CPU'
+        : 'MANUAL';
     const moveTxt = this.moveTester.isAutoRunning
       ? this.moveTester.activeAutoLabel
       : this.combat.p1.lastMoveLabel || this.combat.p1.state.toUpperCase();
@@ -2067,7 +2089,7 @@ class Vf1ViewerApp {
 
     const modeEl = this.el('im-mode');
     modeEl.textContent = mode;
-    modeEl.className = `im-badge ${this.moveTester.isAutoRunning ? 'auto' : 'manual'}`;
+    modeEl.className = `im-badge ${this.moveTester.isAutoRunning || this.p1CpuEnabled ? 'auto' : 'manual'}`;
     this.el('im-arrow').textContent = arrow;
     this.el('im-btn-p').classList.toggle('lit', pOn);
     this.el('im-btn-k').classList.toggle('lit', kOn);
