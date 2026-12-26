@@ -158,11 +158,12 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     },
     headProp: {
       // Bank 0 #210 (125p blue/gold Chinese cap) is stored at 0.1x scale in ROM!
-      // Positioned forward (+0.014m) & slightly lower (0.158m) with gentle brim tilt so her forehead is covered naturally!
+      // Matched to 1993 arcade select portrait: brim flares slightly past temples (scale 11.0 -> W=0.229m vs skull 0.215m),
+      // lower gold trim sits right above eyebrows (Y=0.158m vs brow 0.137m), snug forward coverage (Z=+0.004m)!
       objectId: 210,
-      pos: [0, 0.158, 0.014],
-      rot: [Math.PI - 0.12, 0, 0],
-      scale: 10.0,
+      pos: [0, 0.158, 0.004],
+      rot: [Math.PI - 0.10, 0, 0],
+      scale: 11.0,
     },
     hairChains: [
       {
@@ -440,11 +441,11 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     },
     headProp: {
       // Bank 0 #368 is Pai's real 2P-colored Chinese cap stored at full 1.0x scale in ROM!
-      // World-space idle-stance verified against 1P (#199 + #210): centerDiff & frontDiff matched to < 5mm!
+      // Matched to 1993 arcade portrait proportion (scale 1.15 -> W=0.207m) & snug forehead hairline!
       objectId: 368,
-      pos: [0, 0.176, 0.022],
-      rot: [Math.PI - 0.04, 0, 0],
-      scale: 0.94,
+      pos: [0, 0.162, 0.018],
+      rot: [Math.PI - 0.08, 0, 0],
+      scale: 1.15,
     },
     hairChains: [
       {

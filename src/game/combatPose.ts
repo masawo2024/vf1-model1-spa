@@ -36,7 +36,7 @@ export type FighterActionState =
   | 'victory';
 
 export type ThrowSlotId = 'throw' | 'throwF' | 'throwB' | 'throwBF';
-export type GetupKind = 'normal' | 'midKick' | 'lowKick' | 'rollFwd' | 'rollBack' | 'dodge';
+export type GetupKind = 'normal' | 'midKick' | 'lowKick' | 'rollFwd' | 'rollBack' | 'rollLeft' | 'rollRight';
 
 export interface PoseInputState {
   fighterId?: string;
@@ -881,13 +881,14 @@ function selectRomClip(
     }
 
     case 'getup': {
-      // Authentic 1993 Sega AM2 Bank 1 ROM wake-up motions:
-      //   - midKick  : B1#119 (36f, maxFootY=1.39m) Wake-Up Mid Kick (K mash)
-      //   - lowKick  : B1#115 (36f, maxFootY=0.43m) Wake-Up Low Sweep (↓+K mash)
-      //   - rollFwd  : B1#136 (40f, dZ=+2.05m)     Forward Roll Get-Up (→)
-      //   - rollBack : B1#128 (30f, dZ=-1.08m)     Back Roll Get-Up (←)
-      //   - dodge    : B1#28  (30f)                Quick Side-Dodge Get-Up (G / ↑)
-      //   - normal   : B1#27  (30f)                Standard In-Place Get-Up
+      // 100% NEC V60 Base Table ROM wake-up motions (0x7000 + slot*0x2ec, k=53..70):
+      //   - normal    (k53) : B1#27  (30f, dZ=+0.38m)
+      //   - midKick         : B1#119 (36f, footPeakY=1.35m, rYaw=0°->0°) Wake-Up Mid Kick (K)
+      //   - lowKick   (k68) : B1#115 (36f, footPeakY=0.41m, rYaw=0°->0°) Wake-Up Low Sweep (↓+K)
+      //   - rollFwd   (k66) : B1#136 (40f, dZ=+2.05m) Forward Roll Get-Up (→)
+      //   - rollBack  (k61) : B1#128 (30f, dZ=-1.08m) Back Roll Get-Up (←)
+      //   - rollLeft  (k56) : B1#93  (35f, dX=-1.18m) Left Side-Roll Dodge (↑ / G)
+      //   - rollRight (k58) : B1#92  (35f, dX=+1.19m) Right Side-Roll Dodge (↑ / G)
       const gk = f.getupKind ?? 'normal';
       const clipId =
         gk === 'midKick'
@@ -898,18 +899,20 @@ function selectRomClip(
               ? 136
               : gk === 'rollBack'
                 ? 128
-                : gk === 'dodge'
-                  ? 28
-                  : VF1_BANK1_MOTIONS.getup;
+                : gk === 'rollLeft'
+                  ? 93
+                  : gk === 'rollRight'
+                    ? 92
+                    : VF1_BANK1_MOTIONS.getup;
       const clip = b1.get(clipId) ?? b1.get(VF1_BANK1_MOTIONS.getup);
       const dur =
         gk === 'midKick' || gk === 'lowKick'
-          ? 44
+          ? 36 * 2
           : gk === 'rollFwd'
-            ? 38
-            : gk === 'rollBack'
-              ? 30
-              : 24;
+            ? 40 * 2
+            : gk === 'rollLeft' || gk === 'rollRight'
+              ? 35 * 2
+              : 30 * 2;
       const t = Math.min(1, f.stateFrame / dur);
       return {
         clip,
@@ -1092,6 +1095,12 @@ export function applyCombatRigPose(
   }
 
   const isSyncThrow = f.state === 'throw_exec' || f.state === 'thrown';
+  const isRomRollGetup =
+    f.state === 'getup' &&
+    (f.getupKind === 'rollFwd' ||
+      f.getupKind === 'rollBack' ||
+      f.getupKind === 'rollLeft' ||
+      f.getupKind === 'rollRight');
   const isGroundedRingOut =
     f.state === 'ringout' && (f.ringoutKind === 'fwd' || f.ringoutKind === 'back');
   const isAtomicThrowHandoff =
@@ -1124,15 +1133,16 @@ export function applyCombatRigPose(
               : 0.36;
 
   applyRomChannelsToRig(rig, _romSample, timeSec, tgpSinLut, {
-    // Apply ROM root X/Z on BOTH synchronized throws AND grounded Ring-Out slips (B2#590 rZ=+1.92m / B1#72 rZ=-1.50m)
-    // so the falling fighter clears the ±4.00m stone ring pedestal completely and lands cleanly on the outer ground!
-    applyRootXZ: isSyncThrow || isGroundedRingOut,
+    // Apply ROM root X/Z on synchronized throws, grounded Ring-Out slips, AND ROM wake-up rolls
+    // (B1#92/93 side-rolls dX=±1.18m, B1#128 back-roll dZ=-1.08m, B1#136 forward-roll dZ=+2.05m)!
+    applyRootXZ: isSyncThrow || isGroundedRingOut || isRomRollGetup,
     applyRootY: sel.useRomY,
     allowNegativeRootY: !!sel.allowNegativeRootY,
     blendAlpha,
     groundFeet:
       !isSyncThrow &&
       !isGroundedRingOut &&
+      !isRomRollGetup &&
       !sel.allowNegativeRootY &&
       sel.useRomY &&
       f.state !== 'knockdown' &&

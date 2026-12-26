@@ -888,14 +888,14 @@ export class Vf1CombatEngine {
       const isLongDummy = this.autoTestLongDown && f.slot === 1;
       const mashed = !isLongDummy && (inp.pPressed || inp.kPressed || inp.gPressed);
 
-      // Authentic 1993 VF1 arcade wake-up buffering during knockdown (attacks & rolls/dodges):
+      // Authentic 1993 VF1 arcade wake-up buffering during knockdown (using exact V60 k53..k68 ROM clips):
       if (!isLongDummy) {
         if (inp.kPressed) {
           f.queuedGetup = inp.down ? 'lowKick' : 'midKick';
         } else if (inp.pPressed && f.queuedGetup !== 'midKick' && f.queuedGetup !== 'lowKick') {
           f.queuedGetup = inp.down ? 'lowKick' : 'midKick';
         } else if (inp.gPressed || inp.up) {
-          if (!f.queuedGetup) f.queuedGetup = 'dodge';
+          if (!f.queuedGetup) f.queuedGetup = f.z >= 0 ? 'rollLeft' : 'rollRight';
         } else if (inp.dashFwdPressed || inp.forward) {
           if (!f.queuedGetup) f.queuedGetup = 'rollFwd';
         } else if (inp.backstepPressed || inp.back) {
@@ -908,7 +908,6 @@ export class Vf1CombatEngine {
       }
 
       const kdDuration = isLongDummy ? 240 : f.postThrowDown ? 38 : 50;
-      // Trigger queued wake-up action as soon as the body has settled (frame >= 16) or duration expires
       const earlyTrigger =
         !isLongDummy &&
         f.queuedGetup !== null &&
@@ -923,38 +922,30 @@ export class Vf1CombatEngine {
         f.queuedGetup = null;
         f.postThrowDown = false;
         f.airLandBounce = false;
-        f.invulnFrames = chosen === 'dodge' ? 24 : chosen === 'rollFwd' || chosen === 'rollBack' ? 20 : 16;
+        f.vx = 0;
+        f.vz = 0;
+        f.invulnFrames =
+          chosen === 'rollLeft' || chosen === 'rollRight'
+            ? 34
+            : chosen === 'rollFwd' || chosen === 'rollBack'
+              ? 28
+              : chosen === 'midKick' || chosen === 'lowKick'
+                ? 22
+                : 18;
 
-        const rFwdX = Math.sin(f.facingYaw);
-        const rFwdZ = Math.cos(f.facingYaw);
         if (chosen === 'rollFwd') {
-          f.vx = rFwdX * 3.8;
-          f.vz = rFwdZ * 3.8;
-          f.lastMoveLabel = 'Wake-Up Forward Roll';
+          f.lastMoveLabel = 'Wake-Up Forward Roll (B1#136)';
           this.sfxQueue.push({ kind: 'whoosh', whooshTier: 'light' });
         } else if (chosen === 'rollBack') {
-          f.vx = -rFwdX * 3.6;
-          f.vz = -rFwdZ * 3.6;
-          f.lastMoveLabel = 'Wake-Up Back Roll';
+          f.lastMoveLabel = 'Wake-Up Back Roll (B1#128)';
           this.sfxQueue.push({ kind: 'whoosh', whooshTier: 'light' });
-        } else if (chosen === 'dodge') {
-          // Lateral side-dodge perpendicular to opponent line
-          const sideSign = f.z >= 0 ? -1 : 1;
-          f.vx = -rFwdZ * sideSign * 3.4;
-          f.vz = rFwdX * sideSign * 3.4;
-          f.lastMoveLabel = 'Wake-Up Dodge';
+        } else if (chosen === 'rollLeft' || chosen === 'rollRight') {
+          f.lastMoveLabel = chosen === 'rollLeft' ? 'Wake-Up Left Roll (B1#93)' : 'Wake-Up Right Roll (B1#92)';
           this.sfxQueue.push({ kind: 'whoosh', whooshTier: 'light' });
         } else if (chosen === 'midKick') {
-          f.vx = rFwdX * 0.9;
-          f.vz = rFwdZ * 0.9;
-          f.lastMoveLabel = 'Wake-Up Mid Kick (K)';
+          f.lastMoveLabel = 'Wake-Up Mid Kick (B1#119)';
         } else if (chosen === 'lowKick') {
-          f.vx = rFwdX * 0.9;
-          f.vz = rFwdZ * 0.9;
-          f.lastMoveLabel = 'Wake-Up Low Kick (↓+K)';
-        } else {
-          f.vx = 0;
-          f.vz = 0;
+          f.lastMoveLabel = 'Wake-Up Low Sweep (B1#115)';
         }
       }
       return;
@@ -962,31 +953,22 @@ export class Vf1CombatEngine {
 
     if (f.state === 'getup') {
       const gk = f.getupKind ?? 'normal';
+      // Match EXACT 1:1 native 30Hz Sega Model 1 ROM clip lengths (2x ticks @ 60Hz):
       const dur =
         gk === 'midKick' || gk === 'lowKick'
-          ? 44
+          ? 36 * 2
           : gk === 'rollFwd'
-            ? 38
-            : gk === 'rollBack'
-              ? 30
-              : 24;
+            ? 40 * 2
+            : gk === 'rollLeft' || gk === 'rollRight'
+              ? 35 * 2
+              : 30 * 2;
 
-      // Apply roll/dodge displacement & damping
-      if (gk === 'rollFwd' || gk === 'rollBack' || gk === 'dodge') {
-        f.x += f.vx * DT;
-        f.z += f.vz * DT;
-        f.vx *= 0.94;
-        f.vz *= 0.94;
-      } else if (gk === 'midKick' || gk === 'lowKick') {
-        f.x += f.vx * DT;
-        f.z += f.vz * DT;
-        f.vx *= 0.86;
-        f.vz *= 0.86;
-        if (f.stateFrame === 14) {
+      if (gk === 'midKick' || gk === 'lowKick') {
+        if (f.stateFrame === 26) {
           this.sfxQueue.push({ kind: 'whoosh', whooshTier: 'heavy', fighterId: f.fighterId });
         }
-        // Active wake-up kick hitbox (frames 16..32)!
-        if (!f.getupHasHit && f.stateFrame >= 16 && f.stateFrame <= 32) {
+        // Active wake-up kick hitbox synced to exact ROM foot peak (f=17@30Hz = 34@60Hz -> window 28..48):
+        if (!f.getupHasHit && f.stateFrame >= 28 && f.stateFrame <= 48) {
           const dist = Math.hypot(opp.x - f.x, opp.z - f.z);
           const canHitOpp =
             opp.invulnFrames <= 0 &&
@@ -1045,6 +1027,25 @@ export class Vf1CombatEngine {
       }
 
       if (f.stateFrame >= dur) {
+        // Commit the EXACT ROM root displacement of roll motions into (f.x, f.z) on exit!
+        // (Proved from Bank 1 ROM: B1#136 dZ=+2.05m, B1#128 dZ=-1.08m, B1#93 dX=-1.18m, B1#92 dX=+1.19m)
+        const rFwdX = Math.sin(f.facingYaw);
+        const rFwdZ = Math.cos(f.facingYaw);
+        const rRightX = rFwdZ;
+        const rRightZ = -rFwdX;
+        if (gk === 'rollFwd') {
+          f.x += rFwdX * 2.05;
+          f.z += rFwdZ * 2.05;
+        } else if (gk === 'rollBack') {
+          f.x -= rFwdX * 1.08;
+          f.z -= rFwdZ * 1.08;
+        } else if (gk === 'rollLeft') {
+          f.x -= rRightX * 1.18;
+          f.z -= rRightZ * 1.18;
+        } else if (gk === 'rollRight') {
+          f.x += rRightX * 1.19;
+          f.z += rRightZ * 1.19;
+        }
         f.state = 'idle';
         f.stateFrame = 0;
         f.getupKind = 'normal';
