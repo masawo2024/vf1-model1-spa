@@ -952,6 +952,11 @@ export class Vf1CombatEngine {
           f.moveId = null;
           f.stateFrame = 0;
         }
+        // Stop pounce horizontal travel once startup flight finishes so attacker never overshoots past the body!
+        if (f.moveId === 'pounce' && f.moveFrame > timing.startup60) {
+          f.vx = 0;
+          f.vz = 0;
+        }
       }
 
       // Apply VF1 floaty gravity + authentic Model 1 airborne horizontal damping during juggle/knockback
@@ -1856,18 +1861,19 @@ export class Vf1CombatEngine {
     const dz = targetZ - f.z;
     const flightTime = Math.max(0.2, timing.startup60 * DT);
     // Short ↑ tap: pure Bank 2 ROM rY curve (startY = 0).
-    // Longer ↑ hold: preserve the airborne height and arc high over the opponent onto their abdomen!
+    // Longer ↑ hold: preserve the airborne height and arc cleanly onto the opponent's abdomen at flightTime!
     if (startY > 0.04) {
       f.y = startY;
-      f.vy = Math.max(1.8, (0 - startY - 0.5 * VF1_GRAVITY * flightTime * flightTime) / flightTime);
+      // Exact ballistic arc so the fighter lands at y=0 RIGHT ON timing.startup60 (no artificial +1.8 upward float!)
+      f.vy = (0 - startY - 0.5 * VF1_GRAVITY * flightTime * flightTime) / flightTime;
       f.lastMoveLabel = '大ダウン攻撃 (↑長押し+P)';
     } else {
       f.y = 0;
       f.vy = 0;
       f.lastMoveLabel = '小ダウン攻撃 (↑短押し+P)';
     }
-    f.vx = Math.max(-5.8, Math.min(5.8, dx / flightTime));
-    f.vz = Math.max(-5.8, Math.min(5.8, dz / flightTime));
+    f.vx = Math.max(-7.5, Math.min(7.5, dx / flightTime));
+    f.vz = Math.max(-7.5, Math.min(7.5, dz / flightTime));
     if (rawDist > 0.15) {
       f.facingYaw = Math.atan2(rawDx, rawDz);
     }
@@ -1994,7 +2000,8 @@ export class Vf1CombatEngine {
 
     const spec = VF1_MOVES[att.moveId];
     const timing = getFighterMoveTiming(att.fighterId, att.moveId);
-    if (att.moveFrame < timing.startup60 || att.moveFrame >= timing.activeEnd60) {
+    const activeEnd = spec.isPounce ? Math.max(timing.activeEnd60, timing.startup60 + 12) : timing.activeEnd60;
+    if (att.moveFrame < timing.startup60 || att.moveFrame >= activeEnd) {
       return;
     }
 
@@ -2002,6 +2009,8 @@ export class Vf1CombatEngine {
     // Authentic ROM 2-Hit Down Attack for Akira (B2#503 ↓+P: f18 + f30; B2#196 ↑+P: f30 + f44)!
     if (def.state === 'knockdown' || (spec.hitsDowned && def.state === 'juggle' && def.y < 0.35)) {
       if (!spec.hitsDowned) return;
+      // Do not register a leaping pounce hit while still high in the air above the downed opponent
+      if (spec.isPounce && att.y > 0.5) return;
       const isAkira2Hit =
         att.fighterId.startsWith('akira') &&
         (att.moveId === 'lowDown' || att.moveId === 'pounce');
