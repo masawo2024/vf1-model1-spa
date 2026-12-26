@@ -48,10 +48,10 @@ const TRACK_LABELS: Record<number, string> = {
   5: 'BGM #05 — Stage 7: Lau (Desert)',
   4: 'BGM #04 — Stage 8: Akira (Dawn)',
   13: 'BGM #13 — Final: Dural Stage',
-  1: 'BGM #01 — Advertize / Attract Theme',
-  6: 'BGM #06 — Fighter Select',
+  1: 'BGM #01 — Fighter Select (キャラ選択)',
+  6: 'BGM #06 — Opening / Advertize Candidate',
   11: 'BGM #11 — Name Entry',
-  19: 'BGM #19 — Ending / Credits',
+  19: 'BGM #19 — Advertize / Ending',
 };
 
 // EXACT hardware Sega Model 1 YM3438 (8.000 MHz) Timer B tick period disassembled from epr-16120.7:

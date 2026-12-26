@@ -51,7 +51,7 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     camCue30: 100,
     p1Id: 'sarah',
     p2Id: 'kage',
-    stageRingId: 'sarah',
+    stageRingId: 'jacky', // Stage 1 Beach (bright sky & clouds, NOT Sarah's dark night city!)
     p1Start: [-0.62, 0.0],
     p2Start: [0.62, 0.0],
     p1Name: 'SARAH BRYANT',

@@ -1274,6 +1274,7 @@ class Vf1ViewerApp {
             dst.throwAttackerId = src.throwAttackerId;
             dst.activeThrowSlot = src.activeThrowSlot;
             dst.victoryVariant = src.victoryVariant ?? 0;
+            dst.directRomMotion = src.directRomMotion;
             dst.hatKnockedOff = false;
             dst.hatKnockImpulse = null;
           };
@@ -1865,11 +1866,17 @@ class Vf1ViewerApp {
     this.el('btn-attract-demo').textContent = '■ オープニングデモ終了';
     this.el('sidebar').classList.remove('open');
 
-    // Play authentic 1993 VF1 ROM BGM #01 — Advertize / Attract Theme!
+    // Sync Opening Demo BGM (note: slot=1 was confirmed to be Fighter Select in ROM;
+    // play slot=6/19/20 if present, otherwise keep stage BGM selectable in Sound panel!)
     if (this.playBgmEnabled) {
       const ctx = this.audio.getContext();
       if (ctx && ctx.state === 'running') {
-        const attractTrack = this.bgm.tracks.find((t) => t.slotId === 1) ?? this.bgm.tracks[0];
+        const attractTrack =
+          this.bgm.tracks.find((t) => t.slotId === 19) ??
+          this.bgm.tracks.find((t) => t.slotId === 20) ??
+          this.bgm.tracks.find((t) => t.slotId === 6) ??
+          this.bgm.tracks.find((t) => t.slotId === 1) ??
+          this.bgm.tracks[0];
         if (attractTrack) {
           this.bgm.playTrack(attractTrack.slotId, ctx);
         }
@@ -1881,6 +1888,8 @@ class Vf1ViewerApp {
   private stopAttractDemo(): void {
     if (!this.attractDemo.active) return;
     this.attractDemo.stop();
+    this.combat.p1.directRomMotion = undefined;
+    this.combat.p2.directRomMotion = undefined;
     this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo');
     this.el('attract-overlay').classList.remove('visible');
     this.el('btn-attract-demo').textContent = '🎬 オープニングデモ (Attract Demo)';

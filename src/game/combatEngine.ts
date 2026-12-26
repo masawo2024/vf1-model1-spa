@@ -153,6 +153,14 @@ export interface FighterState extends PoseInputState {
   victoryVariant: 0 | 1 | 2;
   /** Attacker fighterId when locked in a synchronized ROM throw ('thrown' state) */
   throwAttackerId?: string;
+  /** Optional direct Bank 1/2 ROM motion override (used by V60 Attract Demo exact playback!) */
+  directRomMotion?: {
+    bank: 1 | 2;
+    id: number;
+    frameFloat: number;
+    loop?: boolean;
+    useRomY?: boolean;
+  };
   lastMoveLabel: string;
 }
 
@@ -436,6 +444,7 @@ export class Vf1CombatEngine {
       f.getupHasHit = false;
       f.queuedGetup = null;
       f.getupMashCount = 0;
+      f.directRomMotion = undefined;
       f.lastMoveLabel = '';
     };
     resetF(this.p1, 0);
