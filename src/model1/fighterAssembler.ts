@@ -31,6 +31,8 @@ export interface HairChainDef {
   meshScale?: number;
   /** If true, hide this chain whenever headProp detaches (e.g. Kage's headband tails!) */
   detachWithHeadProp?: boolean;
+  /** Optional RGB hex tint override when 2P shares a 1P sub-object (e.g. Akira 2P headband tail). */
+  colorOverride?: number;
   /** Physical hair/cloth tuning (stiffness, damping, inertia) */
   stiffness?: number;
   damping?: number;
@@ -401,7 +403,9 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
         anchor: [0.016, 0.138, -0.106],
         basePitchX: 0.38,
         baseYawY: 0.24,
+        // 2P Akira shares #465 tail geometry; override 1P white (#ffffff) with 2P ROM accent red (#9c0000 from B0#483)!
         objectIds: [465, 465, 465],
+        colorOverride: 0x9c0000,
         stiffness: 13,
         damping: 1.75,
         inertia: 5.4,
@@ -577,7 +581,7 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     bankIndex: 0,
     baseObjectIndex: 334,
     defaultPaletteId: 'vf1-arcade',
-    description: 'Bank 0 #334–#364 — 2P 漆黒忍装束 + 素顔頭部(#347) + 着脱額当て(#337) + 垂れ(#352–#362)',
+    description: 'Bank 0 #334–#364 — 2P 赤頭巾(#347:#ce0000)・漆黒忍装束 + 着脱額当て(#337) + 黒垂れ(#353–#363)',
     // Bank 0 2P Kage has inserted headband (#337) and bare head (#347)!
     partFallback: {
       3: { bank: 0, obj: 338 },
@@ -607,7 +611,8 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
         anchor: [0.022, 0.165, -0.118],
         basePitchX: 0.42,
         baseYawY: 0.22,
-        objectIds: [352, 353, 354, 355, 356],
+        // B0#352 is #ffff00 yellow (off-by-1!); real 2P Kage black headband tails are B0#353..#357 (#000000)!
+        objectIds: [353, 354, 355, 356, 357],
         detachWithHeadProp: true,
         stiffness: 11,
         damping: 1.55,
@@ -618,7 +623,8 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
         anchor: [-0.022, 0.165, -0.118],
         basePitchX: 0.32,
         baseYawY: -0.22,
-        objectIds: [358, 359, 360, 361, 362],
+        // Twin real 2P Kage black headband tails: B0#359..#363 (#000000)!
+        objectIds: [359, 360, 361, 362, 363],
         detachWithHeadProp: true,
         stiffness: 12,
         damping: 1.65,
@@ -1340,6 +1346,16 @@ export function buildFighterRig(
         const holder = new THREE.Group();
         holder.rotation.set(Math.PI, 0, 0);
         if (linkMeshScale !== 1.0) holder.scale.setScalar(linkMeshScale);
+        if (chain.colorOverride !== undefined) {
+          const colAttr = decoded.geometry.getAttribute('color');
+          if (colAttr) {
+            const c = new THREE.Color(chain.colorOverride);
+            for (let vi = 0; vi < colAttr.count; vi++) {
+              colAttr.setXYZ(vi, c.r, c.g, c.b);
+            }
+            colAttr.needsUpdate = true;
+          }
+        }
         const hairMesh = new THREE.Mesh(decoded.geometry, mainMaterial);
         hairMesh.frustumCulled = false;
         holder.add(hairMesh);
