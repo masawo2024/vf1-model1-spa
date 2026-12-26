@@ -828,7 +828,7 @@ class Vf1ViewerApp {
           </div>
 
           <div class="hud-top-right">
-            <div class="hud-build-ts" id="hud-build-ts">v84 · ${__VF1_BUILD_TIME__}</div>
+            <div class="hud-build-ts" id="hud-build-ts">v85 · ${__VF1_BUILD_TIME__}</div>
             <div class="hud-fps" id="hud-fps">-- FPS</div>
             <div id="hud-framems">CPU render: -- ms</div>
             <div id="hud-tris">Tris: -- | Calls: --</div>
@@ -1196,13 +1196,15 @@ class Vf1ViewerApp {
         });
       }
     });
-    this.el('btn-hud-pause').addEventListener('click', (e) => {
+    document.getElementById('btn-hud-pause')?.addEventListener('click', (e) => {
       e.stopPropagation();
       this.isPaused = !this.isPaused;
-      const pBtn = this.el('btn-hud-pause');
-      pBtn.textContent = this.isPaused ? '▶' : '⏸';
-      pBtn.classList.toggle('paused', this.isPaused);
-      pBtn.title = this.isPaused ? '再開' : '一時停止';
+      const pBtn = document.getElementById('btn-hud-pause');
+      if (pBtn) {
+        pBtn.textContent = this.isPaused ? '▶' : '⏸';
+        pBtn.classList.toggle('paused', this.isPaused);
+        pBtn.title = this.isPaused ? '再開' : '一時停止';
+      }
     });
     this.el<HTMLInputElement>('chk-touch-pad').addEventListener('change', (e) => {
       this.showTouchPad = (e.target as HTMLInputElement).checked;
@@ -1243,13 +1245,7 @@ class Vf1ViewerApp {
       }
     });
 
-    // Attempt immediate audio unlock on startup; fallback to first gesture ONLY if user hasn't manually muted!
-    void this.audio.unlock().then((ok) => {
-      if (ok && !this.audioUserMuted) {
-        this.startPlayBgmIfReady();
-      }
-      this.updateAudioPillUi();
-    });
+    // Unlock Web Audio cleanly on the first user gesture (never call ctx.resume() before a gesture during init!)
     const unlockAudioHandler = () => {
       if (this.audioUserMuted) return;
       if (this.audio.isRunning()) {
