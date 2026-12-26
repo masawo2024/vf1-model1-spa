@@ -9,6 +9,7 @@ import {
   type ThrowSlotId,
 } from './combatPose';
 import { getV60RomMoveData } from './romMoveData';
+import { getV60CpuAiProfile } from './v60CpuAi';
 import {
   getFighterComboNext,
   getFighterMoveLabel,
@@ -2734,10 +2735,16 @@ export class Vf1CombatEngine {
     const dz = opp.z - me.z;
     const dist = Math.hypot(dx, dz);
 
-    // Difficulty parameters
-    const blockProb = this.difficulty === 'easy' ? 0.2 : this.difficulty === 'normal' ? 0.52 : 0.78;
-    const aggroProb = this.difficulty === 'easy' ? 0.04 : this.difficulty === 'normal' ? 0.09 : 0.14;
-    const comboProb = this.difficulty === 'easy' ? 0.40 : this.difficulty === 'normal' ? 0.78 : 0.94;
+    // V60 per-character CPU AI profile (epr-16080/16081 @ 0xFD0B50..0xFD105C)
+    const ai = getV60CpuAiProfile(me.fighterId);
+
+    // Difficulty parameters scaled by exact per-character V60 AI profile
+    const baseBlock = this.difficulty === 'easy' ? 0.2 : this.difficulty === 'normal' ? 0.52 : 0.78;
+    const baseAggro = this.difficulty === 'easy' ? 0.04 : this.difficulty === 'normal' ? 0.09 : 0.14;
+    const baseCombo = this.difficulty === 'easy' ? 0.40 : this.difficulty === 'normal' ? 0.78 : 0.94;
+    const blockProb = Math.min(0.95, baseBlock * ai.guardMult);
+    const aggroProb = Math.min(0.32, baseAggro * ai.aggroMult);
+    const comboProb = Math.min(0.98, baseCombo * ai.comboMult);
 
     // 1. Continue authentic per-fighter ROM combo chain if attacking (generous chain window)!
     if (
@@ -2793,8 +2800,10 @@ export class Vf1CombatEngine {
         inp.pPressed = true;
         return inp;
       }
-      const pounceProb =
-        this.difficulty === 'easy' ? 0.16 : this.difficulty === 'normal' ? 0.36 : 0.58;
+      const pounceProb = Math.min(
+        0.92,
+        (this.difficulty === 'easy' ? 0.16 : this.difficulty === 'normal' ? 0.36 : 0.58) * ai.pounceMult
+      );
       if (me.state !== 'jump' && Math.random() < pounceProb) {
         if (Math.random() < 0.85) {
           // Initiate a true high-leap pounce: jump up first, press P 6-10f later!
@@ -2849,10 +2858,12 @@ export class Vf1CombatEngine {
         opp.state === 'guard_high' ||
         opp.state === 'guard_low';
       const throwChance =
-        opp.state === 'guard_high' || opp.state === 'guard_low' ? 0.58 : 0.36;
+        opp.state === 'guard_high' || opp.state === 'guard_low'
+          ? ai.guardBreakThrowWeight
+          : ai.throwWeight;
       if (dist < 1.18 && oppThrowable && r < throwChance) {
         const tr = Math.random();
-        if (me.fighterId.startsWith('akira')) {
+        if (ai.commandThrowOnly) {
           // Akira has no neutral P+G throw — use →+P+G / ←+P+G command throws!
           if (tr < 0.5) inp.forward = true;
           else inp.back = true;
@@ -2862,38 +2873,49 @@ export class Vf1CombatEngine {
           inp.back = true;
         }
         inp.throwPressed = true;
-      } else if (r < 0.26) {
-        inp.pPressed = true; // Jab -> P-P-P-K / P-P-P-↓+K combo!
-      } else if (r < 0.40) {
-        inp.back = true;
-        inp.pPressed = true; // Big Signature Strike (e.g. Akira Tetsuzanko ←+P!)
-      } else if (r < 0.54) {
-        inp.forward = true;
-        inp.pPressed = true; // Mid Elbow / Palm
-      } else if (r < 0.67) {
-        inp.forward = true;
-        inp.kPressed = true; // Launching Knee!
-      } else if (r < 0.78) {
-        inp.pkPressed = true; // Big 2-button Special (P+K)
-      } else if (r < 0.88) {
-        inp.kgPressed = true; // Big 2-button Special (K+G)
-      } else if (r < 0.95) {
-        inp.down = true;
-        inp.kPressed = true; // Low Sweep (knockdown -> down attack!)
       } else {
-        inp.back = true;
-        inp.kPressed = true; // Big High Kick
+        // Weighted strike selection per V60 per-character AI tables (FD0B50 / FD0C70 / FD0D90)
+        const sr = Math.random();
+        const cJab = ai.jabWeight;
+        const cSig = cJab + ai.sigStrikeWeight;
+        const cSpec = cSig + ai.specialWeight;
+        const cLow = cSpec + ai.lowWeight;
+        if (sr < cJab) {
+          inp.pPressed = true; // Jab -> P-P-P-K / P-P-P-↓+K combo!
+        } else if (sr < cSig) {
+          const ssr = Math.random();
+          if (ssr < 0.34) {
+            inp.back = true;
+            inp.pPressed = true; // Big Signature Strike (e.g. Akira Tetsuzanko ←+P!)
+          } else if (ssr < 0.67) {
+            inp.forward = true;
+            inp.pPressed = true; // Mid Elbow / Palm
+          } else {
+            inp.forward = true;
+            inp.kPressed = true; // Launching Knee!
+          }
+        } else if (sr < cSpec) {
+          if (Math.random() < 0.55) inp.pkPressed = true;
+          else inp.kgPressed = true;
+        } else if (sr < cLow) {
+          inp.down = true;
+          inp.kPressed = true; // Low Sweep (knockdown -> down attack!)
+        } else {
+          inp.back = true;
+          inp.kPressed = true; // Big High Kick
+        }
       }
-      this.aiDecisionCooldown = this.difficulty === 'easy' ? 22 : this.difficulty === 'normal' ? 12 : 7;
+      const baseCd = this.difficulty === 'easy' ? 22 : this.difficulty === 'normal' ? 12 : 7;
+      this.aiDecisionCooldown = Math.max(4, Math.round(baseCd * ai.idleTimeoutScale));
       return inp;
     }
 
-    // 6. Spacing / Footwork movement
+    // 6. Spacing / Footwork movement (per-character preferred range from V60 AI profile)
     if (this.aiActionTimer <= 0) {
-      if (dist > 1.75) {
+      if (dist > ai.preferRange + 0.25) {
         this.aiAction = 'approach';
         this.aiActionTimer = 18 + Math.floor(Math.random() * 16);
-      } else if (dist < 1.05 && !nearEdge && Math.random() < 0.35) {
+      } else if (dist < ai.preferRange - 0.50 && !nearEdge && Math.random() < 0.35) {
         this.aiAction = 'retreat';
         this.aiActionTimer = 12 + Math.floor(Math.random() * 10);
       } else {
