@@ -1099,8 +1099,28 @@ export class Vf1CombatEngine {
           dzRom = 0.38;
         }
         if (dxRom !== 0 || dzRom !== 0) {
-          const wdx = -dxRom * cosY + dzRom * sinY;
-          const wdz = dxRom * sinY + dzRom * cosY;
+          let wdx = -dxRom * cosY + dzRom * sinY;
+          let wdz = dxRom * sinY + dzRom * cosY;
+          // Prevent getup rolls (especially rollFwd B1#136 dZ=+2.05m) from passing through a standing
+          // opponent's legs and swapping sides like a ghost — stop cleanly at MIN_SEPARATION!
+          const moveLen = Math.hypot(wdx, wdz);
+          if (moveLen > 0.05 && Math.abs(opp.y - f.y) < 0.95) {
+            const mx = wdx / moveLen;
+            const mz = wdz / moveLen;
+            const relX = opp.x - f.x;
+            const relZ = opp.z - f.z;
+            const proj = relX * mx + relZ * mz;
+            if (proj > 0 && proj < moveLen + MIN_SEPARATION) {
+              const perpDist = Math.abs(relX * mz - relZ * mx);
+              if (perpDist < MIN_SEPARATION) {
+                const maxRoll = Math.max(0, proj - MIN_SEPARATION);
+                if (maxRoll < moveLen) {
+                  wdx = mx * maxRoll;
+                  wdz = mz * maxRoll;
+                }
+              }
+            }
+          }
           f.x += wdx;
           f.z += wdz;
           // Prevent forward roll from teleporting/swapping through a standing opponent
@@ -1853,8 +1873,11 @@ export class Vf1CombatEngine {
         def.stateFrame = Math.min(def.stateFrame, kdDuration - 22);
       }
       def.downHitTaken = true;
-      // Authentic 1993 VF1 ROM supine down-hit reaction (NO fake trampoline bounce!):
-      // Subtle horizontal mat slide + B1#26 f=24..29 (8cm mat slap) -> B1#116 f=0..4 supine flinch!
+      // Authentic 1993 VF1 ROM supine down-hit reaction:
+      // Extend knocked-down recovery so victim stays flat through full ROM B1#116 (5f) + B1#117 (30f@30Hz = 60f@60Hz)!
+      // (Setting airLandBounce = true below makes kdDuration = 76, so capping stateFrame at 18 guarantees 58f recovery!)
+      const kdCap = this.autoTestLongDown && def.slot === 1 ? 240 - 58 : 76 - 58;
+      def.stateFrame = Math.min(def.stateFrame, kdCap);
       const pdx = def.x - att.x;
       const pdz = def.z - att.z;
       const pLen = Math.hypot(pdx, pdz);
@@ -1864,7 +1887,7 @@ export class Vf1CombatEngine {
       def.y = 0;
       def.vx = pushX * (spec.isPounce ? 0.55 : 0.35);
       def.vz = pushZ * (spec.isPounce ? 0.55 : 0.35);
-      def.downHitReactFrames = 24;
+      def.downHitReactFrames = 26;
       def.airLandBounce = true;
       def.postThrowDown = false;
       const hitDmg = isAkira2Hit

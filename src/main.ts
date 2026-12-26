@@ -305,7 +305,6 @@ class Vf1ViewerApp {
                 <button type="button" class="btn btn-sm secondary" data-vpad-select="g">G</button>
                 <button type="button" class="btn btn-sm secondary" data-vpad-select="p">P</button>
                 <button type="button" class="btn btn-sm secondary" data-vpad-select="k">K</button>
-                <button type="button" class="btn btn-sm secondary" data-vpad-select="throw">P+G</button>
               </div>
               <div class="vpad-fine-grid">
                 <span class="vf-lbl">横位置 (X)</span>
@@ -729,7 +728,6 @@ class Vf1ViewerApp {
                   <button type="button" class="btn btn-sm secondary" data-vpad-select="g">G</button>
                   <button type="button" class="btn btn-sm secondary" data-vpad-select="p">P</button>
                   <button type="button" class="btn btn-sm secondary" data-vpad-select="k">K</button>
-                  <button type="button" class="btn btn-sm secondary" data-vpad-select="throw">P+G</button>
                   <button type="button" id="btn-et-reset" class="btn btn-sm secondary">↺ 初期化</button>
                   <button type="button" id="btn-et-done" class="btn btn-sm">✓ 完了</button>
                 </div>
@@ -793,12 +791,6 @@ class Vf1ViewerApp {
               <div class="vpad-edit-tag">K</div>
               <div class="vpad-resize-handle" data-vpad-resize="k" title="スワイプでサイズ変更">⤢</div>
               <button type="button" class="vbtn round btn-k" data-vbtn="k">K</button>
-            </div>
-
-            <div id="vpad-btn-throw" class="vpad-widget vpad-btn-widget" data-vpad-widget="throw" data-vpad-btn-zone="throw">
-              <div class="vpad-edit-tag">P+G</div>
-              <div class="vpad-resize-handle" data-vpad-resize="throw" title="スワイプでサイズ変更">⤢</div>
-              <button type="button" class="vbtn btn-throw" data-vbtn="throw">P+G</button>
             </div>
           </div>
 

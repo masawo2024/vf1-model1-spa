@@ -855,7 +855,7 @@ function selectRomClip(
       // Authentic 1993 VF1 ROM supine down-hit reaction:
       // - Smoothly play B1#26 f=27..29 (micro mat settle, ZERO sit-up jump) -> B1#116 f=0..4 (exact ROM supine flinch).
       if (f.downHitReactFrames && f.downHitReactFrames > 0) {
-        const elapsed = 24 - f.downHitReactFrames;
+        const elapsed = 26 - f.downHitReactFrames;
         if (elapsed < 6) {
           const clip = b1.get(26) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
           return {
