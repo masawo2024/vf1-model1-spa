@@ -1195,16 +1195,15 @@ export function applyCombatRigPose(
               : 0.36;
 
   applyRomChannelsToRig(rig, _romSample, timeSec, tgpSinLut, {
-    // Apply ROM root X/Z on synchronized throws, grounded Ring-Out slips, AND ROM wake-up rolls
-    // (B1#92/93 side-rolls dX=±1.18m, B1#128 back-roll dZ=-1.08m, B1#136 forward-roll dZ=+2.05m)!
-    applyRootXZ: isSyncThrow || isGroundedRingOut || isRomRollGetup,
+    // Getup rolls now integrate root X/Z per-frame directly into logical (f.x, f.z) in combatEngine.ts
+    // (eliminates double-ownership visual/logical desync & end-of-roll warps!).
+    applyRootXZ: isSyncThrow || isGroundedRingOut,
     applyRootY: sel.useRomY,
     allowNegativeRootY: !!sel.allowNegativeRootY,
     blendAlpha,
     groundFeet:
       !isSyncThrow &&
       !isGroundedRingOut &&
-      !isRomRollGetup &&
       !sel.allowNegativeRootY &&
       sel.useRomY &&
       f.state !== 'knockdown' &&

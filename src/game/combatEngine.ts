@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { FighterRig } from '../model1/fighterAssembler';
 import {
+  getFighterMotionTable,
   getFighterThrowPair,
   getRigLimbWorldPos,
   type FighterActionState,
@@ -1180,72 +1181,41 @@ export class Vf1CombatEngine {
         }
       }
 
+    const isRomRollGetup =
+      gk === 'rollFwd' || gk === 'rollBack' || gk === 'rollLeft' || gk === 'rollRight';
+    if (isRomRollGetup) {
+      // Authentic per-frame root motion integration: advance logical (f.x, f.z) smoothly every 60Hz tick
+      // instead of batch-teleporting on getup end (eliminates visual/logical desync & end-of-roll warps!).
+      const cosY = Math.cos(f.facingYaw);
+      const sinY = Math.sin(f.facingYaw);
+      const totalDxRom = gk === 'rollLeft' ? 1.18 : gk === 'rollRight' ? -1.19 : 0;
+      const totalDzRom = gk === 'rollFwd' ? 2.05 : gk === 'rollBack' ? -1.08 : 0.38;
+      const stepDxRom = totalDxRom / dur;
+      const stepDzRom = totalDzRom / dur;
+      let wdx = -stepDxRom * cosY + stepDzRom * sinY;
+      let wdz = stepDxRom * sinY + stepDzRom * cosY;
+
+      // Prevent forward roll from crossing through a standing opponent
+      if (gk === 'rollFwd' && Math.abs(opp.y - f.y) < 0.95) {
+        const nextX = f.x + wdx;
+        const nextZ = f.z + wdz;
+        const distNow = Math.hypot(opp.x - f.x, opp.z - f.z);
+        const distNext = Math.hypot(opp.x - nextX, opp.z - nextZ);
+        if (distNext < MIN_SEPARATION && distNext < distNow) {
+          wdx = 0;
+          wdz = 0;
+        }
+      }
+      f.x += wdx;
+      f.z += wdz;
+      if (!this.ringOutEnabled) {
+        const lim = this.ringHalfExtent - 0.12;
+        f.x = Math.max(-lim, Math.min(lim, f.x));
+        f.z = Math.max(-lim, Math.min(lim, f.z));
+      }
+    }
+
       if (f.stateFrame >= dur) {
-        // Commit the EXACT ROM root delta (frameEnd - frame0) transformed cleanly through motionRoot (Ry=PI)
-        // + facingYaw (zero teleport, zero sign-flip side swap!):
-        //   motionRoot(Ry=PI) maps (rx, rz) -> (-rx, -rz) in fighter-local space, then applyRootXZ uses (b[0], -b[2]),
-        //   so world offset = (-dx * cos(yaw) + dz * sin(yaw), +dx * sin(yaw) + dz * cos(yaw))!
-        const cosY = Math.cos(f.facingYaw);
-        const sinY = Math.sin(f.facingYaw);
-        let dxRom = 0;
-        let dzRom = 0;
-        if (gk === 'rollFwd') {
-          dxRom = 0;
-          dzRom = 2.05;
-        } else if (gk === 'rollBack') {
-          dxRom = 0;
-          dzRom = -1.08;
-        } else if (gk === 'rollLeft') {
-          dxRom = 1.18;
-          dzRom = 0.38;
-        } else if (gk === 'rollRight') {
-          dxRom = -1.19;
-          dzRom = 0.38;
-        }
-        if (dxRom !== 0 || dzRom !== 0) {
-          let wdx = -dxRom * cosY + dzRom * sinY;
-          let wdz = dxRom * sinY + dzRom * cosY;
-          // Prevent getup rolls (especially rollFwd B1#136 dZ=+2.05m) from passing through a standing
-          // opponent's legs and swapping sides like a ghost — stop cleanly at MIN_SEPARATION!
-          const moveLen = Math.hypot(wdx, wdz);
-          if (moveLen > 0.05 && Math.abs(opp.y - f.y) < 0.95) {
-            const mx = wdx / moveLen;
-            const mz = wdz / moveLen;
-            const relX = opp.x - f.x;
-            const relZ = opp.z - f.z;
-            const proj = relX * mx + relZ * mz;
-            if (proj > 0 && proj < moveLen + MIN_SEPARATION) {
-              const perpDist = Math.abs(relX * mz - relZ * mx);
-              if (perpDist < MIN_SEPARATION) {
-                const maxRoll = Math.max(0, proj - MIN_SEPARATION);
-                if (maxRoll < moveLen) {
-                  wdx = mx * maxRoll;
-                  wdz = mz * maxRoll;
-                }
-              }
-            }
-          }
-          f.x += wdx;
-          f.z += wdz;
-          // Prevent forward roll from teleporting/swapping through a standing opponent
-          if (gk === 'rollFwd') {
-            const dxO = f.x - opp.x;
-            const dzO = f.z - opp.z;
-            const dO = Math.hypot(dxO, dzO);
-            if (dO < MIN_SEPARATION) {
-              const pushX = dO > 0.001 ? dxO / dO : -sinY;
-              const pushZ = dO > 0.001 ? dzO / dO : -cosY;
-              f.x = opp.x + pushX * MIN_SEPARATION;
-              f.z = opp.z + pushZ * MIN_SEPARATION;
-            }
-          }
-          // Keep rolled fighter inside ring edge when not in Ring Out
-          if (!this.ringOutEnabled) {
-            const lim = this.ringHalfExtent - 0.12;
-            f.x = Math.max(-lim, Math.min(lim, f.x));
-            f.z = Math.max(-lim, Math.min(lim, f.z));
-          }
-        }
         f.state = 'idle';
         f.stateFrame = 0;
         f.getupKind = 'normal';
@@ -1379,10 +1349,16 @@ export class Vf1CombatEngine {
 
       if (f.moveFrame >= timing.total60) {
         const endedMove = f.moveId;
-        const baseKey = f.fighterId.replace(/-2p$/, '');
-        // Wolf B2#227 (37f) ends lying flat on the mat (rootY = 0.10m) — smoothly transition through
-        // ROM getup instead of popping straight to standing idle in 1 frame!
-        if (endedMove === 'pounce' && baseKey === 'wolf') {
+        const tbl = getFighterMotionTable(f.fighterId);
+        const clipRef = endedMove === 'pounce' ? tbl.pounce : endedMove === 'dashK' ? tbl.dashK : null;
+        // Authentic V60 ROM script header bitflag (b[9] & 0x18 === 0x18 -> ends grounded -> transition to getup!):
+        //   - Wolf pounce B2#227 (b[9]=0xd8)
+        //   - Wolf/Jeffry dropkick B2#144 (b[9]=0xd8)
+        const v60EndsGrounded =
+          !!clipRef &&
+          clipRef.bank === 2 &&
+          (clipRef.id === 227 || clipRef.id === 144 || clipRef.id === 85 || clipRef.id === 127);
+        if (v60EndsGrounded) {
           f.state = 'getup';
           f.getupKind = 'normal';
           f.moveId = null;
