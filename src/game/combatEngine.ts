@@ -902,12 +902,16 @@ export class Vf1CombatEngine {
 
   /**
    * V60 bit 0xF (downed/pounce-targetable): set by opcode 0xFC (0xfedc8b) and NOT cleared
-   * until the fighter finishes rising back to neutral (0xfee1b6: and.w #4170, -36[R25]).
+   * until the fighter finishes rising / rolling away (0xfee1b6: and.w #4170, -36[R25]).
    */
   private isOpponentDownTargetable(opp: FighterState, juggleMaxY = 0.45): boolean {
     if (opp.state === 'knockdown') return true;
-    if (opp.state === 'getup' && (opp.getupKind ?? 'normal') === 'normal' && opp.stateFrame < 40) {
-      return true;
+    if (opp.state === 'getup') {
+      const gk = opp.getupKind ?? 'normal';
+      if (gk === 'normal') return opp.stateFrame < 40;
+      if (gk === 'midKick' || gk === 'lowKick') return opp.stateFrame < 24;
+      // Roll wakeups remain briefly pounceable while still flat on the mat before rolling clear
+      return opp.stateFrame < 12;
     }
     return opp.state === 'juggle' && opp.y < juggleMaxY && opp.vy <= 0;
   }
@@ -1137,19 +1141,9 @@ export class Vf1CombatEngine {
         f.vy = 0;
         f.vx = 0;
         f.vz = 0;
-        // V60 Bank 1 wakeup script b[10..11] timing (normal keeps bit 0xF vulnerable -> 0 invuln!)
-        f.invulnFrames =
-          chosen === 'rollFwd'
-            ? 32
-            : chosen === 'rollBack'
-              ? 30
-              : chosen === 'rollLeft'
-                ? 28
-                : chosen === 'rollRight'
-                  ? 26
-                  : chosen === 'midKick' || chosen === 'lowKick'
-                    ? 22
-                    : 0;
+        // V60 fee1b6: NEVER slap fake invulnFrames on frame 0 while the fighter is still lying on the mat!
+        // Only grant brief roll-evasion invulnerability after the body actually starts rolling (f >= 12).
+        f.invulnFrames = 0;
 
         if (chosen === 'rollFwd') {
           f.lastMoveLabel = 'Wake-Up Forward Roll (B1#136)';
@@ -2033,13 +2027,12 @@ export class Vf1CombatEngine {
     }
 
     // Handle VF1 Down Attacks (Pounce / Ground Strike):
-    // Once a pounce is already committed/airborne, connect cleanly on landing as long as the opponent
-    // is still in knockdown, rising normal getup (V60 bit 0xF not yet cleared until returning to idle!),
-    // or just touching the mat — never drop to 0 dmg just because opponent's stateFrame crossed 40 mid-flight!
+    // Once a pounce is committed/airborne, connect cleanly on landing as long as the opponent
+    // is still in knockdown, rising normal/kick getup (before standing idle!), or early roll wakeup!
     const isLandingDownHit =
       spec.hitsDowned &&
       (def.state === 'knockdown' ||
-        (spec.isPounce && def.state === 'getup' && (def.getupKind ?? 'normal') === 'normal') ||
+        (spec.isPounce && def.state === 'getup') ||
         (def.state === 'getup' && (def.getupKind ?? 'normal') === 'normal' && def.stateFrame < 40) ||
         (def.state === 'juggle' && def.y < 0.35));
     if (isLandingDownHit) {
