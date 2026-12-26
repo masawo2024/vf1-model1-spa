@@ -56,6 +56,8 @@ export interface PoseInputState {
   postThrowDown?: boolean;
   /** True when entering knockdown from an airborne juggle fall (plays B1#26 f=19..29 real mat bounce on impact!) */
   airLandBounce?: boolean;
+  /** Remaining 60Hz frames of physical mat-bounce recoil after taking a down attack */
+  downHitReactFrames?: number;
   /** Ring-Out exit mode: grounded forward slip (B2#590), grounded backward stumble (B1#72), or airborne fall */
   ringoutKind?: 'fwd' | 'back' | 'air';
   vx: number;
@@ -851,9 +853,20 @@ function selectRomClip(
     case 'knockdown':
     case 'ko': {
       // Authentic ROM supine lying pose:
+      // - When hit by a down attack, replay B1#26 mat-bounce recoil (f=19..29) so the body pops up physically!
       // - Post-throw victims ALREADY ended lying flat at the exact pose of B1#116 f=0 (head=(-23,47,0), flat back!).
       // - Airborne juggle landings play B1#26 f=19..29 (the REAL 1993 VF1 mat-landing bounce ON floor impact!).
       // - Normal grounded sweep knockdowns play full B1#26 f=0..29 (standing -> fall -> floor impact f=19 -> mat bounce).
+      if (f.downHitReactFrames && f.downHitReactFrames > 0) {
+        const clip = b1.get(26) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
+        const reactFrame = 19 + (24 - f.downHitReactFrames) * 0.42;
+        return {
+          clip,
+          frameFloat: clip ? Math.min(clip.frameCount - 1, Math.max(19, reactFrame)) : 0,
+          loop: false,
+          useRomY: true,
+        };
+      }
       if (f.postThrowDown) {
         const clip = b1.get(116) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
         return {

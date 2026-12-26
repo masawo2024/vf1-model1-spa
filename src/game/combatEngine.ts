@@ -131,6 +131,8 @@ export interface FighterState extends PoseInputState {
   comboTimer: number;
   invulnFrames: number;
   downHitTaken: boolean;
+  /** Remaining 60Hz frames of physical mat-bounce recoil after taking a down attack */
+  downHitReactFrames: number;
   /** True when entering knockdown/ko directly from a synchronized ROM throw (already flat on the mat!) */
   postThrowDown: boolean;
   /** True when entering knockdown/ko from an airborne juggle fall (plays B1#26 f=19..29 mat bounce on impact!) */
@@ -278,6 +280,7 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     comboTimer: 0,
     invulnFrames: 0,
     downHitTaken: false,
+    downHitReactFrames: 0,
     postThrowDown: false,
     airLandBounce: false,
     hatKnockedOff: false,
@@ -424,6 +427,7 @@ export class Vf1CombatEngine {
       f.comboTimer = 0;
       f.invulnFrames = 0;
       f.downHitTaken = false;
+      f.downHitReactFrames = 0;
       f.postThrowDown = false;
       f.airLandBounce = false;
       f.hatKnockedOff = false;
@@ -770,8 +774,8 @@ export class Vf1CombatEngine {
     const fwdX = Math.sin(f.facingYaw);
     const fwdZ = Math.cos(f.facingYaw);
 
-    // Airborne states: jump, juggle, or air attack
-    if (f.y > 0 || f.vy > 0 || f.state === 'jump' || f.state === 'juggle') {
+    // Airborne states: jump, juggle, or air attack (knockdown handles its own down-hit bounce physics)
+    if (f.state !== 'knockdown' && (f.y > 0 || f.vy > 0 || f.state === 'jump' || f.state === 'juggle')) {
       if (f.state === 'jump') {
         // Authentic VF1 ↖+K (Back-Up + K) Somersault Kick forgiveness: if player rolled ↖ a few frames before K,
         // cancel the early backward jump right into grounded Somersault!
@@ -889,6 +893,24 @@ export class Vf1CombatEngine {
       f.z += f.vz * DT;
       f.vx *= 0.82;
       f.vz *= 0.82;
+      // Physical vertical mat bounce when hit by a down attack (preserves knockdown state & downHitTaken!)
+      if (f.y > 0 || f.vy > 0) {
+        f.vy += VF1_GRAVITY * DT;
+        f.y += f.vy * DT;
+        if (f.y <= 0 && f.vy <= 0) {
+          f.y = 0;
+          f.vy = 0;
+          const isOutsideRing =
+            this.ringOutEnabled &&
+            (Math.abs(f.x) > this.ringHalfExtent || Math.abs(f.z) > this.ringHalfExtent);
+          if (!isOutsideRing) {
+            this.sfxQueue.push({ kind: 'matLand' });
+          }
+        }
+      }
+      if (f.downHitReactFrames > 0) {
+        f.downHitReactFrames--;
+      }
       const isLongDummy = this.autoTestLongDown && f.slot === 1;
       const mashed = !isLongDummy && (inp.pPressed || inp.kPressed || inp.gPressed);
 
@@ -938,7 +960,7 @@ export class Vf1CombatEngine {
         f.getupMashCount >= 3 &&
         f.stateFrame >= minEarlyWake &&
         (inp.kPressed || inp.pPressed);
-      if (earlyRollReady || earlyKickReady || f.stateFrame >= kdDuration) {
+      if (f.downHitReactFrames === 0 && (earlyRollReady || earlyKickReady || f.stateFrame >= kdDuration)) {
         const chosen: GetupKind = f.queuedGetup ?? 'normal';
         f.state = 'getup';
         f.stateFrame = 0;
@@ -948,6 +970,9 @@ export class Vf1CombatEngine {
         f.getupMashCount = 0;
         f.postThrowDown = false;
         f.airLandBounce = false;
+        f.downHitReactFrames = 0;
+        f.y = 0;
+        f.vy = 0;
         f.vx = 0;
         f.vz = 0;
         f.invulnFrames =
@@ -1655,9 +1680,10 @@ export class Vf1CombatEngine {
     this.startAttack(f, 'pounce');
     const dx = opp.x - f.x;
     const dz = opp.z - f.z;
-    // Match ballistic air time (2*vy/|g| ≈ 0.44s ≈ 26-27f) to horizontal travel so attacker lands right on the downed opponent!
-    const flightTime = 0.44;
-    f.vy = 3.26;
+    // Authentic VF1 high pounce arc: vy=6.2 with g=-14.8 gives ~1.30m peak (matching ROM pounce rY:
+    // Akira 1.39m, Sarah 1.37m, Pai 1.77m) and ~0.84s air time so attacker lands right on the downed opponent!
+    const flightTime = 0.84;
+    f.vy = 6.2;
     f.y = 0.06;
     f.vx = Math.max(-5.5, Math.min(5.5, dx / flightTime));
     f.vz = Math.max(-5.5, Math.min(5.5, dz / flightTime));
@@ -1783,7 +1809,7 @@ export class Vf1CombatEngine {
 
       const distDown = Math.hypot(def.x - att.x, def.z - att.z);
       const maxDownReach = spec.isPounce ? 1.18 : 1.38;
-      if (distDown > maxDownReach || (spec.isPounce && att.y > 0.72)) return;
+      if (distDown > maxDownReach || (spec.isPounce && att.y > 0.85)) return;
 
       att.moveHitCount++;
       if (att.moveHitCount >= maxDownHits) {
@@ -1795,6 +1821,19 @@ export class Vf1CombatEngine {
         def.stateFrame = Math.min(def.stateFrame, kdDuration - 22);
       }
       def.downHitTaken = true;
+      // Authentic physical mat-bounce recoil on downed target when struck by small/big down attack!
+      const pdx = def.x - att.x;
+      const pdz = def.z - att.z;
+      const pLen = Math.hypot(pdx, pdz);
+      const pushX = pLen > 0.001 ? pdx / pLen : Math.sin(att.facingYaw);
+      const pushZ = pLen > 0.001 ? pdz / pLen : Math.cos(att.facingYaw);
+      def.vy = spec.isPounce ? 3.5 : 2.2;
+      def.y = Math.max(def.y, 0.05);
+      def.vx = pushX * (spec.isPounce ? 1.4 : 0.9);
+      def.vz = pushZ * (spec.isPounce ? 1.4 : 0.9);
+      def.downHitReactFrames = 24;
+      def.airLandBounce = true;
+      def.postThrowDown = false;
       const hitDmg = isAkira2Hit
         ? att.moveHitCount === 1
           ? Math.round(spec.damage * 0.55)

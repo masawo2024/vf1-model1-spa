@@ -862,13 +862,11 @@ class Vf1ViewerApp {
       }
     }
 
-    // Auto-enable touch pad on touch devices / narrow screens
-    const isCoarse =
-      window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 820;
-    this.showTouchPad = isCoarse;
-    this.el<HTMLInputElement>('chk-touch-pad').checked = isCoarse;
-    this.el('virtual-pad').classList.toggle('visible', isCoarse);
-    this.el('btn-vpad-quick-edit').classList.toggle('visible', isCoarse);
+    // Show virtual Astro City stick & buttons by default on initial launch (user can toggle off via options)
+    this.showTouchPad = true;
+    this.el<HTMLInputElement>('chk-touch-pad').checked = true;
+    this.el('virtual-pad').classList.add('visible');
+    this.el('btn-vpad-quick-edit').classList.add('visible');
     this.vpadLayout = this.loadVPadLayout();
     this.applyVPadLayout();
     this.input.bindVirtualPad(this.el('virtual-pad'));
