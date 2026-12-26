@@ -299,8 +299,15 @@ export class Vf1AttractDemoDirector {
 
       if (ev0) {
         const age0 = Math.max(0, f30 - ev0.frame30);
-        // ROM paired throw fix: Cut 4 (B1#237/238 Neck Breaker) & Cut 5 (B2#92/93 Kage toss) share exact origin (0,0)!
-        if (ev0.bank === 1 && ev0.id === 238) {
+        // ROM paired throw fix: all three flags=0x000f events are paired throw clips sharing exact origin (0,0)!
+        //   Cut 3: B1#112 (80f thrower) + B1#113 (80f victim — exact ROM pair!)
+        //   Cut 4: B1#237 (57f thrower) + B1#238 (37f victim — Sarah Neck Breaker!)
+        //   Cut 5: B2#92  (46f thrower) + B2#93  (46f victim — Kage Hagakure toss!)
+        if (ev0.bank === 1 && ev0.id === 113) {
+          att.x = 0; att.z = 0; def.x = 0; def.z = 0;
+          att.directRomMotion = { bank: 1, id: 113, frameFloat: age0, loop: false, useRomY: true };
+          def.directRomMotion = { bank: 1, id: 112, frameFloat: age0, loop: false, useRomY: true };
+        } else if (ev0.bank === 1 && ev0.id === 238) {
           att.x = 0; att.z = 0; def.x = 0; def.z = 0;
           att.directRomMotion = { bank: 1, id: 237, frameFloat: age0, loop: false, useRomY: true };
           def.directRomMotion = { bank: 1, id: 238, frameFloat: age0, loop: false, useRomY: true };

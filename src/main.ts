@@ -1842,6 +1842,9 @@ class Vf1ViewerApp {
     );
 
     this.combat.setRingBounds(ringSpec.ringIds !== null);
+    const curRingMode = (this.el<HTMLSelectElement>('play-ring-size-select').value || '8') as '8' | '12' | '16' | 'inf';
+    const curScale = curRingMode === '8' ? 1.0 : curRingMode === '12' ? 1.5 : curRingMode === '16' ? 2.0 : 2.5;
+    this.viewer.setStageRingScale(curScale);
     this.combat.setDifficulty(this.cpuDifficulty);
     if (resetMatch) {
       this.combat.resetMatch(

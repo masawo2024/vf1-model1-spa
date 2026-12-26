@@ -1797,15 +1797,14 @@ export class Vf1CombatEngine {
   private startPounceAttack(f: FighterState, opp: FighterState, startY = 0): void {
     this.startAttack(f, 'pounce');
     const timing = getFighterMoveTiming(f.fighterId, 'pounce');
-    // Stop cleanly outside the downed opponent's body mesh (0.72m standoff)
-    // so knees/legs NEVER clip inside the supine opponent on BOTH short-hop and high-leap pounce!
+    // Land cleanly near the downed opponent's midsection (0.45m standoff matching ROM strike reach!)
     const rawDx = opp.x - f.x;
     const rawDz = opp.z - f.z;
     const rawDist = Math.hypot(rawDx, rawDz);
     const ux = rawDist > 0.001 ? rawDx / rawDist : Math.sin(f.facingYaw);
     const uz = rawDist > 0.001 ? rawDz / rawDist : Math.cos(f.facingYaw);
-    const targetX = opp.x - ux * 0.72;
-    const targetZ = opp.z - uz * 0.72;
+    const targetX = opp.x - ux * 0.45;
+    const targetZ = opp.z - uz * 0.45;
     const dx = targetX - f.x;
     const dz = targetZ - f.z;
     const flightTime = Math.max(0.2, timing.startup60 * DT);
