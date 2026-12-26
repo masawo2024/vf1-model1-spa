@@ -2459,6 +2459,25 @@ export class Vf1CombatEngine {
       }
     }
 
+    // 2b. Aggressive 1993 VF1 CPU Down Attack (↑+P leaping pounce onto knocked-down opponent!)
+    if (
+      (opp.state === 'knockdown' || (opp.state === 'juggle' && opp.y < 0.24 && opp.vy <= 0)) &&
+      !opp.downHitTaken &&
+      me.state !== 'attack' &&
+      me.state !== 'knockdown' &&
+      me.state !== 'getup' &&
+      dist < 3.6
+    ) {
+      const pounceProb =
+        this.difficulty === 'easy' ? 0.08 : this.difficulty === 'normal' ? 0.24 : 0.45;
+      if (Math.random() < pounceProb) {
+        inp.up = true;
+        inp.p = true;
+        inp.pPressed = true;
+        return inp;
+      }
+    }
+
     // 3. Reactive Guard when player attacks nearby
     if (opp.state === 'attack' && opp.moveId && dist < 2.15) {
       const oppMove = VF1_MOVES[opp.moveId];

@@ -241,7 +241,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     sigKG: { bank: 1, id: 193 },     // k=94    (30f) 燕青脚 Ensei Rising Kick (K+G)!
     somersault: { bank: 2, id: 538 }, // ↖+K   (30f) バック宙蹴り True Backflip Somersault (footY=2.44m)!
     pppk: { bank: 2, id: 525 },      // V60 chain @0x5428 (37f) Pai P-P-P-K High 360° Spin Kick Finisher!
-    pppkLow: { bank: 2, id: 131 },   // V60 chain @0x5428 (0x0175 = vid 373, 38f) Pai P-P-P-↓+K TRUE Full-Body 360° Low Spin Sweep!
+    pppkLow: { bank: 1, id: 9 },     // k=135 (35f) TRUE Deep Crouching Low Spin Sweep (minPelY=0.65m, maxFootY=0.52m — vs B2#131 mid 0.76m!)
     kk: { bank: 2, id: 449 },        // k=44    (37f) Pai Spin Kick
     throwAtk: { bank: 2, id: 6 },    // Cmd[39] (60f) 背負い投げ Pai Standing Throw!
     throwDef: { bank: 2, id: 7 },    // Paired victim motion (V60 u16@13 = vid 249)
