@@ -2047,8 +2047,12 @@ export class Vf1CombatEngine {
         if (att.moveHitCount === 1 && att.moveFrame < hit2Frame) return;
       }
 
+      const downRomReach = getV60RomMoveData(att.fighterId, att.moveId);
       const distDown = Math.hypot(def.x - att.x, def.z - att.z);
-      const maxDownReach = spec.isPounce ? 1.85 : 1.50;
+      // V60 script header b[16..19] abs(float32) reach + supine torso radius (~0.65m)
+      const maxDownReach = downRomReach && downRomReach.romReachM > 0
+        ? downRomReach.romReachM + (spec.isPounce ? 0.65 : 0.55)
+        : spec.isPounce ? 1.85 : 1.50;
       if (distDown > maxDownReach) return;
 
       // Transition just-landing juggle target cleanly to grounded knockdown on down-attack connect
@@ -2189,7 +2193,11 @@ export class Vf1CombatEngine {
     };
 
     const rHit = Math.min(0.11, spec.hitRadius * 0.62);
-    const effReach = Math.min(0.07, spec.reachOffset * 0.45);
+    // Scale 3D bone capsule extension directly from V60 script header b[16..19] abs(float32) reach (0.60..1.50m)
+    const effReach =
+      romMove && romMove.romReachM > 0
+        ? Math.min(0.16, Math.max(0.04, (romMove.romReachM - 0.60) * 0.14 + 0.04))
+        : Math.min(0.07, spec.reachOffset * 0.45);
     // Defender hurtbox sphere radii — expand modestly when standing guard raises BOTH forearms in front of
     // face/chest so high/mid strikes hitting blocking arms cleanly register as GUARDED instead of whiffing!
     const isGuardHigh = def.state === 'guard_high';
@@ -2289,7 +2297,10 @@ export class Vf1CombatEngine {
       const fx = Math.sin(att.facingYaw);
       const fz = Math.cos(att.facingYaw);
       const isKick = spec.activeLimb === 'ankleL' || spec.activeLimb === 'ankleR';
-      const fwdReach = (isKick ? 0.88 : 0.74) + effReach;
+      const fwdReach =
+        romMove && romMove.romReachM > 0
+          ? romMove.romReachM
+          : (isKick ? 0.88 : 0.74) + effReach;
       const limbY = effHitLevel === 'low' ? 0.35 : effHitLevel === 'high' ? 1.38 : 1.05;
       _limbPos.set(att.x + fx * fwdReach, att.y + limbY, att.z + fz * fwdReach);
       const hitHead = _limbPos.distanceTo(_hurtHead) < rHit + HURT_HEAD_R;
