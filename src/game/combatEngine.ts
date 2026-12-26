@@ -57,6 +57,7 @@ export interface CombatSfxEvent {
   roundNumber?: number;
   isExcellent?: boolean;
   victoryVariant?: 0 | 1 | 2;
+  isOutside?: boolean;
 }
 
 export interface HitSparkEvent {
@@ -985,8 +986,11 @@ export class Vf1CombatEngine {
             (Math.abs(f.x) > this.ringHalfExtent || Math.abs(f.z) > this.ringHalfExtent);
           if (!isOutsideRing) {
             this.cameraShake = Math.max(this.cameraShake, 0.045);
-            // Soft mat landing thud ONLY — NEVER play punch hit SFX ('hitLight') on floor landing!
-            this.sfxQueue.push({ kind: 'matLand' });
+            // V60 FF0CB6..FF0D19: soft body-to-mat landing (Dural -> note #29 metallic, ring -> mat thud)
+            this.sfxQueue.push({ kind: 'matLand', fighterId: f.fighterId, isOutside: false });
+          } else {
+            // V60 FF0D06: outer floor landing (y < 0) -> note #6 (0x9e067f)
+            this.sfxQueue.push({ kind: 'matLand', fighterId: f.fighterId, isOutside: true });
           }
         } else if (f.state === 'attack' && f.moveId === 'pounce') {
           // Keep pounce attack alive through its grounded landing / 2nd hit / recovery frames!
@@ -2538,7 +2542,7 @@ export class Vf1CombatEngine {
         const slamDmg = t.extraHit60 > 0 ? Math.round(t.damage * 0.55) : t.damage;
         def.hp = Math.max(0, def.hp - slamDmg);
         this.cameraShake = 0.14;
-        this.sfxQueue.push({ kind: 'throwSlam' });
+        this.sfxQueue.push({ kind: 'throwSlam', fighterId: def.fighterId });
       }
       const pushDirX = Math.sin(t.yaw);
       const pushDirZ = Math.cos(t.yaw);

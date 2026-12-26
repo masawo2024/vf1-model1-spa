@@ -7,6 +7,9 @@ type ActionButton = 'p' | 'k' | 'g' | 'throw';
  * Unified low-latency PC Keyboard + Multi-Touch Sega Astro City 8-Way Arcade Stick & 3-Button Pad
  * for Virtua Fighter 1 (P / K / G simultaneous chords + 8-way lever).
  */
+// V60 FEAA36 @ feaab6 (epr-16080/16081): tight double-tap dash flag = #7 frames @ 30Hz (233ms; outer window #C = 12 frames)
+const V60_DASH_WINDOW_MS = 233;
+
 export class Vf1InputController {
   private keys = new Set<string>();
 
@@ -461,12 +464,12 @@ export class Vf1InputController {
 
     let dashFwdPressed = false;
     if (fwdEdge) {
-      if (now - this.p1LastFwdTap < 250) dashFwdPressed = true;
+      if (now - this.p1LastFwdTap < V60_DASH_WINDOW_MS) dashFwdPressed = true;
       this.p1LastFwdTap = now;
     }
     let backstepPressed = false;
     if (backEdge) {
-      if (now - this.p1LastBackTap < 250) backstepPressed = true;
+      if (now - this.p1LastBackTap < V60_DASH_WINDOW_MS) backstepPressed = true;
       this.p1LastBackTap = now;
     }
 
@@ -585,12 +588,12 @@ export class Vf1InputController {
     const now = performance.now();
     let dashFwdPressed = false;
     if (forward && !this.p2Prev.fwd) {
-      if (now - this.p2LastFwdTap < 250) dashFwdPressed = true;
+      if (now - this.p2LastFwdTap < V60_DASH_WINDOW_MS) dashFwdPressed = true;
       this.p2LastFwdTap = now;
     }
     let backstepPressed = false;
     if (back && !this.p2Prev.back) {
-      if (now - this.p2LastBackTap < 250) backstepPressed = true;
+      if (now - this.p2LastBackTap < V60_DASH_WINDOW_MS) backstepPressed = true;
       this.p2LastBackTap = now;
     }
 

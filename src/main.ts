@@ -2433,13 +2433,23 @@ class Vf1ViewerApp {
         triggerChip1(32, RATE_REG3_00, 0.55, 0);
         break;
       case 'throwSlam':
-        // Authentic heavy mat-slam impact on the exact ROM slam frame (#29 + #30 @ native 24kHz, rate_b1=0x00)
-        triggerChip1(29, RATE_REG3_00, 0.98, 0);
-        triggerChip1(30, RATE_REG3_00, 0.65, 0);
+        // V60 FF0CB6..FF0D19: Dural (id=5) -> metallic #29 (0x9e1d7f); otherwise ring slam (#29 + #30 @ native 24kHz)
+        if (ev.fighterId === 'dural') {
+          triggerChip1(29, RATE_REG3_00, 1.0, 0);
+        } else {
+          triggerChip1(29, RATE_REG3_00, 0.98, 0);
+          triggerChip1(30, RATE_REG3_00, 0.65, 0);
+        }
         break;
       case 'matLand':
-        // Soft body-to-mat landing thud when a launched fighter lands on the ring floor (NOT a punch hit!)
-        triggerChip1(29, RATE_REG3_00, 0.34, 0);
+        // V60 FF0CB6..FF0D19: outer floor (y < 0) -> #6 (0x9e067f), Dural -> metallic #29 (0x9e1d7f), else soft mat thud
+        if (ev.isOutside) {
+          triggerChip1(6, RATE_REG3_00, 0.65, 0);
+        } else if (ev.fighterId === 'dural') {
+          triggerChip1(29, RATE_REG3_00, 0.55, 0);
+        } else {
+          triggerChip1(29, RATE_REG3_00, 0.34, 0);
+        }
         break;
       case 'ko':
         // Authentic Chip 1 heavy KO impact (#30 @ native 24kHz) + real mpr-16125.5 Announcer "K.O.!" (#165, Reg3=0x00)
