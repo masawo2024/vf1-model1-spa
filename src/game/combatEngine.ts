@@ -2269,11 +2269,11 @@ export class Vf1CombatEngine {
     }
 
     // === CLEAN HIT! ===
-    // Authentic 1993 VF1 Counter Hit: interrupting an opponent during their attack motion
-    // (startup, active, and early recovery — matches arcade VF1 counter window and debug_punch/kick testing!)
+    // Authentic 1993 VF1 Counter Hit: interrupting an opponent during startup or active frames
+    // (removed invented recovery-window expansion `total60 - 4`!)
     const defCounterEnd =
       def.state === 'attack' && def.moveId
-        ? Math.max(16, getFighterMoveTiming(def.fighterId, def.moveId).total60 - 4)
+        ? getFighterMoveTiming(def.fighterId, def.moveId).activeEnd60
         : 0;
     const isCounter = def.state === 'attack' && def.moveFrame < defCounterEnd;
     const isAirJuggle = def.y > 0.12 || def.state === 'juggle';
