@@ -1081,6 +1081,19 @@ export function applyCombatRigPose(
     _romSample[0] += sel.addRootXZ[0];
     _romSample[2] += sel.addRootXZ[1];
   }
+  const isRomRollGetup =
+    f.state === 'getup' &&
+    (f.getupKind === 'rollFwd' ||
+      f.getupKind === 'rollBack' ||
+      f.getupKind === 'rollLeft' ||
+      f.getupKind === 'rollRight');
+  // CRITICAL: Bank 1 wake-up roll clips (e.g. B1#136 starts at rZ=-2.00m!) have baked origin offsets.
+  // Subtract frame-0 (rX0, rZ0) so EVERY roll begins smoothly at the fighter's exact lying position with ZERO teleport!
+  if (isRomRollGetup && clip) {
+    const fc = clip.frameCount;
+    _romSample[0] -= clip.channels[0];
+    _romSample[2] -= clip.channels[2 * fc];
+  }
   // During airborne juggle, f.y ALREADY owns the parabolic gravity arc!
   // Smoothly collapse B1#26's standing pelvis height (0.85 -> 0.10m) monotonically as the body tilts supine
   // and approaches the floor (f.vy <= 0), so there is ZERO mid-air hover, ZERO upward stall, and ZERO floor snap!
@@ -1095,12 +1108,6 @@ export function applyCombatRigPose(
   }
 
   const isSyncThrow = f.state === 'throw_exec' || f.state === 'thrown';
-  const isRomRollGetup =
-    f.state === 'getup' &&
-    (f.getupKind === 'rollFwd' ||
-      f.getupKind === 'rollBack' ||
-      f.getupKind === 'rollLeft' ||
-      f.getupKind === 'rollRight');
   const isGroundedRingOut =
     f.state === 'ringout' && (f.ringoutKind === 'fwd' || f.ringoutKind === 'back');
   const isAtomicThrowHandoff =
@@ -1116,7 +1123,7 @@ export function applyCombatRigPose(
       : sel.addRootXZ
         ? 0.62
         : 0.88
-    : isAtomicThrowHandoff || isFastSpinSweep || sel.allowNegativeRootY
+    : isAtomicThrowHandoff || isFastSpinSweep || sel.allowNegativeRootY || (isRomRollGetup && f.stateFrame <= 1)
       ? 1.0
       : isKnockdownFall
         ? f.stateFrame <= 1

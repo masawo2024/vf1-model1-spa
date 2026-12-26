@@ -1053,24 +1053,50 @@ export class Vf1CombatEngine {
       }
 
       if (f.stateFrame >= dur) {
-        // Commit the EXACT ROM root displacement of roll motions into (f.x, f.z) on exit!
-        // (Proved from Bank 1 ROM: B1#136 dZ=+2.05m, B1#128 dZ=-1.08m, B1#93 dX=-1.18m, B1#92 dX=+1.19m)
-        const rFwdX = Math.sin(f.facingYaw);
-        const rFwdZ = Math.cos(f.facingYaw);
-        const rRightX = rFwdZ;
-        const rRightZ = -rFwdX;
+        // Commit the EXACT ROM root delta (frameEnd - frame0) transformed cleanly through motionRoot (Ry=PI)
+        // + facingYaw (zero teleport, zero sign-flip side swap!):
+        //   motionRoot(Ry=PI) maps (rx, rz) -> (-rx, -rz) in fighter-local space, then applyRootXZ uses (b[0], -b[2]),
+        //   so world offset = (-dx * cos(yaw) + dz * sin(yaw), +dx * sin(yaw) + dz * cos(yaw))!
+        const cosY = Math.cos(f.facingYaw);
+        const sinY = Math.sin(f.facingYaw);
+        let dxRom = 0;
+        let dzRom = 0;
         if (gk === 'rollFwd') {
-          f.x += rFwdX * 2.05;
-          f.z += rFwdZ * 2.05;
+          dxRom = 0;
+          dzRom = 2.05;
         } else if (gk === 'rollBack') {
-          f.x -= rFwdX * 1.08;
-          f.z -= rFwdZ * 1.08;
+          dxRom = 0;
+          dzRom = -1.08;
         } else if (gk === 'rollLeft') {
-          f.x -= rRightX * 1.18;
-          f.z -= rRightZ * 1.18;
+          dxRom = 1.18;
+          dzRom = 0.38;
         } else if (gk === 'rollRight') {
-          f.x += rRightX * 1.19;
-          f.z += rRightZ * 1.19;
+          dxRom = -1.19;
+          dzRom = 0.38;
+        }
+        if (dxRom !== 0 || dzRom !== 0) {
+          const wdx = -dxRom * cosY + dzRom * sinY;
+          const wdz = dxRom * sinY + dzRom * cosY;
+          f.x += wdx;
+          f.z += wdz;
+          // Prevent forward roll from teleporting/swapping through a standing opponent
+          if (gk === 'rollFwd') {
+            const dxO = f.x - opp.x;
+            const dzO = f.z - opp.z;
+            const dO = Math.hypot(dxO, dzO);
+            if (dO < MIN_SEPARATION) {
+              const pushX = dO > 0.001 ? dxO / dO : -sinY;
+              const pushZ = dO > 0.001 ? dzO / dO : -cosY;
+              f.x = opp.x + pushX * MIN_SEPARATION;
+              f.z = opp.z + pushZ * MIN_SEPARATION;
+            }
+          }
+          // Keep rolled fighter inside ring edge when not in Ring Out
+          if (!this.ringOutEnabled) {
+            const lim = this.ringHalfExtent - 0.12;
+            f.x = Math.max(-lim, Math.min(lim, f.x));
+            f.z = Math.max(-lim, Math.min(lim, f.z));
+          }
         }
         f.state = 'idle';
         f.stateFrame = 0;

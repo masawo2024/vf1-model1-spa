@@ -2230,17 +2230,17 @@ class Vf1ViewerApp {
       jeffry: [245, 245, 245],     // col  8: 「I WIN!!」
     };
 
-    // 100% NEC V60 Hardware-Exact Per-Fighter Kiai Voices (V60 @ 0x1a6f3, 0x1a723, 0x1a753, 0x1a783):
+    // 100% NEC V60 Hardware-Exact Per-Fighter Kiai Voices (V60 Rows 0..3 @ 0x1a6f3, 0x1a723, 0x1a753, 0x1a783):
     const KIAI_VOICES_BY_FIGHTER: Record<string, number[]> = {
       akira: [213, 214, 216, 215],     // col 11
       'akira-2p': [213, 214, 216, 215],
       lau: [226, 225, 222, 224],       // col  0
-      jacky: [221, 218, 219],          // col  1
+      jacky: [221, 218, 221, 219],     // col  1 (exact V60 Row 0..3!)
       kage: [247, 249, 255, 254],      // col  2
       wolf: [210, 207, 208, 211],      // col  4
       dural: [],                       // col  5 (Silent in VF1 ROM)
       sarah: [235, 233, 232, 234],     // col  6
-      pai: [227, 230, 231],            // col  7
+      pai: [227, 230, 227, 231],       // col  7 (exact V60 Row 0..3!)
       jeffry: [246, 242, 244, 243],    // col  8
     };
 
@@ -2252,12 +2252,26 @@ class Vf1ViewerApp {
     const RATE_REG3_F6 = 16500;
     const RATE_REG3_F5 = 15750;
 
-    const triggerFighterKiai = (fighterId: string | undefined, gain = 0.72) => {
+    const triggerFighterKiai = (
+      fighterId: string | undefined,
+      gain = 0.72,
+      tier: 'light' | 'medium' | 'heavy' = 'medium'
+    ) => {
       if (!fighterId) return;
       const baseFid = fighterId.replace(/-2p$/, '');
       const pool = KIAI_VOICES_BY_FIGHTER[baseFid];
       if (!pool || pool.length === 0) return;
-      const idx = pool[Math.floor(Math.random() * pool.length)];
+      // Match V60 attack row to strike strength instead of firing heavy screams on light jabs!
+      const idx =
+        tier === 'light'
+          ? pool[1]
+          : tier === 'heavy'
+            ? Math.random() < 0.55
+              ? pool[2]
+              : pool[3]
+            : Math.random() < 0.5
+              ? pool[0]
+              : pool[2];
       triggerChip1(idx, RATE_REG3_F5, gain, 0);
     };
 
@@ -2269,8 +2283,8 @@ class Vf1ViewerApp {
         const sampleIdx = tier === 'light' ? 1 : tier === 'heavy' ? 3 : 2;
         const gain = tier === 'light' ? 0.44 : tier === 'heavy' ? 0.76 : 0.62;
         triggerChip1(sampleIdx, RATE_REG3_00, gain, 0);
-        if (ev.fighterId && Math.random() < (tier === 'heavy' ? 0.65 : 0.45)) {
-          triggerFighterKiai(ev.fighterId, 0.66);
+        if (ev.fighterId && Math.random() < (tier === 'heavy' ? 0.65 : tier === 'medium' ? 0.40 : 0.18)) {
+          triggerFighterKiai(ev.fighterId, tier === 'heavy' ? 0.74 : 0.60, tier);
         }
         break;
       }
