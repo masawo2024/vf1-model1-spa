@@ -3,7 +3,6 @@ import type { FighterRig } from '../model1/fighterAssembler';
 import type { DecodedRomMotion, RomMotionCatalog } from '../model1/motionDecoder';
 import {
   getFighterThrowPair,
-  getRigLimbWorldPos,
   resolveAttackRomClip,
   type FighterActionState,
   type GetupKind,
@@ -291,7 +290,9 @@ export interface CombatRenderFrame {
 
 // Authentic 1993 Virtua Fighter 1 physics tuning (60 Hz fixed timestep)
 const DT = 1 / 60;
-const VF1_GRAVITY = -14.8; // Iconic VF1 floaty jump & juggle arc!
+const VF1_GRAVITY = -14.8; // Jump gravity (tuned to VF1_JUMP_VY = 7.5)
+// Exact V60 0xFE01F9 (40B200 = #3C32675B = 0.0108889 m/frame30² -> * 900 = -9.80001 m/s²) for hit launches/juggles!
+const VF1_V60_GRAVITY = -9.80001;
 const VF1_JUMP_VY = 7.5;
 // Exact V60 ROM-measured walk speed ratios (|rootZDelta| / frames * 30Hz):
 // Previously scaled by 2.2x while playing walk clips at 1.0x -> caused ice-skating/shuffling (摺り足)!
@@ -399,8 +400,8 @@ function getV60JumpKickSpec(fighterId: string) {
 }
 
 // Authentic 1993 VF1 V60 0xFD8E5D 30-bone body collision sphere table (100% exact ROM coordinates & radii = w5 * 4.5m):
-// Checked every tick by V60 0xFFB02B..0xFFB330 -> 0xFFBFE3..0xFFC437 so facing fighters stop at the exact
-// arcade contact distance (e.g. Sarah vs Sarah = 1.12m idle / 1.05m walk_fwd, ~17cm between raised fists)!
+// Verified L/R bone parity against live FighterRig: b3..b7 = R arm (limb 5 = p1), b8..b12 = L arm (limb 6 = p2),
+// b14..b21 = R leg (limb 9 = sarah.fk), b22..b29 = L leg (limb 10 = akira.k / sarah.k).
 const MIN_SEPARATION = 1.05;
 const MIN_SEPARATION_CROUCH = 1.10;
 const V60_FD8E5D_SPHERES: ReadonlyArray<
@@ -409,34 +410,78 @@ const V60_FD8E5D_SPHERES: ReadonlyArray<
   ['torso',     0.24, -0.01, -0.13, 0.124, 'core'], // b0
   ['torso',     0.24, -0.01,  0.13, 0.124, 'core'], // b1
   ['pelvis',    0.03,  0.00, -0.15, 0.128, 'core'], // b2
-  ['shoulderL', 0.00,  0.01, -0.01, 0.080, 'arm'],  // b3
-  ['shoulderL', 0.19,  0.01, -0.01, 0.060, 'arm'],  // b4
-  ['elbowL',    0.02, -0.01,  0.01, 0.080, 'arm'],  // b5
-  ['elbowL',    0.16, -0.01,  0.01, 0.060, 'arm'],  // b6
-  ['wristL',    0.09, -0.01,  0.00, 0.070, 'arm'],  // b7
-  ['shoulderR', 0.00,  0.01,  0.01, 0.080, 'arm'],  // b8
-  ['shoulderR', 0.19,  0.01,  0.01, 0.060, 'arm'],  // b9
-  ['elbowR',    0.02, -0.01, -0.01, 0.080, 'arm'],  // b10
-  ['elbowR',    0.16, -0.01, -0.01, 0.060, 'arm'],  // b11
-  ['wristR',    0.09, -0.01,  0.00, 0.070, 'arm'],  // b12
+  ['shoulderR', 0.00,  0.01, -0.01, 0.080, 'arm'],  // b3
+  ['shoulderR', 0.19,  0.01, -0.01, 0.060, 'arm'],  // b4
+  ['elbowR',    0.02, -0.01,  0.01, 0.080, 'arm'],  // b5
+  ['elbowR',    0.16, -0.01,  0.01, 0.060, 'arm'],  // b6
+  ['wristR',    0.09, -0.01,  0.00, 0.070, 'arm'],  // b7
+  ['shoulderL', 0.00,  0.01,  0.01, 0.080, 'arm'],  // b8
+  ['shoulderL', 0.19,  0.01,  0.01, 0.060, 'arm'],  // b9
+  ['elbowL',    0.02, -0.01, -0.01, 0.080, 'arm'],  // b10
+  ['elbowL',    0.16, -0.01, -0.01, 0.060, 'arm'],  // b11
+  ['wristL',    0.09, -0.01,  0.00, 0.070, 'arm'],  // b12
   ['head',      0.03,  0.01,  0.00, 0.130, 'core'], // b13
-  ['hipL',      0.04, -0.01,  0.00, 0.124, 'leg'],  // b14
-  ['hipL',      0.23, -0.03, -0.01, 0.117, 'leg'],  // b15
-  ['hipL',      0.41, -0.03, -0.01, 0.105, 'leg'],  // b16
-  ['kneeL',     0.06, -0.01, -0.01, 0.115, 'leg'],  // b17
-  ['kneeL',     0.24, -0.01,  0.00, 0.095, 'leg'],  // b18
-  ['kneeL',     0.38, -0.01,  0.00, 0.085, 'leg'],  // b19
-  ['ankleL',    0.00, -0.06,  0.03, 0.080, 'leg'],  // b20
-  ['ankleL',    0.00, -0.08,  0.19, 0.069, 'leg'],  // b21
-  ['hipR',      0.04, -0.01,  0.00, 0.124, 'leg'],  // b22
-  ['hipR',      0.23, -0.03,  0.01, 0.117, 'leg'],  // b23
-  ['hipR',      0.41, -0.03,  0.01, 0.105, 'leg'],  // b24
-  ['kneeR',     0.06, -0.01,  0.01, 0.115, 'leg'],  // b25
-  ['kneeR',     0.24, -0.01,  0.00, 0.095, 'leg'],  // b26
-  ['kneeR',     0.38, -0.01,  0.00, 0.085, 'leg'],  // b27
-  ['ankleR',    0.00, -0.06,  0.03, 0.080, 'leg'],  // b28
-  ['ankleR',    0.00, -0.08,  0.19, 0.069, 'leg'],  // b29
+  ['hipR',      0.04, -0.01,  0.00, 0.124, 'leg'],  // b14
+  ['hipR',      0.23, -0.03, -0.01, 0.117, 'leg'],  // b15
+  ['hipR',      0.41, -0.03, -0.01, 0.105, 'leg'],  // b16
+  ['kneeR',     0.06, -0.01, -0.01, 0.115, 'leg'],  // b17
+  ['kneeR',     0.24, -0.01,  0.00, 0.095, 'leg'],  // b18
+  ['kneeR',     0.38, -0.01,  0.00, 0.085, 'leg'],  // b19
+  ['ankleR',    0.00, -0.06,  0.03, 0.080, 'leg'],  // b20
+  ['ankleR',    0.00, -0.08,  0.19, 0.069, 'leg'],  // b21
+  ['hipL',      0.04, -0.01,  0.00, 0.124, 'leg'],  // b22
+  ['hipL',      0.23, -0.03,  0.01, 0.117, 'leg'],  // b23
+  ['hipL',      0.41, -0.03,  0.01, 0.105, 'leg'],  // b24
+  ['kneeL',     0.06, -0.01,  0.01, 0.115, 'leg'],  // b25
+  ['kneeL',     0.24, -0.01,  0.00, 0.095, 'leg'],  // b26
+  ['kneeL',     0.38, -0.01,  0.00, 0.085, 'leg'],  // b27
+  ['ankleL',    0.00, -0.06,  0.03, 0.080, 'leg'],  // b28
+  ['ankleL',    0.00, -0.08,  0.19, 0.069, 'leg'],  // b29
 ];
+// Exact V60 0xFD933E attack limb index (65C[R19]) -> striking sphere indices (0..29)
+const V60_FD933E_LIMBS: Readonly<Record<number, readonly number[]>> = {
+  0: [],
+  1: [3, 4],
+  2: [8, 9],
+  3: [5, 6],
+  4: [10, 11],
+  5: [7, 5, 6],
+  6: [12, 10, 11],
+  7: [17, 18, 19],
+  8: [25, 26, 27],
+  9: [17, 18, 19, 20, 21],
+  10: [25, 26, 27, 28, 29],
+  11: [20, 21],
+  12: [28, 29],
+  13: [7, 12],
+  14: [14, 15, 16, 17, 18, 19, 20, 21],
+  15: [22, 23, 24, 25, 26, 27, 28, 29],
+  16: [0, 1],
+  17: [2],
+  18: [13],
+  19: [0, 1, 2],
+  20: [0, 1, 13],
+  21: [20, 21, 28, 29],
+  22: [3, 4, 5, 6],
+  23: [8, 9, 10, 11],
+  24: [0, 1, 3, 4, 5, 6],
+  25: [0, 1, 8, 9, 10, 11],
+  26: [3, 4, 5, 6, 7],
+  27: [8, 9, 10, 11, 12],
+  28: [20, 21, 28, 29, 17, 18, 19, 25, 26, 27],
+};
+// Exact V60 0xFFC446 knockback/launch table (indexed by 1713[R19]): [R4_elevation_turns, R15_scale]
+const V60_FFC446_KB: ReadonlyArray<readonly [number, number]> = [
+  [8192,  1.0], // idx=0: 45.0° standard launch/knockdown
+  [12288, 1.5], // idx=1: 67.5° high vertical launcher (short horizontal distance!)
+  [8192,  0.6], // idx=2: 45.0° reduced knockback (e.g. Akira dfP)
+  [9216,  0.8], // idx=3: 50.6° medium launch (e.g. Akira dashP)
+];
+// Exact V60 0xFD8D19 reaction index -> Bank 1 guard-block clip ID (slot 2/3)
+const V60_FD8D19_GUARD_CLIP: Readonly<Record<number, number>> = {
+  1: 170, 3: 166, 5: 176, 6: 173, 7: 170, 8: 172, 9: 188,
+  10: 168, 13: 174, 14: 175, 15: 173, 16: 173, 17: 173, 20: 173, 21: 173, 22: 173,
+};
 const _colPosTmp = new THREE.Vector3();
 const _sPos1 = new Float32Array(90);
 const _sPos2 = new Float32Array(90);
@@ -1267,10 +1312,14 @@ export class Vf1CombatEngine {
         }
       }
 
-      // Apply VF1 floaty gravity (or exact high-leap pounce gravity so apex hits ~2.35m and lands on hitFrame!)
-      const activeGrav = f.state === 'attack' && f.moveId === 'pounce' && f.pounceGravity < 0
-        ? f.pounceGravity
-        : VF1_GRAVITY;
+      // Apply exact V60 0xFE01F9 gravity (-9.80 m/s²) for launched juggles, pounce gravity for high pounces,
+      // and VF1_GRAVITY for jumps!
+      const activeGrav =
+        f.state === 'attack' && f.moveId === 'pounce' && f.pounceGravity < 0
+          ? f.pounceGravity
+          : f.state === 'juggle'
+            ? VF1_V60_GRAVITY
+            : VF1_GRAVITY;
       f.vy += activeGrav * DT;
       // V60 0xFED188 (test1 #3, -36[R25]; bne FED213): ZERO horizontal air drag while airborne!
       f.x += f.vx * DT;
@@ -2999,92 +3048,69 @@ export class Vf1CombatEngine {
     const HURT_PELVIS_R = isGuardHigh ? 0.23 : 0.15;
     let hitConnected = false;
 
-    if (attRig) {
-      // Strictly anatomical bone capsules (elbow->wrist, shoulder->elbow, knee->ankle, hip->knee, pelvis->torso)
-      // — NO inflated cross-body diagonals that cause phantom hits from afar!
-      const pairs: Array<[keyof FighterRig['joints'], keyof FighterRig['joints']]> =
-        att.moveId === 'sigPK' || att.moveId === 'dashP'
-          ? [
-              ['elbowL', 'wristL'],
-              ['elbowR', 'wristR'],
-              ['shoulderL', 'elbowL'],
-              ['shoulderR', 'elbowR'],
-              ['kneeL', 'ankleL'],
-              ['kneeR', 'ankleR'],
-              ['pelvis', 'torso'],
-            ]
-          : att.moveId === 'bp' || att.moveId === 'fp' || att.moveId === 'dfP'
-            ? [
-                ['elbowL', 'wristL'],
-                ['elbowR', 'wristR'],
-                ['shoulderL', 'elbowL'],
-                ['shoulderR', 'elbowR'],
-                ['pelvis', 'torso'],
-              ]
-            : att.moveId === 'fk' ||
-                att.moveId === 'pppk' ||
-                att.moveId === 'pppkLow' ||
-                att.moveId === 'kk' ||
-                att.moveId === 'bk' ||
-                att.moveId === 'dfK' ||
-                att.moveId === 'dashK' ||
-                att.moveId === 'somersault'
-              ? [
-                  ['kneeL', 'ankleL'],
-                  ['kneeR', 'ankleR'],
-                  ['hipL', 'kneeL'],
-                  ['hipR', 'kneeR'],
-                ]
-              : spec.activeLimb === 'wristL' || spec.activeLimb === 'wristR'
-                ? [
-                    ['elbowL', 'wristL'],
-                    ['elbowR', 'wristR'],
-                    ['shoulderL', 'elbowL'],
-                    ['shoulderR', 'elbowR'],
-                  ]
-                : spec.activeLimb === 'ankleL' || spec.activeLimb === 'ankleR'
-                  ? [
-                      ['kneeL', 'ankleL'],
-                      ['kneeR', 'ankleR'],
-                    ]
-                  : [['pelvis', 'torso']];
+    if (attRig && defRig) {
+      // === EXACT 1993 VF1 V60 0xFFAF79 + 0xFFB07E 30-SPHERE HIT DETECTION ===
+      // Test ONLY the move's exact V60 65C[R19] -> FD933E striking bone spheres against the defender's
+      // exact 0xFD8E5D body spheres! Eliminates ALL phantom hits from non-striking arms, planted legs, or torso!
+      const limbSpheres =
+        romMove && romMove.limb > 0 && V60_FD933E_LIMBS[romMove.limb]?.length
+          ? V60_FD933E_LIMBS[romMove.limb]
+          : spec.activeLimb === 'wristR'
+            ? V60_FD933E_LIMBS[5]
+            : spec.activeLimb === 'wristL'
+              ? V60_FD933E_LIMBS[6]
+              : spec.activeLimb === 'ankleR'
+                ? V60_FD933E_LIMBS[9]
+                : spec.activeLimb === 'ankleL'
+                  ? V60_FD933E_LIMBS[10]
+                  : V60_FD933E_LIMBS[16];
 
-      let bestDist = Infinity;
+      // Transform defender's 30 exact 0xFD8E5D hurtbox spheres once
+      for (let j = 0; j < 30; j++) {
+        const [bKey, lx, ly, lz] = V60_FD8E5D_SPHERES[j];
+        _colPosTmp.set(lx, ly, lz).applyMatrix4(defRig.joints[bKey].matrixWorld);
+        _sPos2[j * 3] = _colPosTmp.x;
+        _sPos2[j * 3 + 1] = _colPosTmp.y;
+        _sPos2[j * 3 + 2] = _colPosTmp.z;
+      }
 
-      for (const [bKey, tKey] of pairs) {
-        attRig.joints[bKey].getWorldPosition(_capBase);
-        const limbQuery =
-          tKey === 'wristL' || tKey === 'wristR' || tKey === 'ankleL' || tKey === 'ankleR' || tKey === 'torso'
-            ? tKey
-            : 'torso';
-        if (limbQuery === tKey) {
-          getRigLimbWorldPos(attRig, limbQuery, effReach, att.facingYaw, _capTip);
-        } else {
-          attRig.joints[tKey].getWorldPosition(_capTip);
-          _capTip.x += Math.sin(att.facingYaw) * (effReach * 0.65);
-          _capTip.z += Math.cos(att.facingYaw) * (effReach * 0.65);
+      // On standing guard, include all 30 defender spheres (blocking forearms catch incoming strikes!).
+      // On unguarded defender, test ONLY anatomical body/head/shoulders/pelvis/legs — NEVER the dangling
+      // outstretched forearms/hands (b5..b7, b10..b12) sticking 40cm in front of the chest!
+      const defGuarding = def.state === 'guard_high' || def.state === 'guard_low';
+      const hitPad = defGuarding ? 0.035 : 0.0;
+      let bestClear = Infinity;
+
+      for (let s = 0; s < limbSpheres.length; s++) {
+        const aIdx = limbSpheres[s];
+        const [aKey, alx, aly, alz, rA] = V60_FD8E5D_SPHERES[aIdx];
+        _colPosTmp.set(alx, aly, alz).applyMatrix4(attRig.joints[aKey].matrixWorld);
+        const ax = _colPosTmp.x;
+        const ay = _colPosTmp.y;
+        const az = _colPosTmp.z;
+
+        for (let j = 0; j < 30; j++) {
+          if (!defGuarding && (j === 5 || j === 6 || j === 7 || j === 10 || j === 11 || j === 12)) continue;
+          if (!defGuarding && effHitLevel === 'high' && j >= 14) continue;
+          if (!defGuarding && effHitLevel === 'mid' && (j >= 17 && j <= 21 || j >= 25)) continue;
+          const bx = _sPos2[j * 3];
+          const by = _sPos2[j * 3 + 1];
+          const bz = _sPos2[j * 3 + 2];
+          const rSum = rA + V60_FD8E5D_SPHERES[j][4] + hitPad;
+          const ddx = ax - bx;
+          const ddy = ay - by;
+          const ddz = az - bz;
+          const dSq = ddx * ddx + ddy * ddy + ddz * ddz;
+          if (dSq < rSum * rSum) {
+            const clear = Math.sqrt(dSq) - rSum;
+            if (clear < bestClear) {
+              bestClear = clear;
+              _limbPos.set((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5);
+            }
+            hitConnected = true;
+          }
         }
-
-        const dH = distPtSeg(_hurtHead, _capBase, _capTip);
-        const dT = distPtSeg(_hurtTorso, _capBase, _capTip);
-        const dP = distPtSeg(_hurtPelvis, _capBase, _capTip);
-        const minD = Math.min(dH, dT, dP);
-        if (minD < bestDist) {
-          bestDist = minD;
-          _limbPos.copy(_capTip);
-        }
-
-        const hitH = dH < rHit + HURT_HEAD_R;
-        const hitT = dT < rHit + HURT_TORSO_R;
-        const hitP = dP < rHit + HURT_PELVIS_R;
-        const horizDist = Math.hypot(_capTip.x - def.x, _capTip.z - def.z);
-        const hitLow =
-          effHitLevel === 'low' && def.y < 0.25 && _capTip.y < 0.58 && horizDist < rHit + 0.15;
-        if (hitH || hitT || hitP || hitLow) {
-          hitConnected = true;
-          _limbPos.copy(_capTip);
-          break;
-        }
+        if (hitConnected) break;
       }
     } else {
       const fx = Math.sin(att.facingYaw);
@@ -3126,7 +3152,10 @@ export class Vf1CombatEngine {
       // - Defender takes 0 damage (0xFFB813: R16 = 0), plays exact FD8D19 Bank 1 guard reaction clip (0xE0000 + vid),
       //   enters V60 guard stun R6 = (floor(dmg/3) + 3) * 2 (0xFFB806), and slides backward with exact V60 mass-scaled velocity!
       // - Attacker's normal attack is NEVER halted or reversed — attacker completes their full original ROM animation!
-      const isKickStrike = spec.activeLimb === 'ankleL' || spec.activeLimb === 'ankleR';
+      const isKickStrike = romMove
+        ? romMove.limb !== 5 && romMove.limb !== 6
+        : spec.activeLimb === 'ankleL' || spec.activeLimb === 'ankleR';
+      const romGuardClip = romMove && romMove.reactIdx > 0 ? V60_FD8D19_GUARD_CLIP[romMove.reactIdx] : undefined;
       const guardClipId =
         def.state === 'guard_low'
           ? isKickStrike
@@ -3134,20 +3163,14 @@ export class Vf1CombatEngine {
             : 176
           : effBaseDamage >= 35
             ? 188
-            : effHitLevel === 'high'
-              ? isKickStrike
-                ? 166
-                : 170
-              : 173;
+            : romGuardClip ??
+              (effHitLevel === 'high' ? (isKickStrike ? 166 : 170) : 173);
       const guardAnimFrames = guardClipId === 188 ? 40 : 20;
       def.guardBlockClipId = guardClipId;
       def.guardBlockTotal = guardAnimFrames;
       def.guardBlockFrames = guardAnimFrames;
 
-      // Exact V60 0xFFB550..0xFFB5CA + 0xFFBA78..0xFFBB79 pushback velocity (m/s):
-      //   R15 = sqrt(dmg * 0.0333333) * 30 * 0.01
-      //   r0  = 1.0 + 0.6 * (weight_kg * 0.0166667 - 1.0)
-      //   v30 = sqrt(2.0 * R15 / (60.0 * r0)), v_ms = v30 * 30.0
+      // Exact V60 0xFFB550..0xFFB5CA + 0xFFBA78..0xFFBB79 pushback velocity (m/s)
       const r15 = Math.sqrt(Math.max(1, effBaseDamage) * 0.0333333) * 0.30;
       const wDef = getV60FighterWeight(def.fighterId);
       const r0 = 1.0 + 0.6 * (wDef * 0.0166667 - 1.0);
@@ -3208,9 +3231,10 @@ export class Vf1CombatEngine {
       }
     }
 
-    // Authentic 1993 VF1 flows continuously with ZERO hitstop freeze frames!
-    // V60 0xFFB86B..0xFFB915: exact damage-tier (#18/#19/#20 fist vs #21/#22/#23 kick), custom FDA83F, & Dural metallic!
-    const isKickHit = spec.activeLimb === 'ankleL' || spec.activeLimb === 'ankleR';
+    // Exact V60 0xFFB8B2..0xFFB8C1: limb 5/6 = FIST (#21/#22/#23, Dural #14), all other limbs = NON-FIST (#18/#19/#20, Dural #15)!
+    const isFistHit = romMove
+      ? romMove.limb === 5 || romMove.limb === 6
+      : spec.activeLimb === 'wristL' || spec.activeLimb === 'wristR';
     const defenderIsDural = def.fighterId.startsWith('dural');
     const hitSfxIdx = this.getV60HitSfxIdx(att.fighterId, att.moveId);
     const isHeavyImpact = spec.sfxHeavy || isCounter || dmg >= 20;
@@ -3229,18 +3253,42 @@ export class Vf1CombatEngine {
 
     const hitAudioPayload = {
       damage: dmg,
-      isKick: isKickHit,
+      isKick: !isFistHit,
       defenderIsDural,
       hitSfxIdx,
     };
+
+    // === EXACT 1993 VF1 V60 0xFFB550..0xFFBB7F KNOCKBACK & LAUNCH PHYSICS ===
+    // Replaces ALL non-ROM spec.knockback / spec.launchY / spec.isSweep guesswork!
+    const wDef = getV60FighterWeight(def.fighterId);
+    const r0 = 1.0 + 0.6 * (wDef * 0.0166667 - 1.0);
+    let r15 = Math.sqrt(Math.max(1, dmg) * 0.0333333) * 0.30;
+    const kbEntry = V60_FFC446_KB[romMove?.kbIdx ?? 0] ?? V60_FFC446_KB[0];
+    let r4 = kbEntry[0];
+    let r15Launch = r15 * kbEntry[1];
+    if (att.fighterId.startsWith('akira')) {
+      // V60 0xFFBA21: Akira attacker bonus (+1536 turns, *1.2)
+      r4 += 1536;
+      r15Launch *= 1.2;
+    }
+    if (isCounter) {
+      // V60 0xFFBA46: Counter-hit launch bonus (+3584 turns, *1.2)
+      r4 += 3584;
+      r15Launch *= 1.2;
+    }
+    if (r4 > 13824) r4 = 13824; // V60 0xFFBA68 clamp (75.9°)
+    const vLaunchTotal = Math.sqrt((2.0 * r15Launch) / (60.0 * r0)) * 30.0;
+    const launchRad = (r4 / 65536) * Math.PI * 2;
+    const vLaunchY = vLaunchTotal * Math.sin(launchRad);
+    const vLaunchH = vLaunchTotal * Math.cos(launchRad);
 
     // K.O. check! (During post-KO follow-up, pop the KO'd body up without double-triggering KO/wins!)
     if (isPostKoFollowUp) {
       def.state = 'juggle';
       def.stateFrame = 0;
-      def.vx = pushDirX * Math.min(3.0, Math.max(1.4, spec.knockback * 0.7));
-      def.vz = pushDirZ * Math.min(3.0, Math.max(1.4, spec.knockback * 0.7));
-      def.vy = Math.min(4.2, Math.max(2.6, spec.launchY || 3.0));
+      def.vx = pushDirX * Math.min(2.2, vLaunchH);
+      def.vz = pushDirZ * Math.min(2.2, vLaunchH);
+      def.vy = Math.max(2.2, vLaunchY);
       this.sfxQueue.push({ kind: isHeavyImpact ? 'hitHeavy' : 'hitLight', ...hitAudioPayload });
       return;
     }
@@ -3248,11 +3296,10 @@ export class Vf1CombatEngine {
       this.hitstopFrames = 0;
       def.state = 'juggle';
       def.stateFrame = 0;
-      const koKb = Math.min(4.2, Math.max(2.2, spec.knockback * 0.95));
-      def.vx = pushDirX * koKb;
-      def.vz = pushDirZ * koKb;
-      def.vy = Math.min(5.2, Math.max(3.6, spec.launchY));
-      this.dropHeadgearOnKnockdown(def, pushDirX * 2.4, 4.4, pushDirZ * 2.4);
+      def.vx = pushDirX * vLaunchH;
+      def.vz = pushDirZ * vLaunchH;
+      def.vy = Math.max(2.4, vLaunchY);
+      this.dropHeadgearOnKnockdown(def, pushDirX * 2.0, 3.6, pushDirZ * 2.0);
       if (isCounter) {
         this.sfxQueue.push({ kind: 'hitCounter', ...hitAudioPayload });
       }
@@ -3265,21 +3312,14 @@ export class Vf1CombatEngine {
       ...hitAudioPayload,
     });
 
-    // Apply launch / juggle / sweep / grounded hitstun
-    // For 4-hit combo fighters (Pai/Lau/Sarah/Kage/Dural), p3 is a mid-chain punch into P-P-P-K/↓+K:
-    // keep opponent grounded & in range so the 4th hit connects cleanly!
-    // Likewise for Sarah's →+K-K double kick when the second K is buffered!
-    const isMidChainP3 =
-      att.moveId === 'p3' &&
-      getFighterComboNext(att.fighterId, 'p3', 'k', { down: false, back: false }) !== null;
-    const isMidChainSarahFk = att.moveId === 'fk' && att.bufferedChain === 'kk';
-    const effLaunchY = isMidChainP3 || isMidChainSarahFk ? 0 : spec.launchY;
-    const effKnockback = isMidChainP3 || isMidChainSarahFk ? 1.5 : spec.knockback;
-    const shouldLaunch = effLaunchY > 0 || isAirJuggle || isAntiAir;
+    // V60 0xFFB916..0xFFB93C: Launch/Knockdown triggers ONLY when airborne/juggle, R7 bit 14 (kdE), or dmg >= 30!
+    // Grounded strikes with dmg < 30 & !kdE (e.g. Sarah fk=10, fp=12, p3=10..14, ck=8..12) stay GROUNDED hitstun!
+    const shouldKnockdown =
+      isAirJuggle || isAntiAir || (romMove?.kdE ?? false) || dmg >= 30;
+    const isLowSweepKd = shouldKnockdown && effHitLevel === 'low' && !isAirJuggle && !isAntiAir;
 
-    if (spec.isSweep && !isAirJuggle && !isAntiAir) {
-      // Grounded low sweep knocks opponent directly into ROM B1#26 standing-to-supine fall on Y=0
-      // (ZERO fake airborne float + ZERO phantom mid-air landing bounce!)
+    if (isLowSweepKd) {
+      // Grounded low sweep knockdown (dmg >= 30 or kdE): falls onto Y=0 mat (B1#26) with exact V60 slide
       def.state = 'knockdown';
       def.stateFrame = 0;
       def.postThrowDown = false;
@@ -3287,27 +3327,27 @@ export class Vf1CombatEngine {
       def.downHitTaken = false;
       def.y = 0;
       def.vy = 0;
-      def.vx = pushDirX * Math.min(3.2, effKnockback);
-      def.vz = pushDirZ * Math.min(3.2, effKnockback);
+      def.vx = pushDirX * (vLaunchTotal * 0.55);
+      def.vz = pushDirZ * (vLaunchTotal * 0.55);
       this.dropHeadgearOnKnockdown(def, pushDirX * 1.4, 3.2, pushDirZ * 1.4);
-    } else if (shouldLaunch) {
+    } else if (shouldKnockdown) {
       def.state = 'juggle';
       def.stateFrame = 0;
       def.juggleCount = isAirJuggle ? def.juggleCount + 1 : 1;
-      const launchScale = isAirJuggle ? Math.max(0.55, 1 - def.juggleCount * 0.14) : 1.0;
-      def.vy = Math.max(2.6, effLaunchY > 0 ? effLaunchY : 4.2) * launchScale;
-      const airKb = isAirJuggle ? Math.min(2.2, effKnockback * 0.65) : effKnockback;
-      def.vx = pushDirX * airKb;
-      def.vz = pushDirZ * airKb;
+      def.vy = Math.max(1.8, vLaunchY);
+      def.vx = pushDirX * vLaunchH;
+      def.vz = pushDirZ * vLaunchH;
       if (def.y < 0.08) def.y = 0.08;
     } else {
+      // V60 0xFFB93F..0xFFB96E: Grounded hitstun (R4 = 0, vy = 0, exact mass-scaled slide & stun frames!)
+      const vGround = Math.sqrt((2.0 * r15) / (60.0 * r0)) * 30.0;
       def.state = 'hitstun';
       def.stateFrame = 0;
       // V60 0xFFB952..0xFFB95B: R6 = floor(dmg * 4 / 10) + 2 (FFC49A=2 @ 30Hz -> *2 @ 60Hz)
       def.stunFrames = (Math.floor((dmg * 4) / 10) + 2) * 2;
       def.hitstunLow = effHitLevel === 'low';
-      def.vx = pushDirX * effKnockback;
-      def.vz = pushDirZ * effKnockback;
+      def.vx = pushDirX * vGround;
+      def.vz = pushDirZ * vGround;
     }
   }
 

@@ -829,7 +829,7 @@ class Vf1ViewerApp {
           </div>
 
           <div class="hud-top-right">
-            <div class="hud-build-ts" id="hud-build-ts">v122 · ${__VF1_BUILD_TIME__}</div>
+            <div class="hud-build-ts" id="hud-build-ts">v123 · ${__VF1_BUILD_TIME__}</div>
             <div class="hud-fps" id="hud-fps">-- FPS</div>
             <div id="hud-framems">CPU render: -- ms</div>
             <div id="hud-tris">Tris: -- | Calls: --</div>
@@ -2433,18 +2433,20 @@ class Vf1ViewerApp {
       }
     };
 
-    // Exact V60 0xFFB86B..0xFFB915 Hit Impact Dispatcher:
+    // Exact V60 0xFFB86B..0xFFB915 + 68k 0x0582C Hit Impact Dispatcher:
     //   - Custom FDA83F[hitSfxIdx]: Akira Mouko (#48+#53), Tetsuzanko/Rimon (#50+#53), Somersault (#41+#43)...
-    //   - Normal damage tier: Fist <20:#18, 20..39:#19, >=40:#20 | Kick <20:#21, 20..39:#22, >=40:#23
-    //   - Counter Hit: ALWAYS rings Chip 1 #23 (383ms, 3001Hz metallic "GAKIIN!" ring!)
-    //   - Defender is Dural: layers metallic #14 (kick) / #15 (fist) per 0xFFB8EE/0xFFB903!
+    //   - Normal damage tier:
+    //       Fist (limb 5/6 -> 0xFFBFD7): <20:#21, 20..39:#22, >=40:#23
+    //       Non-fist / Kick / Elbow / Knee (0xFFBFCB): <20:#18, 20..39:#19, >=40:#20
+    //   - Counter Hit: rings Chip 1 #23 (383ms metallic "GAKIIN!" ring!)
+    //   - Defender is Dural (0xFFB903 / 0xFFB8EE): Fist=#14 (#9E0E7F), Non-fist=#15 (#9E0F7F)!
     const triggerV60HitSfx = (isCounter: boolean) => {
       const dmg = ev.damage ?? (ev.kind === 'hitHeavy' ? 24 : 12);
       const isKick = !!ev.isKick;
       const sfxIdx = ev.hitSfxIdx ?? 0;
 
       if (isCounter) {
-        // Authentic 1993 VF1 Counter-Hit metallic "GAKIIN!" (#23 @ 24kHz, 383ms, 3001Hz ring)
+        // Authentic 1993 VF1 Counter-Hit metallic "GAKIIN!" (#23 @ 24kHz, 383ms ring)
         triggerChip1(23, RATE_REG3_00, 1.0, 0);
       } else if (sfxIdx === 1) {
         triggerChip1(48, RATE_REG3_00, 0.96, 0);
@@ -2461,12 +2463,14 @@ class Vf1ViewerApp {
         triggerChip1(20, RATE_REG3_00, 0.96, 0);
       } else {
         const tier = dmg >= 40 ? 2 : dmg >= 20 ? 1 : 0;
-        const sampleIdx = isKick ? 21 + tier : 18 + tier;
+        // Exact V60 0xFFBFD7 (fist -> #21/#22/#23) vs 0xFFBFCB (kick/non-fist -> #18/#19/#20)
+        const sampleIdx = isKick ? 18 + tier : 21 + tier;
         triggerChip1(sampleIdx, RATE_REG3_00, tier >= 1 ? 0.96 : 0.88, 0);
       }
 
       if (ev.defenderIsDural) {
-        triggerChip1(isKick ? 14 : 15, RATE_REG3_00, 0.82, 0);
+        // Exact V60 0xFFB903 (fist -> #9E0E7F = #14) vs 0xFFB8EE (non-fist -> #9E0F7F = #15)
+        triggerChip1(isKick ? 15 : 14, RATE_REG3_00, 0.82, 0);
       }
     };
 
@@ -2493,8 +2497,8 @@ class Vf1ViewerApp {
         triggerV60HitSfx(true);
         break;
       case 'guard':
-        // V60 0xFFB7F3 (#9E077F): authentic Chip 1 crisp guard block (#7 @ native 24kHz)
-        triggerChip1(7, RATE_REG3_00, 0.88, 0);
+        // Exact V60 0xFFB7F3 (#9E077F) -> 68k 0x0582C + 7*4 = 0x05848 -> Chip 1 #8 (209ms, 1854Hz crisp guard block!)
+        triggerChip1(8, RATE_REG3_00, 0.88, 0);
         break;
       case 'throw':
         // Exact V60 0xF7 throw kiai row (e.g. Akira/Pai/Lau/Sarah/Jacky row 0, Wolf row 2, Jeffry normal silent!)
@@ -2513,13 +2517,13 @@ class Vf1ViewerApp {
         }
         break;
       case 'matLand':
-        // V60 FF0CB6..FF0D19: outer floor (y < 0) -> #6 (0x9e067f), Dural -> metallic #29 (0x9e1d7f), else soft mat thud
+        // Exact V60 FF0CB6..FF0D19 -> 68k 0x0582C: outer floor (#9E067F) = Chip 1 #7, Dural (#9E1D7F) = #29, ring mat = #30
         if (ev.isOutside) {
-          triggerChip1(6, RATE_REG3_00, 0.65, 0);
+          triggerChip1(7, RATE_REG3_00, 0.65, 0);
         } else if (ev.fighterId === 'dural') {
           triggerChip1(29, RATE_REG3_00, 0.55, 0);
         } else {
-          triggerChip1(29, RATE_REG3_00, 0.34, 0);
+          triggerChip1(30, RATE_REG3_00, 0.42, 0);
         }
         break;
       case 'ko':
