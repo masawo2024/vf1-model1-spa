@@ -68,6 +68,14 @@ export interface Model1RomSet {
    * Contains all 11 authentic 1993 VF1 2D panoramic tilemap/palette/4bpp-tile stage background packs!
    */
   stageBgRom: Uint8Array | null;
+  /**
+   * Byte-interleaved Model 1 2D UI / HUD / Character Select Tile & Palette ROM (mpr-16084.6 + mpr-16085.7, 1 MB, E00004=0x01).
+   */
+  uiTilesRom: Uint8Array | null;
+  /**
+   * Byte-interleaved Model 1 2D Tilemap & Polygon Color ROM (mpr-16090.12 + mpr-16091.13, 1 MB, E00004=0x31).
+   */
+  tilemapRom: Uint8Array | null;
   /** Authentic 65,536-entry IEEE-754 float32 sin(2*pi*i/65536) LUT from opr14742+14743 */
   tgpSinLut: Float32Array | null;
   /** Raw V60 main CPU ROMs (epr-16080.4 + epr-16081.5) */
@@ -274,13 +282,23 @@ export function loadModel1RomZip(arrayBuffer: ArrayBuffer, archiveName: string):
     }
   }
 
-  // Decode authentic 1-to-1 per-polygon color index stream (mpr-16090.12 + mpr-16091.13)
+  // Decode authentic 1-to-1 per-polygon color index stream + 2D Tilemap ROM (mpr-16090.12 + mpr-16091.13, E00004=0x31)
   let polyColorIndices: Uint16Array | null = null;
+  let tilemapRom: Uint8Array | null = null;
   const cLo = fileMap.get('mpr-16090.12');
   const cHi = fileMap.get('mpr-16091.13');
   if (cLo && cHi) {
     const bi = interleaveBytes16(cLo, cHi);
+    tilemapRom = bi;
     polyColorIndices = new Uint16Array(bi.buffer);
+  }
+
+  // Decode Model 1 2D UI / HUD / Character Select Tile & Palette ROM (mpr-16084.6 + mpr-16085.7, E00004=0x01)
+  let uiTilesRom: Uint8Array | null = null;
+  const uiLo = fileMap.get('mpr-16084.6');
+  const uiHi = fileMap.get('mpr-16085.7');
+  if (uiLo && uiHi) {
+    uiTilesRom = interleaveBytes16(uiLo, uiHi);
   }
 
   // Decode Sega System 24 / Model 1 2D Stage Background ROM (mpr-16086.8 + mpr-16087.9, 1 MB)
@@ -329,6 +347,8 @@ export function loadModel1RomZip(arrayBuffer: ArrayBuffer, archiveName: string):
     motionBank1,
     motionBank2,
     stageBgRom,
+    uiTilesRom,
+    tilemapRom,
     tgpSinLut,
     mainCpuRom,
     detectedRoster,

@@ -69,7 +69,8 @@ export function decodeRomTitleLogoRgba(romSet: Model1RomSet): DecodedTitleLogo |
         const outY = r * 8 + py;
         const outRowBase = (outY * width + c * 8) * 4;
         for (let px = 0; px < 4; px++) {
-          const byte = rom[rowOff + px];
+          // Exact Sega Model 1 16-bit tilegen word byte order: swap adjacent bytes (px ^ 1)
+          const byte = rom[rowOff + (px ^ 1)];
           const hi = (byte >> 4) & 0x0f;
           const lo = byte & 0x0f;
 

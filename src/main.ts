@@ -46,6 +46,16 @@ import { Vf1InputController } from './game/inputController';
 import { formatInputGlyphs, MoveTestController } from './game/moveTester';
 import { Vf1AttractDemoDirector } from './game/attractDemo';
 import { decodeRomTitleLogoDataUrl } from './model1/titleLogoDecoder';
+import {
+  CHAR_SELECT_HEIGHT,
+  CHAR_SELECT_WIDTH,
+  hitTestCharSelectPortrait,
+  V60_1P_WINDOW_RECT,
+  V60_CHAR_SELECT_HEAD_POSE,
+  VF1_CHAR_SELECT_IDS,
+  Vf1RomCharSelectRenderer,
+} from './model1/charSelectDecoder';
+import * as THREE from 'three';
 
 type VPadWidgetId = 'stick' | 'g' | 'p' | 'k';
 
@@ -61,17 +71,6 @@ const VPAD_WIDGET_IDS: VPadWidgetId[] = ['stick', 'g', 'p', 'k'];
 const VPAD_LAYOUT_STORAGE_KEY = 'vf1_vpad_layout_v2';
 const QUALITY_STORAGE_KEY = 'vf1_graphics_quality_v1';
 const FULLSCREEN_ASPECT_STORAGE_KEY = 'vf1_fullscreen_aspect_v1';
-
-const ARCADE_CHAR_ROSTER = [
-  { id: 'akira',  name: 'AKIRA',  fullName: 'AKIRA YUKI',     style: 'BAJIQUAN / 八極拳',    country: 'JAPAN' },
-  { id: 'pai',    name: 'PAI',    fullName: 'PAI CHAN',       style: 'ENSHOUKEN / 燕青拳',   country: 'HONG KONG' },
-  { id: 'lau',    name: 'LAU',    fullName: 'LAU CHAN',       style: 'KOENKEN / 虎燕拳',     country: 'CHINA' },
-  { id: 'wolf',   name: 'WOLF',   fullName: 'WOLF HAWKFIELD', style: 'PRO WRESTLING',       country: 'CANADA' },
-  { id: 'jeffry', name: 'JEFFRY', fullName: 'JEFFRY McWILD',  style: 'PANKRATION',          country: 'AUSTRALIA' },
-  { id: 'kage',   name: 'KAGE',   fullName: 'KAGE-MARU',      style: 'HAGAKURE NINJUTSU',   country: 'JAPAN' },
-  { id: 'sarah',  name: 'SARAH',  fullName: 'SARAH BRYANT',   style: 'MARTIAL ARTS',        country: 'U.S.A.' },
-  { id: 'jacky',  name: 'JACKY',  fullName: 'JACKY BRYANT',   style: 'JEET KUNE DO',        country: 'U.S.A.' },
-] as const;
 
 const ARCADE_STAGE_LADDER = ['jacky', 'jeffry', 'sarah', 'kage', 'pai', 'wolf', 'lau', 'akira', 'dural'] as const;
 const VPAD_X_MIN = 2;
@@ -135,9 +134,15 @@ class Vf1ViewerApp {
   private lastAttractUiKey = '';
   private lastAttractAct = '';
   private romTitleLogoUrl: string | null = null;
+  private charSelectRenderer: Vf1RomCharSelectRenderer | null = null;
   private charSelectActive = false;
   private charSelectIdx = 0;
+  private charSelectTimerFrames = 20 * 60;
+  private charSelectConfirmed = false;
+  private charSelectConfirmFrames = 0;
+  private charSelectLastDrawnKey = '';
   private charSelectPadCooldown = 0;
+  private readonly tmpHeadPos = new THREE.Vector3();
   private arcadeModeActive = false;
   private arcadeStageIdx = 0;
   private arcadeAdvanceTimer = 0;
@@ -146,8 +151,8 @@ class Vf1ViewerApp {
   private lastInputHudKey = '';
   private wasAutoTesting = false;
 
-  // Playable 1v1 state (Milestone 3)
-  private isPlayMode = true;
+  // Playable 1v1 state (Milestone 3) — MUST start false until ROM is loaded & enterPlayMode runs!
+  private isPlayMode = false;
   private romCachedInBrowser = false;
   private cpuDifficulty: CpuDifficulty = 'normal';
   private p1CpuEnabled = false;
@@ -765,19 +770,10 @@ class Vf1ViewerApp {
                   <span class="attract-press-start">PRESS START / TAP TO PLAY</span>
                 </div>
               </div>
-              <!-- 1993 VF1 Arcade Character Select Overlay -->
+              <!-- 1:1 1993 VF1 ROM Character Select Overlay (496x384 live decoded from ROM + live 3D ROM Head!) -->
               <div id="char-select-overlay" class="char-select-overlay">
-                <div class="cs-header">
-                  <div class="cs-title">SELECT YOUR FIGHTER</div>
-                  <div class="cs-sub">ARCADE MODE · STAGE 1–8 + FINAL BOSS DURAL</div>
-                </div>
-                <div id="cs-bio" class="cs-bio">
-                  <div id="cs-bio-name" class="cs-bio-name">AKIRA YUKI</div>
-                  <div id="cs-bio-meta" class="cs-bio-meta">BAJIQUAN / 八極拳 · JAPAN</div>
-                </div>
-                <div id="cs-grid" class="cs-grid"></div>
-                <div class="cs-actions">
-                  <button type="button" id="btn-cs-start" class="btn amber cs-start-btn">▶ FIGHT! (START)</button>
+                <div id="cs-rom-stage" class="cs-rom-stage">
+                  <canvas id="cs-fg-canvas" class="cs-fg-canvas" width="496" height="384"></canvas>
                 </div>
               </div>
               <!-- Live Lever & Button Input Monitor (Auto & Manual Verification) -->
@@ -875,7 +871,7 @@ class Vf1ViewerApp {
           </div>
 
           <div class="hud-top-right">
-            <div class="hud-build-ts" id="hud-build-ts">v125 · ${__VF1_BUILD_TIME__}</div>
+            <div class="hud-build-ts" id="hud-build-ts">v126 · ${__VF1_BUILD_TIME__}</div>
             <div class="hud-fps" id="hud-fps">-- FPS</div>
             <div id="hud-framems">CPU render: -- ms</div>
             <div id="hud-tris">Tris: -- | Calls: --</div>
@@ -963,26 +959,6 @@ class Vf1ViewerApp {
       btn.addEventListener('click', () => this.applyPreset(preset));
       presetGrid.appendChild(btn);
     }
-
-    // Build 1993 VF1 Character Select grid (8 authentic playable fighters)
-    const csGrid = this.el('cs-grid');
-    ARCADE_CHAR_ROSTER.forEach((ch, idx) => {
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = 'cs-card';
-      card.dataset.csIdx = String(idx);
-      card.innerHTML = `<span class="cs-card-num">${idx + 1}</span><span class="cs-card-name">${ch.name}</span><span class="cs-card-country">${ch.country}</span>`;
-      card.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (!this.charSelectActive) return;
-        if (this.charSelectIdx === idx) {
-          this.confirmCharSelect();
-        } else {
-          this.selectCharCursor(idx);
-        }
-      });
-      csGrid.appendChild(card);
-    });
 
     // Load Full-Screen aspect toggle (default OFF -> authentic 4:3 pinned at top on narrow/portrait screens!)
     try {
@@ -1077,9 +1053,22 @@ class Vf1ViewerApp {
         });
       }
     });
-    this.el('btn-cs-start').addEventListener('click', (e) => {
+    this.el('cs-fg-canvas').addEventListener('pointerdown', (e) => {
       e.stopPropagation();
-      if (this.charSelectActive) {
+      if (!this.charSelectActive || this.charSelectConfirmed) return;
+      const canvas = this.el<HTMLCanvasElement>('cs-fg-canvas');
+      const rect = canvas.getBoundingClientRect();
+      const nx = (e.clientX - rect.left) / Math.max(1, rect.width);
+      const ny = (e.clientY - rect.top) / Math.max(1, rect.height);
+      const hitIdx = hitTestCharSelectPortrait(nx, ny);
+      if (hitIdx >= 0) {
+        if (hitIdx === this.charSelectIdx) {
+          this.confirmCharSelect();
+        } else {
+          this.selectCharCursor(hitIdx);
+        }
+      } else if (ny < 0.72) {
+        // Tapping the 1P portrait window / profile confirms the highlighted fighter!
         this.confirmCharSelect();
       }
     });
@@ -1102,19 +1091,13 @@ class Vf1ViewerApp {
         void this.audio.unlock().then(() => this.openCharSelectFromAttract());
         return;
       }
-      if (this.charSelectActive && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (this.charSelectActive && !this.charSelectConfirmed && !e.metaKey && !e.ctrlKey && !e.altKey) {
         if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
           e.preventDefault();
-          this.selectCharCursor((this.charSelectIdx + 1) % ARCADE_CHAR_ROSTER.length);
+          this.selectCharCursor((this.charSelectIdx + 1) % VF1_CHAR_SELECT_IDS.length);
         } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
           e.preventDefault();
-          this.selectCharCursor((this.charSelectIdx + ARCADE_CHAR_ROSTER.length - 1) % ARCADE_CHAR_ROSTER.length);
-        } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
-          e.preventDefault();
-          this.selectCharCursor((this.charSelectIdx + 4) % ARCADE_CHAR_ROSTER.length);
-        } else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
-          e.preventDefault();
-          this.selectCharCursor((this.charSelectIdx + 4) % ARCADE_CHAR_ROSTER.length);
+          this.selectCharCursor((this.charSelectIdx + VF1_CHAR_SELECT_IDS.length - 1) % VF1_CHAR_SELECT_IDS.length);
         } else if (e.key === 'Enter' || e.key === ' ' || e.key === 'j' || e.key === 'J' || e.key === 'k' || e.key === 'K') {
           e.preventDefault();
           this.confirmCharSelect();
@@ -1459,11 +1442,43 @@ class Vf1ViewerApp {
       // Always poll connected Xbox / Android / iOS gamepads for system buttons (Start=Pause/Rematch, Any=Exit Demo/Audio Unlock)
       this.input.pollGamepadSystem();
 
-      // === 1993 VF1 CHARACTER SELECT SCREEN ===
+      // === 1:1 1993 VF1 ROM CHARACTER SELECT SCREEN (0xFCE3AE..0xFCEFFF) ===
       if (this.charSelectActive) {
-        this.pollCharSelectGamepad();
-        this.combat.p1.state = 'idle';
+        if (!this.charSelectConfirmed) {
+          this.pollCharSelectGamepad();
+          if (this.charSelectTimerFrames > 0) {
+            this.charSelectTimerFrames--;
+          } else {
+            this.confirmCharSelect();
+          }
+        } else {
+          this.charSelectConfirmFrames++;
+          if (this.charSelectConfirmFrames >= 45) {
+            this.finishCharSelectIntoArcade();
+            return null;
+          }
+        }
+        const timerSec = Math.ceil(this.charSelectTimerFrames / 60);
+        this.drawCharSelectRomCanvas(timerSec);
+        this.syncCharSelectHeadWindowOffset();
+
+        // Keep 3D ROM Head framed inside the exact 1P window cutout (0xFD278B)
+        this.combat.p1.state = this.charSelectConfirmed ? 'victory' : 'idle';
         this.combat.p1.stateFrame++;
+        const rigs = this.viewer.getRigs();
+        let headX = 0;
+        let headY = 1.56;
+        let headZ = 0;
+        if (rigs.p1) {
+          rigs.p1.root.updateMatrixWorld(true);
+          rigs.p1.joints.head.getWorldPosition(this.tmpHeadPos);
+          headX = this.tmpHeadPos.x;
+          headY = this.tmpHeadPos.y;
+          headZ = this.tmpHeadPos.z;
+        }
+        const hp = V60_CHAR_SELECT_HEAD_POSE[this.charSelectIdx] ?? V60_CHAR_SELECT_HEAD_POSE[0];
+        const dist = hp.z * 0.92;
+        const yaw = hp.yawOffset;
         return {
           p1: this.combat.p1,
           p2: this.combat.p2,
@@ -1471,10 +1486,14 @@ class Vf1ViewerApp {
           cameraShake: 0,
           hideP2: true,
           customCamera: {
-            pos: [0.35, 1.32, 2.75],
-            look: [0.0, 1.02, 0.0],
-            fov: 40,
-            hardCut: false,
+            pos: [
+              headX + Math.sin(yaw) * dist,
+              headY + 0.02,
+              headZ + Math.cos(yaw) * dist,
+            ],
+            look: [headX, headY - 0.02, headZ],
+            fov: 38,
+            hardCut: true,
           },
         };
       }
@@ -2055,12 +2074,13 @@ class Vf1ViewerApp {
       bankSel.appendChild(opt);
     }
 
-    // Decode authentic 496x384 1993 VF1 Title Logo at runtime strictly from loaded ROM (zero embedded assets!)
+    // Decode authentic 496x384 1993 VF1 Title Logo & Character Select 2D Tilegen at runtime from loaded ROM!
     this.romTitleLogoUrl = decodeRomTitleLogoDataUrl(romSet);
     const logoImg = document.getElementById('attract-rom-logo-img') as HTMLImageElement | null;
     if (logoImg && this.romTitleLogoUrl) {
       logoImg.src = this.romTitleLogoUrl;
     }
+    this.charSelectRenderer = Vf1RomCharSelectRenderer.create(romSet);
 
     this.populateRomInspector();
     this.rebuildObjectList();
@@ -2169,7 +2189,10 @@ class Vf1ViewerApp {
     this.el('viewport-wrap').classList.toggle('portrait-43', usePortrait43);
     this.el('app-layout').classList.toggle('portrait-43', usePortrait43);
     this.viewer.triggerResize();
-    requestAnimationFrame(() => this.viewer.triggerResize());
+    requestAnimationFrame(() => {
+      this.viewer.triggerResize();
+      if (this.charSelectActive) this.syncCharSelectHeadWindowOffset();
+    });
   }
 
   private updateArcadeDebugButtonLabel(): void {
@@ -2223,9 +2246,11 @@ class Vf1ViewerApp {
   private startAttractDemo(): void {
     if (!this.romSet || !this.catalog) return;
     this.charSelectActive = false;
+    this.charSelectConfirmed = false;
     this.arcadeModeActive = false;
+    this.viewer.setCharSelectView(false);
     this.el('char-select-overlay').classList.remove('visible');
-    if (!this.isPlayMode) {
+    if (!this.isPlayMode || !this.viewer.getRigs().p1) {
       this.enterPlayMode(false);
     }
     this.moveTester.stopAuto();
@@ -2234,10 +2259,19 @@ class Vf1ViewerApp {
     this.attractDemo.start();
     this.lastAttractUiKey = '';
     this.lastAttractAct = 'v60_opening';
-    this.el('viewport-wrap').classList.add('attract-mode');
+    this.el('viewport-wrap').classList.add('playing', 'attract-mode');
     this.el('viewport-wrap').classList.remove('char-select-mode');
     this.el('attract-overlay').classList.add('visible');
     this.el('sidebar').classList.remove('open');
+    // Immediately load Cut 0 (Sarah vs Kage) and guarantee viewer.sceneMode === 'play' so frame 0 renders!
+    this.loadAttractScene({
+      p1Id: 'sarah',
+      p2Id: 'kage',
+      stageRingId: 'jacky',
+      hideP2: false,
+      startDemoBout: false,
+    });
+    this.viewer.setPlayMode(true);
     this.updateArcadeDebugButtonLabel();
     this.startOpeningAttractBgm();
     this.updateAudioPillUi();
@@ -2249,8 +2283,13 @@ class Vf1ViewerApp {
     this.combat.p1.directRomMotion = undefined;
     this.combat.p2.directRomMotion = undefined;
     this.charSelectActive = true;
+    this.charSelectConfirmed = false;
+    this.charSelectConfirmFrames = 0;
+    this.charSelectTimerFrames = 20 * 60;
+    this.charSelectLastDrawnKey = '';
     this.arcadeModeActive = false;
     this.charSelectPadCooldown = 14;
+    this.isPlayMode = true;
     this.el('attract-overlay').classList.remove('visible');
     this.el('attract-full-logo').classList.remove('visible');
     this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo');
@@ -2267,33 +2306,72 @@ class Vf1ViewerApp {
         if (selTrack) this.bgm.playTrack(selTrack.slotId, ctx);
       }
     }
-    this.selectCharCursor(this.charSelectIdx);
+    this.selectCharCursor(this.charSelectIdx, false);
+    this.drawCharSelectRomCanvas(20);
+    requestAnimationFrame(() => this.syncCharSelectHeadWindowOffset());
   }
 
-  private selectCharCursor(idx: number): void {
-    this.charSelectIdx = ((idx % ARCADE_CHAR_ROSTER.length) + ARCADE_CHAR_ROSTER.length) % ARCADE_CHAR_ROSTER.length;
-    const ch = ARCADE_CHAR_ROSTER[this.charSelectIdx];
-    this.el('cs-bio-name').textContent = ch.fullName;
-    this.el('cs-bio-meta').textContent = `${ch.style} · ${ch.country}`;
-    document.querySelectorAll<HTMLButtonElement>('#cs-grid .cs-card').forEach((card, i) => {
-      card.classList.toggle('selected', i === this.charSelectIdx);
-    });
-    // Live 3D fighter preview in the arena behind Character Select!
+  private drawCharSelectRomCanvas(timerSec: number): void {
+    if (!this.charSelectRenderer) return;
+    const key = `${this.charSelectIdx}|${timerSec}|${this.charSelectConfirmed ? 1 : 0}`;
+    if (key === this.charSelectLastDrawnKey) return;
+    this.charSelectLastDrawnKey = key;
+    const canvas = document.getElementById('cs-fg-canvas') as HTMLCanvasElement | null;
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return;
+    const rgba = this.charSelectRenderer.renderForeground(
+      this.charSelectIdx,
+      timerSec,
+      this.charSelectConfirmed
+    );
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba), CHAR_SELECT_WIDTH, CHAR_SELECT_HEIGHT), 0, 0);
+  }
+
+  private syncCharSelectHeadWindowOffset(): void {
+    if (!this.charSelectActive) return;
+    const vp = this.el('viewport');
+    const fg = this.el('cs-fg-canvas');
+    const vpRect = vp.getBoundingClientRect();
+    const fgRect = fg.getBoundingClientRect();
+    if (vpRect.width < 10 || fgRect.width < 10) return;
+    // Center of exact V60 1P window cutout (x=24..216, y=48..248 in 496x384)
+    const winCx = fgRect.left + fgRect.width * ((V60_1P_WINDOW_RECT.x + V60_1P_WINDOW_RECT.w * 0.5) / CHAR_SELECT_WIDTH);
+    const winCy = fgRect.top + fgRect.height * ((V60_1P_WINDOW_RECT.y + V60_1P_WINDOW_RECT.h * 0.5) / CHAR_SELECT_HEIGHT);
+    const vpCx = vpRect.left + vpRect.width * 0.5;
+    const vpCy = vpRect.top + vpRect.height * 0.5;
+    const offsetX = vpCx - winCx;
+    const offsetY = vpCy - winCy;
+    this.viewer.setCharSelectView(
+      true,
+      this.charSelectRenderer?.skyRgba,
+      this.charSelectRenderer?.skyWidth ?? 512,
+      this.charSelectRenderer?.skyHeight ?? 224,
+      [offsetX, offsetY]
+    );
+  }
+
+  private selectCharCursor(idx: number, playTick = true): void {
+    const n = VF1_CHAR_SELECT_IDS.length;
+    this.charSelectIdx = ((idx % n) + n) % n;
+    const fid = VF1_CHAR_SELECT_IDS[this.charSelectIdx];
+    this.charSelectLastDrawnKey = '';
+    if (playTick) {
+      this.playCombatSfx({ kind: 'whoosh', fighterId: fid, whooshTier: 'light' });
+    }
+    // Live 3D ROM Head preview inside the exact 1P window cutout (zero stage overhead!)
     if (this.romSet && this.catalog) {
-      const p1Def = VF1_FIGHTER_BLOCKS.find((f) => f.id === ch.id) ?? VF1_FIGHTER_BLOCKS[0];
-      const p2Def = VF1_FIGHTER_BLOCKS.find((f) => f.id === 'dural') ?? VF1_FIGHTER_BLOCKS[8];
-      const ringSpec = STAGE_RINGS.find((r) => r.id === ch.id) ?? STAGE_RINGS[0];
+      const p1Def = VF1_FIGHTER_BLOCKS.find((f) => f.id === fid) ?? VF1_FIGHTER_BLOCKS[0];
       this.viewer.displayFighterArena(
         this.romSet,
         this.catalog,
         p1Def,
         this.getPalette(p1Def.defaultPaletteId),
-        p2Def,
-        this.getPalette(p2Def.defaultPaletteId),
-        ringSpec.ringIds,
+        null,
+        this.getPalette(p1Def.defaultPaletteId),
+        null,
         this.getPalette('vf1-arcade'),
         false,
-        ringSpec.id
+        'none'
       );
       this.viewer.setPlayMode(true);
       this.combat.p1.fighterId = p1Def.id;
@@ -2303,6 +2381,7 @@ class Vf1ViewerApp {
       this.combat.p1.facingYaw = 0;
       this.combat.p1.state = 'idle';
       this.combat.p1.stateFrame = 0;
+      this.syncCharSelectHeadWindowOffset();
     }
   }
 
@@ -2317,11 +2396,8 @@ class Vf1ViewerApp {
       const gp = pads[i];
       if (!gp || !gp.connected) continue;
       const ax = gp.axes[0] ?? 0;
-      const ay = gp.axes[1] ?? 0;
       const right = ax > 0.5 || gp.buttons[15]?.pressed;
       const left = ax < -0.5 || gp.buttons[14]?.pressed;
-      const down = ay > 0.5 || gp.buttons[13]?.pressed;
-      const up = ay < -0.5 || gp.buttons[12]?.pressed;
       const ok = gp.buttons[0]?.pressed || gp.buttons[2]?.pressed || gp.buttons[9]?.pressed;
       if (ok) {
         this.charSelectPadCooldown = 20;
@@ -2338,20 +2414,27 @@ class Vf1ViewerApp {
         this.selectCharCursor(this.charSelectIdx - 1);
         return;
       }
-      if (down || up) {
-        this.charSelectPadCooldown = 12;
-        this.selectCharCursor(this.charSelectIdx + 4);
-        return;
-      }
     }
   }
 
   private confirmCharSelect(): void {
-    const ch = ARCADE_CHAR_ROSTER[this.charSelectIdx];
+    if (this.charSelectConfirmed) return;
+    this.charSelectConfirmed = true;
+    this.charSelectConfirmFrames = 0;
+    this.charSelectLastDrawnKey = '';
+    const fid = VF1_CHAR_SELECT_IDS[this.charSelectIdx];
+    this.playCombatSfx({ kind: 'roundGo', fighterId: fid });
+    this.drawCharSelectRomCanvas(Math.ceil(this.charSelectTimerFrames / 60));
+  }
+
+  private finishCharSelectIntoArcade(): void {
+    const fid = VF1_CHAR_SELECT_IDS[this.charSelectIdx];
     this.charSelectActive = false;
+    this.charSelectConfirmed = false;
+    this.viewer.setCharSelectView(false);
     this.el('char-select-overlay').classList.remove('visible');
     this.el('viewport-wrap').classList.remove('char-select-mode');
-    this.startArcadeMode(ch.id);
+    this.startArcadeMode(fid);
   }
 
   private startArcadeMode(playerFighterId: string): void {
@@ -2395,7 +2478,9 @@ class Vf1ViewerApp {
   private enterDebugMode(): void {
     this.attractDemo.stop();
     this.charSelectActive = false;
+    this.charSelectConfirmed = false;
     this.arcadeModeActive = false;
+    this.viewer.setCharSelectView(false);
     this.combat.p1.directRomMotion = undefined;
     this.combat.p2.directRomMotion = undefined;
     this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'char-select-mode');
@@ -2482,7 +2567,9 @@ class Vf1ViewerApp {
     if (this.attractDemo.active || this.charSelectActive || this.arcadeModeActive) {
       this.attractDemo.stop();
       this.charSelectActive = false;
+      this.charSelectConfirmed = false;
       this.arcadeModeActive = false;
+      this.viewer.setCharSelectView(false);
       this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'char-select-mode');
       this.el('attract-overlay').classList.remove('visible');
       this.el('attract-full-logo').classList.remove('visible');

@@ -161,6 +161,9 @@ export class Model1Viewer {
   private camAxisSide = 1;
   private stageVerticalOffsetPct = 0;
   private currentStageThemeId: ArcadeStageThemeId = 'akira';
+  private charSelectMode = false;
+  private charSelectOffsetPx: [number, number] = [0, 0];
+  private charSelectSkyTex: THREE.DataTexture | null = null;
   private wasIntroCam = false;
   private wasReplay = false;
   private wasVictoryCam = false;
@@ -814,6 +817,46 @@ export class Model1Viewer {
     this.shadowMaterial.uniforms.uDualPlane.value = scaleXZ > 0 ? 1.0 : 0.0;
   }
 
+  public setCharSelectView(
+    active: boolean,
+    skyRgba?: Uint8ClampedArray,
+    skyW = 512,
+    skyH = 224,
+    offsetPx: [number, number] = [0, 0]
+  ): void {
+    this.charSelectMode = active;
+    this.charSelectOffsetPx = [offsetPx[0], offsetPx[1]];
+    if (active) {
+      if (skyRgba && !this.charSelectSkyTex) {
+        const tex = new THREE.DataTexture(skyRgba, skyW, skyH, THREE.RGBAFormat);
+        tex.flipY = true;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.magFilter = THREE.NearestFilter;
+        tex.minFilter = THREE.LinearFilter;
+        tex.repeat.set(192 / skyW, 1);
+        tex.needsUpdate = true;
+        this.charSelectSkyTex = tex;
+      }
+      if (this.charSelectSkyTex) {
+        this.scene.background = this.charSelectSkyTex;
+      }
+      this.gridHelper.visible = false;
+      if (this.stageRingHolder) this.stageRingHolder.visible = false;
+    } else {
+      this.scene.background = null;
+      if (this.stageRingHolder) this.stageRingHolder.visible = true;
+    }
+    this.applyCameraViewOffset();
+  }
+
+  public updateCharSelectOffset(offsetPx: [number, number]): void {
+    this.charSelectOffsetPx = [offsetPx[0], offsetPx[1]];
+    if (this.charSelectMode) {
+      this.applyCameraViewOffset();
+    }
+  }
+
   public setStageVerticalOffset(pct: number): void {
     const clamped = Math.max(-30, Math.min(35, Math.round(pct)));
     this.stageVerticalOffsetPct = clamped;
@@ -827,7 +870,10 @@ export class Model1Viewer {
   private applyCameraViewOffset(): void {
     const w = Math.max(1, this.container.clientWidth);
     const h = Math.max(1, this.container.clientHeight);
-    if (Math.abs(this.stageVerticalOffsetPct) < 0.25) {
+    if (this.charSelectMode) {
+      const [ox, oy] = this.charSelectOffsetPx;
+      this.camera.setViewOffset(w, h, Math.round(ox), Math.round(oy), w, h);
+    } else if (Math.abs(this.stageVerticalOffsetPct) < 0.25) {
       this.camera.clearViewOffset();
     } else {
       const yShift = Math.round((this.stageVerticalOffsetPct / 100) * h);
@@ -920,8 +966,14 @@ export class Model1Viewer {
               this.syncHeadProp(this.p2Rig, p2, dtSec);
             }
           }
-          const usePlanar = this.options.showShadow && this.options.qualityPreset !== 'low';
-          const showDisc = this.options.showShadow && this.options.qualityPreset === 'low';
+          const usePlanar =
+            !this.charSelectMode && this.options.showShadow && this.options.qualityPreset !== 'low';
+          const showDisc =
+            !this.charSelectMode && this.options.showShadow && this.options.qualityPreset === 'low';
+          if (this.charSelectMode && this.charSelectSkyTex) {
+            // Exact V60 0xFCE5F8 (add.h #2, 70A006): smooth horizontal cloud scroll behind 1P 3D head
+            this.charSelectSkyTex.offset.x = (this.charSelectSkyTex.offset.x + dtSec * (60 / 512)) % 1;
+          }
           if (this.p1Rig) {
             // Unified dual-plane Sega Model 1 planar shadow automatically casts deck vertices onto +0.014m
             // and outside/falling vertices flush onto the outer arena ground (-0.501m) with zero floating!
