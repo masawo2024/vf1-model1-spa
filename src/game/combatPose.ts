@@ -838,9 +838,9 @@ function selectRomClip(
                     : 18; // akira, pai, sarah, jacky
           const clampedLand = Math.min(clip.frameCount - 1, landFrame30);
           if ((f.pounceLandedAtFrame ?? 0) === 0 && (f.y ?? 0) > 0.02) {
-            const flightLen = Math.max(1, f.pounceHitFrame60 || 72);
-            const t = Math.min(1, f.moveFrame / flightLen);
-            frameFloat = t * Math.max(0, clampedLand - 1);
+            // Play at FULL 1:1 native 30Hz speed (0.5 ROM frames per 60Hz tick — NO slow motion!),
+            // holding the diving frame (66F - 1) until actual ground contact!
+            frameFloat = Math.min(Math.max(0, clampedLand - 1), f.moveFrame * 0.5);
           } else {
             const postLand = Math.max(0, f.moveFrame - (f.pounceLandedAtFrame || f.moveFrame));
             frameFloat = Math.min(clip.frameCount - 1, clampedLand + postLand * 0.5);
