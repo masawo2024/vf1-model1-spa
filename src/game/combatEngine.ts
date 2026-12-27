@@ -1100,8 +1100,9 @@ export class Vf1CombatEngine {
     if (f.state === 'knockdown') {
       f.x += f.vx * DT;
       f.z += f.vz * DT;
-      f.vx *= 0.82;
-      f.vz *= 0.82;
+      // 0.82/frame @ 60Hz killed the slide in ~5f (only ~0.27m!). 0.92/frame lets knocked-down fighters slide naturally.
+      f.vx *= 0.92;
+      f.vz *= 0.92;
       // Physical vertical mat bounce when hit by a down attack (preserves knockdown state & downHitTaken!)
       if (f.y > 0 || f.vy > 0) {
         f.vy += VF1_GRAVITY * DT;
