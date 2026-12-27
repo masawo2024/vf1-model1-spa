@@ -819,57 +819,13 @@ function selectRomClip(
       }
 
       clip = clip ?? getMotion(catalog, tbl.p1) ?? b1.get(VF1_BANK1_MOTIONS.p1);
-      // Play authentic Sega AM2 attack, combo & down-attack clips at 1:1 NATIVE 30Hz speed (0.5 ROM frames per 60Hz tick).
-      // For high-leap pounce (V60 278[R17]): NEVER advance past the exact ROM landing frame 66F while still airborne!
-      // Exact V60 sec[2] 66F landing frames @ 30Hz (extracted from epr-16080.4 + epr-16081.5 @ 0xFF5F6F):
-      let frameFloat = 0;
-      if (clip) {
-        if (moveId === 'pounce' && f.pounceIsHigh) {
-          const baseId = (f.fighterId ?? '').replace(/-2p$/, '');
-          // Exact ROM Bank 2 rY apex frame (airborne soaring pose) and V60 sec[2] 66F landing frame @ 30Hz:
-          const apexFrame30 =
-            baseId === 'akira'
-              ? 5
-              : baseId === 'pai' || baseId === 'jeffry'
-                ? 6
-                : baseId === 'wolf' || baseId === 'sarah' || baseId === 'jacky'
-                  ? 10
-                  : baseId === 'lau'
-                    ? 11
-                    : baseId === 'dural'
-                      ? 16
-                      : 18; // kage
-          const landFrame30 =
-            baseId === 'kage' || baseId === 'dural'
-              ? 24
-              : baseId === 'lau'
-                ? 11
-                : baseId === 'jeffry'
-                  ? 15
-                  : baseId === 'wolf'
-                    ? 17
-                    : 18; // akira, pai, sarah, jacky
-          const clampedApex = Math.min(clip.frameCount - 1, apexFrame30);
-          const clampedLand = Math.min(clip.frameCount - 1, landFrame30);
-          if ((f.pounceLandedAtFrame ?? 0) === 0 && (f.y ?? 0) > 0.02) {
-            // Play at FULL 1:1 native 30Hz speed (ZERO slow-mo!).
-            // While still high above the mat (y > 0.45m), hold the true ROM rY apex pose (NOT the landing crouch!).
-            const rawF = f.moveFrame * 0.5;
-            if ((f.y ?? 0) > 0.45) {
-              frameFloat = Math.min(clampedApex, rawF);
-            } else {
-              frameFloat = Math.min(Math.max(0, clampedLand - 1), rawF);
-            }
-          } else {
-            const postLand = Math.max(0, f.moveFrame - (f.pounceLandedAtFrame || f.moveFrame));
-            frameFloat = Math.min(clip.frameCount - 1, clampedLand + postLand * 0.5);
-          }
-        } else if (spec.isAir) {
-          frameFloat = Math.min(1, f.moveFrame / totalSimFrames) * (clip.frameCount - 1);
-        } else {
-          frameFloat = Math.min(clip.frameCount - 1, f.moveFrame * 0.5);
-        }
-      }
+      // Play authentic Sega AM2 attack, combo & down-attack clips at 1:1 NATIVE 30Hz speed (0.5 ROM frames per 60Hz tick)
+      // with ZERO custom frame holds, slow-motion, or artificial height clamps!
+      const frameFloat = clip
+        ? spec.isAir
+          ? Math.min(1, f.moveFrame / totalSimFrames) * (clip.frameCount - 1)
+          : Math.min(clip.frameCount - 1, f.moveFrame * 0.5)
+        : 0;
       return {
         clip,
         frameFloat,
