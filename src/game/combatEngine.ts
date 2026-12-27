@@ -1021,9 +1021,10 @@ export class Vf1CombatEngine {
         ? f.pounceGravity
         : VF1_GRAVITY;
       f.vy += activeGrav * DT;
+      // Authentic VF1 airborne horizontal momentum (previously 0.968 threw away 62% of knockback in mid-air!)
       if (f.state === 'juggle') {
-        f.vx *= 0.968;
-        f.vz *= 0.968;
+        f.vx *= 0.988;
+        f.vz *= 0.988;
       }
       f.x += f.vx * DT;
       f.y += f.vy * DT;
@@ -1049,8 +1050,9 @@ export class Vf1CombatEngine {
           f.airLandBounce = true;
           // Knockdown drops Pai's hat (#210/#368) and Kage's headband (#107/#337) cleanly upon hitting the floor!
           this.dropHeadgearOnKnockdown(f, f.vx * 0.45, 3.4, f.vz * 0.45);
-          f.vx *= 0.35;
-          f.vz *= 0.35;
+          // Keep authentic VF1 mat-slide momentum upon floor impact (previously 0.35 dead-stopped too close!)
+          f.vx *= 0.58;
+          f.vz *= 0.58;
           f.juggleCount = 0;
           if (!isOutsideNow) {
             this.cameraShake = Math.max(this.cameraShake, 0.045);
@@ -1725,9 +1727,10 @@ export class Vf1CombatEngine {
     }
     if (f.y > 0 || f.vy !== 0) {
       f.vy += VF1_GRAVITY * DT;
+      // Authentic VF1 airborne horizontal momentum (previously 0.968 threw away 62% of knockback in mid-air!)
       if (f.state === 'juggle') {
-        f.vx *= 0.968;
-        f.vz *= 0.968;
+        f.vx *= 0.988;
+        f.vz *= 0.988;
       }
       f.x += f.vx * DT;
       f.y += f.vy * DT;
@@ -2543,8 +2546,8 @@ export class Vf1CombatEngine {
       def.downHitTaken = false;
       def.y = 0;
       def.vy = 0;
-      def.vx = pushDirX * Math.min(2.0, effKnockback);
-      def.vz = pushDirZ * Math.min(2.0, effKnockback);
+      def.vx = pushDirX * Math.min(3.2, effKnockback);
+      def.vz = pushDirZ * Math.min(3.2, effKnockback);
       this.dropHeadgearOnKnockdown(def, pushDirX * 1.4, 3.2, pushDirZ * 1.4);
     } else if (shouldLaunch) {
       def.state = 'juggle';
