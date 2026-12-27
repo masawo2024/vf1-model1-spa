@@ -58,6 +58,10 @@ export interface PoseInputState {
   airLandBounce?: boolean;
   /** Remaining 60Hz frames of physical mat-bounce recoil after taking a down attack */
   downHitReactFrames?: number;
+  /** High-leap pounce (V60 278[R17]) sync metadata so landing pose never plays in mid-air */
+  pounceIsHigh?: boolean;
+  pounceLandedAtFrame?: number;
+  pounceHitFrame60?: number;
   /** Optional direct Bank 1/2 ROM clip override (used by V60 Attract Demo exact choreography playback!) */
   directRomMotion?: {
     bank: 1 | 2;
@@ -815,12 +819,38 @@ function selectRomClip(
       }
 
       clip = clip ?? getMotion(catalog, tbl.p1) ?? b1.get(VF1_BANK1_MOTIONS.p1);
-      // Play authentic Sega AM2 attack, combo & down-attack clips at 1:1 NATIVE 30Hz speed (0.5 ROM frames per 60Hz tick)
-      const frameFloat = clip
-        ? spec.isAir
-          ? Math.min(1, f.moveFrame / totalSimFrames) * (clip.frameCount - 1)
-          : Math.min(clip.frameCount - 1, f.moveFrame * 0.5)
-        : 0;
+      // Play authentic Sega AM2 attack, combo & down-attack clips at 1:1 NATIVE 30Hz speed (0.5 ROM frames per 60Hz tick).
+      // For high-leap pounce (V60 278[R17]): NEVER advance past the exact ROM landing frame 66F while still airborne!
+      // Exact V60 sec[2] 66F landing frames @ 30Hz (extracted from epr-16080.4 + epr-16081.5 @ 0xFF5F6F):
+      let frameFloat = 0;
+      if (clip) {
+        if (moveId === 'pounce' && f.pounceIsHigh) {
+          const baseId = (f.fighterId ?? '').replace(/-2p$/, '');
+          const landFrame30 =
+            baseId === 'kage' || baseId === 'dural'
+              ? 24
+              : baseId === 'lau'
+                ? 11
+                : baseId === 'jeffry'
+                  ? 15
+                  : baseId === 'wolf'
+                    ? 17
+                    : 18; // akira, pai, sarah, jacky
+          const clampedLand = Math.min(clip.frameCount - 1, landFrame30);
+          if ((f.pounceLandedAtFrame ?? 0) === 0 && (f.y ?? 0) > 0.02) {
+            const flightLen = Math.max(1, f.pounceHitFrame60 || 72);
+            const t = Math.min(1, f.moveFrame / flightLen);
+            frameFloat = t * Math.max(0, clampedLand - 1);
+          } else {
+            const postLand = Math.max(0, f.moveFrame - (f.pounceLandedAtFrame || f.moveFrame));
+            frameFloat = Math.min(clip.frameCount - 1, clampedLand + postLand * 0.5);
+          }
+        } else if (spec.isAir) {
+          frameFloat = Math.min(1, f.moveFrame / totalSimFrames) * (clip.frameCount - 1);
+        } else {
+          frameFloat = Math.min(clip.frameCount - 1, f.moveFrame * 0.5);
+        }
+      }
       return {
         clip,
         frameFloat,

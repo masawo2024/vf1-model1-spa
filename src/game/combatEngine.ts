@@ -155,6 +155,8 @@ export interface FighterState extends PoseInputState {
   pounceIsHigh: boolean;
   /** Per-pounce gravity (0 = use VF1_GRAVITY) so high-leap pounce hits exact arcade apex & landing frame */
   pounceGravity: number;
+  /** MoveFrame at which a high-leap pounce actually touched down (0 while still airborne) */
+  pounceLandedAtFrame: number;
   /** V60 639[R19] jump duration flag (0 = short hop, 0x24=36f / Kage 0x2C=44f = high jump) */
   jumpDur60: number;
   /** Remaining 60Hz frames of physical mat-bounce recoil after taking a down attack */
@@ -349,6 +351,7 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     pounceHitFrame60: 0,
     pounceIsHigh: false,
     pounceGravity: 0,
+    pounceLandedAtFrame: 0,
     jumpDur60: 0,
     downHitReactFrames: 0,
     postThrowDown: false,
@@ -1059,6 +1062,9 @@ export class Vf1CombatEngine {
           }
         } else if (f.state === 'attack' && f.moveId === 'pounce') {
           // Keep pounce attack alive through its grounded landing / 2nd hit / recovery frames!
+          if (f.pounceIsHigh && f.pounceLandedAtFrame === 0) {
+            f.pounceLandedAtFrame = Math.max(1, f.moveFrame);
+          }
           f.pounceGravity = 0;
           f.vx = 0;
           f.vz = 0;
@@ -1438,7 +1444,11 @@ export class Vf1CombatEngine {
         f.z += fwdZ * lunge * DT;
       }
 
-      if (f.moveFrame >= timing.total60) {
+      const pounceRecoveryExtra =
+        f.moveId === 'pounce' && f.pounceIsHigh && f.pounceLandedAtFrame > 0
+          ? Math.max(0, f.pounceLandedAtFrame - timing.startup60)
+          : 0;
+      if (f.moveFrame >= timing.total60 + pounceRecoveryExtra) {
         const endedMove = f.moveId;
         // Authentic 1993 VF1 V60 script header bitflag (b[9] & 0x18 === 0x18 -> ends grounded -> transition to getup!)
         if (getV60RomMoveData(f.fighterId, endedMove)?.endsGrounded) {
@@ -1643,7 +1653,11 @@ export class Vf1CombatEngine {
           f.z = Math.max(-lim, Math.min(lim, f.z));
         }
       }
-      if (f.moveFrame >= timing.total60) {
+      const pounceRecoveryExtra =
+        f.moveId === 'pounce' && f.pounceIsHigh && f.pounceLandedAtFrame > 0
+          ? Math.max(0, f.pounceLandedAtFrame - timing.startup60)
+          : 0;
+      if (f.moveFrame >= timing.total60 + pounceRecoveryExtra) {
         f.state = f.y > 0.01 ? 'jump' : 'idle';
         f.moveId = null;
         f.stateFrame = 0;
@@ -1921,6 +1935,7 @@ export class Vf1CombatEngine {
     const timing = getFighterMoveTiming(f.fighterId, 'pounce');
     const isHigh = startY > 0.04;
     f.pounceIsHigh = isHigh;
+    f.pounceLandedAtFrame = 0;
     // V60 fecb0b..fecb19: snapshot opponent world position (opp.x, opp.z) minus strike standoff (0.45m)
     const rawDx = opp.x - f.x;
     const rawDz = opp.z - f.z;
