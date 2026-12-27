@@ -75,6 +75,14 @@ export interface PoseInputState {
   };
   /** V60 0xFEAA08: true when standing P (p1) was launched at dist > 1.50m (0x0C[R17] stepping punch!) */
   p1IsFar?: boolean;
+  /** V60 0xFFB752..0xFFB75E (FD8D19 -> 0xE0000): active Bank 1 guard-deflect/parry clip ID (166..176, 188) */
+  guardBlockClipId?: number;
+  /** Remaining 60Hz frames of active guard-deflect/parry animation */
+  guardBlockFrames?: number;
+  /** Total 60Hz frames of active guard-deflect/parry animation */
+  guardBlockTotal?: number;
+  /** 60Hz moveFrame when this attack was deflected by opponent's guard (halts forward pass-through & retracts limb) */
+  guardBlockedAtFrame?: number;
   /** Ring-Out exit mode: grounded slip (B2#590/B1#72), supine overhang drop (B1#83/B1#73), or airborne fall */
   ringoutKind?: 'fwd' | 'back' | 'downFwd' | 'downBack' | 'air';
   vx: number;
@@ -795,21 +803,47 @@ function selectRomClip(
         useRomY: true,
       };
 
-    case 'guard_high':
+    case 'guard_high': {
+      // V60 0xFFB752..0xFFB75E (FD8D19 -> 0xE0000): actively play Bank 1 guard parry/deflect motion on block!
+      if (f.guardBlockFrames && f.guardBlockFrames > 0 && f.guardBlockClipId) {
+        const gClip = b1.get(f.guardBlockClipId) ?? b1.get(VF1_BANK1_MOTIONS.guardHigh);
+        const total = Math.max(1, f.guardBlockTotal ?? 20);
+        const elapsed = Math.max(0, total - f.guardBlockFrames);
+        return {
+          clip: gClip,
+          frameFloat: gClip ? Math.min(gClip.frameCount - 1, elapsed * 0.5) : 0,
+          loop: false,
+          useRomY: true,
+        };
+      }
       return {
         clip: b1.get(VF1_BANK1_MOTIONS.guardHigh),
         frameFloat: 0,
         loop: false,
         useRomY: true,
       };
+    }
 
-    case 'guard_low':
+    case 'guard_low': {
+      // V60 0xFFB752..0xFFB75E (FD8D19 -> 0xE0000): crouch guard low-sweep/low-kick deflection clip (B1#175/176)!
+      if (f.guardBlockFrames && f.guardBlockFrames > 0 && f.guardBlockClipId) {
+        const gClip = b1.get(f.guardBlockClipId) ?? b1.get(VF1_BANK1_MOTIONS.guardLow);
+        const total = Math.max(1, f.guardBlockTotal ?? 20);
+        const elapsed = Math.max(0, total - f.guardBlockFrames);
+        return {
+          clip: gClip,
+          frameFloat: gClip ? Math.min(gClip.frameCount - 1, elapsed * 0.5) : 0,
+          loop: false,
+          useRomY: true,
+        };
+      }
       return {
         clip: b1.get(VF1_BANK1_MOTIONS.guardLow),
         frameFloat: 0,
         loop: false,
         useRomY: true,
       };
+    }
 
     case 'jump': {
       const clip = b1.get(VF1_BANK1_MOTIONS.jump);
@@ -927,9 +961,17 @@ function selectRomClip(
 
       clip = clip ?? getMotion(catalog, tbl.p1) ?? b1.get(VF1_BANK1_MOTIONS.p1);
       // Play ALL Sega AM2 attack, combo, jump-kick & down-attack clips at exact 1:1 NATIVE 30Hz (0.5 ROM frames/tick)!
-      // Only use useRomY on landing highBack kick when grounded (f.y <= 0.05) so feet plant naturally on the mat!
+      // When deflected by opponent's guard (V60 0xFFB73C..0xFFB827), halt forward strike penetration at contact frame
+      // and smoothly retract/rebound the attacking limb back out of the guard instead of slicing through!
       const isGroundedLandingKick = moveId === 'jk' && f.jumpAttackKind === 'highBack' && f.y <= 0.05;
-      const frameFloat = clip ? Math.min(clip.frameCount - 1, f.moveFrame * 0.5) : 0;
+      let frameFloat = clip ? Math.min(clip.frameCount - 1, f.moveFrame * 0.5) : 0;
+      if (clip && f.guardBlockedAtFrame && f.guardBlockedAtFrame > 0 && f.moveFrame >= f.guardBlockedAtFrame) {
+        const blocked30 = Math.min(clip.frameCount - 1, f.guardBlockedAtFrame * 0.5);
+        const sinceBlock = f.moveFrame - f.guardBlockedAtFrame;
+        // Brief 2-frame impact contact on guard, then elastic rebound/retraction back to ready stance!
+        const retract30 = Math.max(0, sinceBlock - 2) * 0.45;
+        frameFloat = Math.max(0, blocked30 - retract30);
+      }
       return {
         clip,
         frameFloat,
