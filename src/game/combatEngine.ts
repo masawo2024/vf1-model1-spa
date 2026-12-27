@@ -151,6 +151,10 @@ export interface FighterState extends PoseInputState {
   pounceStepX: number;
   pounceStepZ: number;
   pounceHitFrame60: number;
+  /** True when executing V60 278[R17] high-leap pounce (vs 208[R17] short-hop pounce) */
+  pounceIsHigh: boolean;
+  /** V60 639[R19] jump duration flag (0 = short hop, 0x24=36f / Kage 0x2C=44f = high jump) */
+  jumpDur60: number;
   /** Remaining 60Hz frames of physical mat-bounce recoil after taking a down attack */
   downHitReactFrames: number;
   /** True when entering knockdown/ko directly from a synchronized ROM throw (already flat on the mat!) */
@@ -341,6 +345,8 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     pounceStepX: 0,
     pounceStepZ: 0,
     pounceHitFrame60: 0,
+    pounceIsHigh: false,
+    jumpDur60: 0,
     downHitReactFrames: 0,
     postThrowDown: false,
     airLandBounce: false,
@@ -955,10 +961,14 @@ export class Vf1CombatEngine {
           this.startAttack(f, 'somersault');
           return;
         }
+        // V60 0xFEAF10..0xFEAF64: promote jumpDur60 (639[R19]) to high jump once ↑ is held past instant tap
+        if (inp.up && f.stateFrame >= 3) {
+          f.jumpDur60 = f.fighterId === 'kage' ? 44 : 36;
+        }
         // Authentic 1993 VF1 V60 0xFE9CAA..0xFE9ECF / HighJump 0x0C (66E=7 @ 30Hz = 14f @ 60Hz):
-        // - stateFrame 0..2  (simultaneous / instant ↑+P): Small Down Attack (208[R17], ROM Bank 2 rY arc)
-        // - stateFrame 3..22 (↑ held past instant tap, through V60 66E takeoff): High-Leap Down Attack (278[R17], ballistic arc)
-        // - stateFrame > 22  (late jump): normal Jump Punch (jp)
+        // - jumpDur60 < 36  (208[R17]): Small Down Attack (ROM Bank 2 rY arc)
+        // - jumpDur60 >= 36 (278[R17]): High-Leap Down Attack (separate V60 damage/timing + tall ballistic arc)
+        // - stateFrame > 22 (late jump): normal Jump Punch (jp)
         if (
           f.stateFrame <= 22 &&
           inp.pPressed &&
@@ -966,7 +976,8 @@ export class Vf1CombatEngine {
           !opp.downHitTaken &&
           Math.hypot(opp.x - f.x, opp.z - f.z) < 4.8
         ) {
-          const highLeapY = f.stateFrame >= 3 ? Math.max(f.y, 0.72) : 0;
+          const isHigh = f.jumpDur60 >= 36;
+          const highLeapY = isHigh ? Math.max(f.y, 0.72) : 0;
           this.startPounceAttack(f, opp, highLeapY);
           return;
         }
@@ -1540,6 +1551,7 @@ export class Vf1CombatEngine {
     if (inp.up) {
       f.state = 'jump';
       f.stateFrame = 0;
+      f.jumpDur60 = 0; // Promoted to V60 0x24 (36f; Kage 0x2C=44f) if ↑ stays held past instant tap
       f.vy = VF1_JUMP_VY;
       const horiz = inp.forward ? 2.85 : inp.back ? -2.25 : 0;
       f.vx = fwdX * horiz;
@@ -1881,10 +1893,28 @@ export class Vf1CombatEngine {
     f.lastMoveLabel = getFighterMoveLabel(f.fighterId, moveId);
   }
 
+  /** Authentic 1993 VF1 V60 0xFF5F6F pounce scripts: 208[R17] (short) vs 278[R17] (high-leap) */
+  private static readonly V60_POUNCE_208_278: Record<
+    string,
+    { shortDmg: number; highDmg: number; shortHit30: number; highHit30: number; shortDur30: number; highDur30: number }
+  > = {
+    akira:  { shortDmg: 20, highDmg: 20, shortHit30: 5,  highHit30: 5,  shortDur30: 36, highDur30: 36 }, // 0x1b6 (278=NONE)
+    pai:    { shortDmg: 30, highDmg: 40, shortHit30: 7,  highHit30: 7,  shortDur30: 41, highDur30: 41 }, // 0x1e8 / 0x326
+    lau:    { shortDmg: 30, highDmg: 25, shortHit30: 11, highHit30: 11, shortDur30: 35, highDur30: 35 }, // 0x17d / 0x333
+    wolf:   { shortDmg: 30, highDmg: 40, shortHit30: 24, highHit30: 24, shortDur30: 37, highDur30: 37 }, // 0x1d5 / 0x325
+    jeffry: { shortDmg: 30, highDmg: 40, shortHit30: 20, highHit30: 18, shortDur30: 56, highDur30: 50 }, // 0x2ea / 0x147
+    kage:   { shortDmg: 40, highDmg: 30, shortHit30: 21, highHit30: 7,  shortDur30: 45, highDur30: 65 }, // 0x2ee / 0x1b7
+    sarah:  { shortDmg: 30, highDmg: 40, shortHit30: 28, highHit30: 28, shortDur30: 43, highDur30: 43 }, // 0x1d6 / 0x327
+    jacky:  { shortDmg: 30, highDmg: 40, shortHit30: 28, highHit30: 28, shortDur30: 43, highDur30: 43 }, // 0x1d6 / 0x327
+    dural:  { shortDmg: 30, highDmg: 30, shortHit30: 7,  highHit30: 7,  shortDur30: 65, highDur30: 65 }, // 0x1b7 / 0x1b7
+  };
+
   /** Authentic 1993 VF1 Leaping Down Attack (↑+P Pounce — 1:1 port of V60 0xFECAF3..0xFECCC2!) */
   private startPounceAttack(f: FighterState, opp: FighterState, startY = 0): void {
     this.startAttack(f, 'pounce');
     const timing = getFighterMoveTiming(f.fighterId, 'pounce');
+    const isHigh = startY > 0.04;
+    f.pounceIsHigh = isHigh;
     // V60 fecb0b..fecb19: snapshot opponent world position (opp.x, opp.z) minus strike standoff (0.45m)
     const rawDx = opp.x - f.x;
     const rawDz = opp.z - f.z;
@@ -1901,20 +1931,20 @@ export class Vf1CombatEngine {
     f.pounceHitFrame60 = timing.startup60;
     f.pounceStepX = dx / remainingFrames;
     f.pounceStepZ = dz / remainingFrames;
-    if (startY > 0.04) {
-      // High-leap pounce (jump-cancel ↑+P): preserve jump height and solve exact ballistic descent
+    if (isHigh) {
+      // High-leap pounce (V60 278[R17]): preserve jump height and solve exact ballistic descent
       // so the fighter lands squarely at y=0 right on timing.startup60 (NO teleport to y=0!).
       const flightTime = Math.max(DT, remainingFrames * DT);
       f.y = startY;
       f.vy = (0 - startY - 0.5 * VF1_GRAVITY * flightTime * flightTime) / flightTime;
     } else {
-      // Grounded short-hop pounce (V60 0xFE9E02 -> FEE054): drive vertical arc from ROM Bank 2 rY curve.
+      // Grounded short-hop pounce (V60 208[R17] -> FEE054): drive vertical arc from ROM Bank 2 rY curve.
       f.y = 0;
       f.vy = 0;
     }
     f.vx = 0;
     f.vz = 0;
-    f.lastMoveLabel = startY > 0.04 ? '大ジャンプダウン攻撃 (↑+P)' : 'ダウン攻撃 (↑+P)';
+    f.lastMoveLabel = isHigh ? '大ジャンプダウン攻撃 (↑+P)' : 'ダウン攻撃 (↑+P)';
     if (rawDist > 0.15) {
       f.facingYaw = Math.atan2(rawDx, rawDz);
     }
@@ -2124,9 +2154,15 @@ export class Vf1CombatEngine {
       def.downHitReactFrames = 26;
       def.airLandBounce = true;
       def.postThrowDown = false;
+      const pounceTbl = spec.isPounce ? Vf1CombatEngine.V60_POUNCE_208_278[att.fighterId] : undefined;
       const downRom = getV60RomMoveData(att.fighterId, att.moveId);
-      const downBaseDmg = downRom
-        ? Math.max(1, Math.round(downRom.romDamage * (def.maxHp / 160)))
+      const rawDownDmg = pounceTbl
+        ? (att.pounceIsHigh ? pounceTbl.highDmg : pounceTbl.shortDmg)
+        : downRom
+          ? downRom.romDamage
+          : null;
+      const downBaseDmg = rawDownDmg !== null
+        ? Math.max(1, Math.round(rawDownDmg * (def.maxHp / 160)))
         : spec.damage;
       const hitDmg = isAkira2Hit
         ? att.moveHitCount === 1
