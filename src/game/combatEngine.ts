@@ -2821,8 +2821,8 @@ export class Vf1CombatEngine {
       }
     }
 
-    // 2. Juggle follow-up when player is floating in mid-air!
-    if (opp.state === 'juggle' && dist < 2.0 && opp.y > 0.20 && opp.y < 1.75) {
+    // 2. Juggle follow-up when player is floating in mid-air! (Don't hijack an in-progress pounce jump!)
+    if (me.state !== 'jump' && opp.state === 'juggle' && dist < 2.0 && opp.y > 0.20 && opp.y < 1.75) {
       if (Math.random() < comboProb * 0.28) {
         inp.pPressed = true;
         return inp;
@@ -2830,16 +2830,18 @@ export class Vf1CombatEngine {
     }
 
     // 2b. Aggressive 1993 VF1 CPU Down Attack (↑+P short-hop & high-leap pounce onto knocked-down opponent!)
+    // Use the exact same V60 bit 0xF targetability check (isOpponentDownTargetable) as stepFighter()
+    // so the CPU never aborts a jump-pounce into an empty jump or normal jump punch when opp transitions into getup!
     if (
-      (opp.state === 'knockdown' || (opp.state === 'juggle' && opp.y < 0.35 && opp.vy <= 0)) &&
+      this.isOpponentDownTargetable(opp, 0.45) &&
       !opp.downHitTaken &&
       me.state !== 'attack' &&
       me.state !== 'knockdown' &&
       me.state !== 'getup' &&
-      dist < 4.0
+      dist < 4.6
     ) {
       // If already climbing in a jump for a high-leap pounce (V60 66E=14f @ 60Hz), press P cleanly!
-      if (me.state === 'jump' && me.stateFrame >= 6 && me.stateFrame <= 14) {
+      if (me.state === 'jump' && me.stateFrame >= 6 && me.stateFrame <= 18) {
         inp.up = true;
         inp.p = true;
         inp.pPressed = true;
