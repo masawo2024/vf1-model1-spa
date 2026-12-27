@@ -829,7 +829,7 @@ class Vf1ViewerApp {
           </div>
 
           <div class="hud-top-right">
-            <div class="hud-build-ts" id="hud-build-ts">v119 · ${__VF1_BUILD_TIME__}</div>
+            <div class="hud-build-ts" id="hud-build-ts">v120 · ${__VF1_BUILD_TIME__}</div>
             <div class="hud-fps" id="hud-fps">-- FPS</div>
             <div id="hud-framems">CPU render: -- ms</div>
             <div id="hud-tris">Tris: -- | Calls: --</div>
@@ -2389,101 +2389,118 @@ class Vf1ViewerApp {
       }
     };
 
-    // 100% NEC V60 Hardware-Exact Per-Fighter Victory Voices (V60 Rows 4/5/6 @ 0x1a7b3 / 0x1a7e3 / 0x1a813):
-    const VICTORY_VOICE_BY_FIGHTER: Record<string, [number | null, number | null, number | null]> = {
-      akira: [217, 212, 216],      // col 11: 「十年早いんだよ！」 / 「オラオラオラーッ！」 / 「オリャーッ！」
-      'akira-2p': [217, 212, 216],
-      lau: [223, 223, 223],        // col  0: 「ハッハッハッハッハ！」
-      jacky: [220, 220, 220],      // col  1: 「YEAH!!」
-      kage: [252, 253, 251],       // col  2: 「修行が足りん！」 / 「南無ーー！」 / 「甘い！」
-      wolf: [209, 209, 209],       // col  4: 「アォーーーウ！」
-      dural: [null, null, null],   // col  5: Silent in VF1 ROM (Announcer "YOU WIN!" only)
-      sarah: [236, 236, 236],      // col  6: 「ヤッホー！」
-      pai: [229, 229, 229],        // col  7: 「キャハハハ！」
-      jeffry: [245, 245, 245],     // col  8: 「I WIN!!」
-    };
-
-    // 100% NEC V60 Hardware-Exact Per-Fighter Kiai Voices (V60 Rows 0..3 @ 0x1a6f3, 0x1a723, 0x1a753, 0x1a783):
-    const KIAI_VOICES_BY_FIGHTER: Record<string, number[]> = {
-      akira: [213, 214, 216, 215],     // col 11
-      'akira-2p': [213, 214, 216, 215],
-      lau: [226, 225, 222, 224],       // col  0
-      jacky: [221, 218, 221, 219],     // col  1 (exact V60 Row 0..3!)
-      kage: [247, 249, 255, 254],      // col  2
-      wolf: [210, 207, 208, 211],      // col  4
-      dural: [],                       // col  5 (Silent in VF1 ROM)
-      sarah: [235, 233, 232, 234],     // col  6
-      pai: [227, 230, 227, 231],       // col  7 (exact V60 Row 0..3!)
-      jeffry: [246, 242, 244, 243],    // col  8
+    // 100% NEC V60 Hardware-Exact Per-Fighter Voice Matrix via 0xFDA6D7 row pointer table (rows 0..6):
+    //   Row 0 (0xfda6f3): Throw / Grab kiai
+    //   Row 1 (0xfda723): Special Strike / Pounce kiai (Akira Mouko/Rimon/Pounce #214, Sarah P1/Pounce #233...)
+    //   Row 2 (0xfda753): Heavy Throw kiai (Wolf #208, Kage Tenfoot #255...)
+    //   Row 3 (0xfda7e3): Victory B voice (Akira #212...)
+    //   Row 4 (0xfda783): Power Finisher kiai (Akira Tetsuzanko #215, Pai/Lau PPPK #231/#224, Wolf Lariat #211...)
+    //   Row 5 (0xfda7b3): Victory A voice (Akira "十年早いんだよ！" #217...)
+    //   Row 6 (0xfda813): Victory C voice (Akira #216, Kage #251...)
+    const V60_VOICE_ROWS_BY_FIGHTER: Record<string, (number | null)[]> = {
+      akira:      [213, 214, 216, 212, 215, 217, 216],
+      'akira-2p': [213, 214, 216, 212, 215, 217, 216],
+      lau:        [226, 225, 222, 223, 224, 223, 223],
+      jacky:      [221, 218, 221, 220, 219, 220, 220],
+      kage:       [247, 249, 255, 253, 254, 252, 251],
+      wolf:       [210, 207, 208, 209, 211, 209, 209],
+      dural:      [null, null, null, null, null, null, null],
+      sarah:      [235, 233, 232, 236, 234, 236, 236],
+      pai:        [227, 230, 227, 229, 231, 229, 229],
+      jeffry:     [246, 242, 244, 245, 243, 245, 245],
     };
 
     // EXACT Yamaha YMW-258-F Register 3 (b1) playback rates proved from epr-16120.7 DrumBank 2/3 (@0x5910/@0x5ad4):
-    //   b1 = 0x00 (OCT=0,  FNS=0/16 -> 1.0000x): 24000 Hz (#165 K.O., #183 READY, #206 GO)
+    //   b1 = 0x00 (OCT=0,  FNS=0/16 -> 1.0000x): 24000 Hz (#165 K.O., #183 READY, #206 GO, all combat SFX)
     //   b1 = 0xF6 (OCT=-1, FNS=6/16 -> 0.6875x): 16500 Hz (#176 YOU WIN, #178 RING OUT, #168 TIME OVER, #205 ROUND)
-    //   b1 = 0xF5 (OCT=-1, FNS=5/16 -> 0.65625x): 15750 Hz (ALL Fighter Voices: Akira #217, Pai #236, Lau #252, Kage #253...)
+    //   b1 = 0xF5 (OCT=-1, FNS=5/16 -> 0.65625x): 15750 Hz (ALL Fighter Voices: Akira #217, Pai #229, Kage #252...)
     const RATE_REG3_00 = 24000;
     const RATE_REG3_F6 = 16500;
     const RATE_REG3_F5 = 15750;
 
-    const triggerFighterKiai = (
+    const triggerV60VoiceRow = (
       fighterId: string | undefined,
-      gain = 0.72,
-      tier: 'light' | 'medium' | 'heavy' = 'medium'
+      voiceRow: number | undefined,
+      gain = 0.78
     ) => {
-      if (!fighterId) return;
+      if (!fighterId || voiceRow === undefined) return;
       const baseFid = fighterId.replace(/-2p$/, '');
-      const pool = KIAI_VOICES_BY_FIGHTER[baseFid];
-      if (!pool || pool.length === 0) return;
-      // Match V60 attack row to strike strength instead of firing heavy screams on light jabs!
-      const idx =
-        tier === 'light'
-          ? pool[1]
-          : tier === 'heavy'
-            ? Math.random() < 0.55
-              ? pool[2]
-              : pool[3]
-            : Math.random() < 0.5
-              ? pool[0]
-              : pool[2];
-      triggerChip1(idx, RATE_REG3_F5, gain, 0);
+      const rows = V60_VOICE_ROWS_BY_FIGHTER[baseFid];
+      if (!rows) return;
+      const sampleIdx = rows[voiceRow];
+      if (sampleIdx !== null && sampleIdx !== undefined) {
+        triggerChip1(sampleIdx, RATE_REG3_F5, gain, 0);
+      }
+    };
+
+    // Exact V60 0xFFB86B..0xFFB915 Hit Impact Dispatcher:
+    //   - Custom FDA83F[hitSfxIdx]: Akira Mouko (#48+#53), Tetsuzanko/Rimon (#50+#53), Somersault (#41+#43)...
+    //   - Normal damage tier: Fist <20:#18, 20..39:#19, >=40:#20 | Kick <20:#21, 20..39:#22, >=40:#23
+    //   - Counter Hit: ALWAYS rings Chip 1 #23 (383ms, 3001Hz metallic "GAKIIN!" ring!)
+    //   - Defender is Dural: layers metallic #14 (kick) / #15 (fist) per 0xFFB8EE/0xFFB903!
+    const triggerV60HitSfx = (isCounter: boolean) => {
+      const dmg = ev.damage ?? (ev.kind === 'hitHeavy' ? 24 : 12);
+      const isKick = !!ev.isKick;
+      const sfxIdx = ev.hitSfxIdx ?? 0;
+
+      if (isCounter) {
+        // Authentic 1993 VF1 Counter-Hit metallic "GAKIIN!" (#23 @ 24kHz, 383ms, 3001Hz ring)
+        triggerChip1(23, RATE_REG3_00, 1.0, 0);
+      } else if (sfxIdx === 1) {
+        triggerChip1(48, RATE_REG3_00, 0.96, 0);
+        triggerChip1(53, RATE_REG3_00, 0.78, 0);
+      } else if (sfxIdx === 2 || sfxIdx === 3) {
+        triggerChip1(50, RATE_REG3_00, 0.96, 0);
+        triggerChip1(53, RATE_REG3_00, 0.78, 0);
+      } else if (sfxIdx === 9) {
+        triggerChip1(41, RATE_REG3_00, 0.94, 0);
+        triggerChip1(43, RATE_REG3_00, 0.78, 0);
+      } else if (sfxIdx === 10 || sfxIdx === 6) {
+        triggerChip1(39, RATE_REG3_00, 0.94, 0);
+      } else if (sfxIdx === 4 || sfxIdx === 5 || sfxIdx === 8) {
+        triggerChip1(20, RATE_REG3_00, 0.96, 0);
+      } else {
+        const tier = dmg >= 40 ? 2 : dmg >= 20 ? 1 : 0;
+        const sampleIdx = isKick ? 21 + tier : 18 + tier;
+        triggerChip1(sampleIdx, RATE_REG3_00, tier >= 1 ? 0.96 : 0.88, 0);
+      }
+
+      if (ev.defenderIsDural) {
+        triggerChip1(isKick ? 14 : 15, RATE_REG3_00, 0.82, 0);
+      }
     };
 
     switch (ev.kind) {
       case 'whoosh': {
-        // Authentic Chip 1 air-whoosh samples at native 24 kHz:
-        //   #1 (165ms) = light jab/punch, #2 (206ms) = medium kick/strike, #3 (283ms) = heavy spin kick / PPPK finisher!
+        // Authentic Chip 1 air-whoosh samples at native 24 kHz (#1 light, #2 medium, #3 heavy)
+        // + 100% V60 ROM-exact 0xF7 voice row (ZERO Math.random kiai!)
         const tier = ev.whooshTier ?? 'medium';
         const sampleIdx = tier === 'light' ? 1 : tier === 'heavy' ? 3 : 2;
         const gain = tier === 'light' ? 0.44 : tier === 'heavy' ? 0.76 : 0.62;
         triggerChip1(sampleIdx, RATE_REG3_00, gain, 0);
-        if (ev.fighterId && Math.random() < (tier === 'heavy' ? 0.65 : tier === 'medium' ? 0.40 : 0.18)) {
-          triggerFighterKiai(ev.fighterId, tier === 'heavy' ? 0.74 : 0.60, tier);
+        if (ev.voiceRow !== undefined) {
+          triggerV60VoiceRow(ev.fighterId, ev.voiceRow, 0.78);
         }
         break;
       }
       case 'hitLight':
-        // Authentic Chip 1 crisp VF1 punch smack (#21 + #8 @ native 24 kHz — ear-verified vs muffled #4!)
-        triggerChip1(21, RATE_REG3_00, 0.96, 0);
-        triggerChip1(8, RATE_REG3_00, 0.58, 0);
+        triggerV60HitSfx(false);
         break;
       case 'hitHeavy':
-        // Authentic Chip 1 heavy hit impact (#6) + sharp crack (#19) @ native 24 kHz
-        triggerChip1(6, RATE_REG3_00, 0.96, 0);
-        triggerChip1(19, RATE_REG3_00, 0.78, 0);
+        triggerV60HitSfx(false);
         break;
       case 'hitCounter':
-        // 100% ROM-exact single-voice trigger proved from V60 @0x1a90b (vol=0x7f, note=0x17, ch=0x9e)
-        // & 68k epr-16120.7 @0x05888 (rate_b1=0x00 -> 24000 Hz, chip=1, sampleIndex=23, 383ms):
-        // NO invented extra #55 / #19 layers!
-        triggerChip1(23, RATE_REG3_00, 1.0, 0);
+        triggerV60HitSfx(true);
         break;
       case 'guard':
-        // Authentic Chip 1 tight guard block thud (#32 @ native 24kHz, 68k epr-16120.7 @0x058ac rate_b1=0x00)
-        triggerChip1(32, RATE_REG3_00, 0.88, 0);
+        // V60 0xFFB7F3 (#9E077F): authentic Chip 1 crisp guard block (#7 @ native 24kHz)
+        triggerChip1(7, RATE_REG3_00, 0.88, 0);
         break;
       case 'throw':
-        // Authentic per-fighter ROM grab kiai + cloth grab click (#32 @ native 24kHz)
-        triggerFighterKiai(ev.fighterId ?? 'akira', 0.88);
+        // Exact V60 0xF7 throw kiai row (e.g. Akira/Pai/Lau/Sarah/Jacky row 0, Wolf row 2, Jeffry normal silent!)
+        if (ev.voiceRow !== undefined) {
+          triggerV60VoiceRow(ev.fighterId, ev.voiceRow, 0.88);
+        }
         triggerChip1(32, RATE_REG3_00, 0.55, 0);
         break;
       case 'throwSlam':
@@ -2506,8 +2523,11 @@ class Vf1ViewerApp {
         }
         break;
       case 'ko':
-        // Authentic Chip 1 heavy KO impact (#30 @ native 24kHz) + real mpr-16125.5 Announcer "K.O.!" (#165, Reg3=0x00)
-        triggerChip1(30, RATE_REG3_00, 1.0, 0);
+        // Strike KO plays heavy impact (#30) + Announcer "K.O.!" (#165);
+        // Throw KO already played throwSlam -> play ONLY Announcer "K.O.!" (#165) with ZERO phantom strike hit!
+        if (!ev.fromThrow) {
+          triggerChip1(30, RATE_REG3_00, 1.0, 0);
+        }
         triggerChip1(165, RATE_REG3_00, 0.96, 0);
         if (ev.isExcellent) {
           window.setTimeout(() => triggerChip1(181, RATE_REG3_F6, 0.95, 0), 750);
@@ -2534,13 +2554,13 @@ class Vf1ViewerApp {
         triggerChip1(206, RATE_REG3_00, 0.98, 0);
         break;
       case 'victory': {
-        // Authentic Per-Fighter ROM Victory Voice (V60 Rows 4/5/6 @ 0x1a7b3/0x1a7e3/0x1a813, Reg3=0xF5 -> 15750 Hz!)
+        // Authentic Per-Fighter ROM Victory Voice (V60 0xFDA6D7 rows 5/3/6, Reg3=0xF5 -> 15750 Hz!)
         // followed by Announcer "YOU WIN!" (#176, Reg3=0xF6 -> 16500 Hz)!
         const fid = (ev.fighterId ?? 'akira').replace(/-2p$/, '');
-        const trio = VICTORY_VOICE_BY_FIGHTER[fid] ?? [217, 212, 216];
-        const vIdx = ev.victoryVariant === 1 ? 1 : ev.victoryVariant === 2 ? 2 : 0;
-        const voiceIdx = trio[vIdx];
-        if (voiceIdx !== null) {
+        const rows = V60_VOICE_ROWS_BY_FIGHTER[fid] ?? V60_VOICE_ROWS_BY_FIGHTER.akira;
+        const victoryRow = ev.victoryVariant === 1 ? 3 : ev.victoryVariant === 2 ? 6 : 5;
+        const voiceIdx = rows[victoryRow];
+        if (voiceIdx !== null && voiceIdx !== undefined) {
           triggerChip1(voiceIdx, RATE_REG3_F5, 0.98, 0);
           window.setTimeout(() => triggerChip1(176, RATE_REG3_F6, 0.92, 0), 1550);
         } else {

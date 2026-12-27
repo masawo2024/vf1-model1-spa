@@ -153,17 +153,18 @@ export function buildArcadeStageBackdrop(
     cylMesh.position.y = cylCenterY;
     // Exact center-of-screen alignment formula for flipped inner cylinder at -Z:
     //   uCenter = ((0.5 - yaw / (2*PI)) % 1 + 1) % 1  =>  yaw = (0.5 - uTarget) * 2*PI
-    // Visually verified against all 8 decoded mpr-16086+87 panoramas so ZERO stages face an empty gap!
+    // Note: Packs 0 (Jacky), 3 (Sarah), 4 (Kage Mt. Fuji), and 7 (Akira/Dural Dawn) are full 8-page (2048px)
+    // seamless 360° panoramas so uTarget is in [0..1] across all 8 pages (half of prior 4-page u)!
     const yawOffsets: Record<Exclude<ArcadeStageThemeId, 'none'>, number> = {
-      jacky: 1.70,   // Pack 0 uTarget=0.23 -> giant fluffy white cumulus clouds + ocean strip across full screen!
-      jeffry: -1.76, // Pack 1 uTarget=0.78 -> Monument Valley twin spires & red canyon mesas!
-      sarah: 1.07,   // Pack 3 uTarget=0.33 -> brightest golden downtown skyscraper cluster!
-      kage: -2.20,   // Pack 4 uTarget=0.85 -> iconic snow-capped Mount Fuji & lake reflection!
-      pai: -0.75,    // Pack 6 uTarget=0.62 -> misty lake, pine islets & bright sky break!
-      wolf: 1.38,    // Pack 2 uTarget=0.28 -> blazing crimson-gold sunset glow!
-      lau: 1.76,     // Pack 5 uTarget=0.22 -> golden sand dunes & horizon!
-      akira: 1.76,   // Pack 7 uTarget=0.22 -> golden dawn clouds & sunrise!
-      dural: 1.76,   // Pack 7 uTarget=0.22 -> golden dawn clouds & sunrise!
+      jacky: 2.42,   // Pack 0 (2048px) uTarget=0.115 -> giant fluffy white cumulus clouds + ocean strip!
+      jeffry: -1.76, // Pack 1 (1024px) uTarget=0.78  -> Monument Valley twin spires & red canyon mesas!
+      sarah: 2.10,   // Pack 3 (2048px) uTarget=0.165 -> brightest golden downtown skyscraper cluster!
+      kage: 0.47,    // Pack 4 (2048px) uTarget=0.425 -> iconic snow-capped Mount Fuji & seamless lake panorama!
+      pai: -0.75,    // Pack 6 (1024px) uTarget=0.62  -> misty lake, pine islets & bright sky break!
+      wolf: 1.38,    // Pack 2 (1024px) uTarget=0.28  -> blazing crimson-gold sunset glow!
+      lau: 1.76,     // Pack 5 (1024px) uTarget=0.22  -> golden sand dunes & horizon!
+      akira: 2.45,   // Pack 7 (2048px) uTarget=0.11  -> golden dawn clouds & sunrise!
+      dural: 2.45,   // Pack 7 (2048px) uTarget=0.11  -> golden dawn clouds & sunrise!
     };
     cylMesh.rotation.y = yawOffsets[themeId] ?? 0;
     cylMesh.frustumCulled = false;

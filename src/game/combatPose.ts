@@ -209,14 +209,12 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     sigKG: { bank: 1, id: 86 },      // k=94    (28f) 提膝弾腿 Teishitsu Dantai (K+G)!
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Kick Finisher
     kk: { bank: 1, id: 3 },          // k=109   (25f) Kick
-    throwAtk: { bank: 2, id: 572 },  // Cmd[34] (32f) 倒身捜腿 Akira Normal P+G Throw + ROM Downward Ground Punch (B2#503)!
+    throwAtk: { bank: 2, id: 572 },  // Cmd[34] (32f, dmg=50) 倒身捜腿 Akira Throw (V60 vid=814: single 50-dmg slam, no invented follow-up punch!)
     throwDef: { bank: 2, id: 573 },  // Paired victim motion (V60 u16@13 = vid 815)
     throwMeta: {
-      total30: 43,
+      total30: 32,
       slam30: 16,
-      extraHit30: 27,
-      followUpClip: { ref: { bank: 2, id: 503 }, start30: 18, dur30: 25, addOffsetXZ: [0.14, 0.29] },
-      atkEnd: [0.14, 0.29],
+      atkEnd: [0.21, -0.02],
       defEnd: [-0.25, 0.85],
       defEndKdYawOffset: -1.222,
       atkEndsGrounded: false,

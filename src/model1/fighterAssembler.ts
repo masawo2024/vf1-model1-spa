@@ -1174,13 +1174,30 @@ export function buildFighterRig(
   const hipDrop = pelvisMeta ? Math.max(0.11, pelvisMeta.maxX * 0.56) : 0.14;
   const torsoTopY = torsoMeta ? torsoMeta.maxX : 0.40;
   const torsoLen = torsoMeta ? Math.max(0.32, torsoMeta.maxX * 0.94) : 0.39;
-  const shoulderX = torsoTopY * 0.85;
+  // Exact ROM Bank 0 Shoulder Socket alignment:
+  //   Bank 0 UpperArm (+6/+7) has an upward deltoid cap of |minX| (~5.0..9.8cm above X=0 pivot),
+  //   while Torso (+11) includes the neck stub at maxX (shoulders sit ~5..8cm below neck top!).
+  //   Previously `torsoTopY * 0.85` pushed every fighter's deltoid 2..4cm ABOVE their neck (level with chin!).
+  //   Aligning shoulder pivot so deltoid top sits dead-flush with the torso's shoulder line (torsoTopY*0.92 + uaMinX):
+  const uaCapUp =
+    upperArmMeta && upperArmMeta.minX < 0 && upperArmMeta.minX > -0.15
+      ? upperArmMeta.minX
+      : -0.075;
+  const shoulderX = torsoMeta
+    ? Math.max(torsoTopY * 0.66, Math.min(torsoTopY * 0.78, torsoTopY * 0.92 + uaCapUp))
+    : 0.28;
   const shoulderHalfW = torsoMeta ? Math.max(0.14, torsoMeta.sizeZ * 0.44) : 0.185;
   const hipHalfW = pelvisMeta ? Math.max(0.085, pelvisMeta.sizeZ * 0.29) : 0.105;
   const thighLen = thighMeta ? Math.max(0.35, thighMeta.maxX * 0.90) : 0.40;
   const shinLen = shinMeta ? Math.max(0.38, shinMeta.maxX * 0.90) : 0.41;
   const footSoleDepth = footMeta ? Math.max(0.06, footMeta.maxY * 0.92) : 0.10;
-  const upperArmLen = upperArmMeta ? Math.max(0.24, upperArmMeta.maxX * 0.88) : 0.26;
+  const faCapUp =
+    forearmMeta && forearmMeta.minX < 0 && forearmMeta.minX > -0.10
+      ? forearmMeta.minX
+      : -0.032;
+  const upperArmLen = upperArmMeta
+    ? Math.max(0.22, Math.min(0.30, upperArmMeta.maxX + faCapUp))
+    : 0.25;
   const forearmLen = forearmMeta ? Math.max(0.18, forearmMeta.maxX * 0.88) : 0.20;
 
   // Standing hip height (hipDrop + thigh + shin + sole) for exact floor-grounded RootY scaling

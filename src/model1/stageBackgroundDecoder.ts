@@ -120,7 +120,12 @@ export function decodeRomStageBackground(
     }
   }
 
-  // 3. Read Layer A (header[2..5]) & Layer B (header[6..9]) 4-page panoramic tilemaps
+  // 3. Read panoramic tilemap pages:
+  //    PROVED FROM mpr-16086+87 (Packs 0, 3, 4, 7):
+  //    When header[6..9] != header[2..5], the two 4-page halves form a seamless 8-page (2048px-wide)
+  //    360-degree panorama: A0 -> A1 -> A2 -> A3 -> B0 -> B1 -> B2 -> B3 -> A0!
+  //    (Stitching only 4 pages left a 44-RGB vertical cliff on Pack 4 Mt. Fuji & Pack 7 Akira Dawn;
+  //     stitching all 8 pages drops EVERY seam around 360° to 0.0..6.5 RGB!)
   const pagesA: number[] = [];
   const pagesB: number[] = [];
   for (let k = 0; k < 4; k++) {
@@ -128,58 +133,49 @@ export function decodeRomStageBackground(
     pagesB.push(dv.getUint32(packOff + (6 + k) * 4, true) - PACK_BASE_ADDR);
   }
   const twoLayers = pagesA[0] !== pagesB[0];
+  const allPages = twoLayers ? [...pagesA, ...pagesB] : pagesA;
 
   // Note: Map header stores +4 = heightTiles (32 or 48), +8 = widthTiles (32)!
-  const pageH = dv.getUint32(pagesA[0] + 4, true);
-  const pageW = dv.getUint32(pagesA[0] + 8, true);
+  const pageH = dv.getUint32(allPages[0] + 4, true);
+  const pageW = dv.getUint32(allPages[0] + 8, true);
   if (pageW === 0 || pageH === 0 || pageW > 64 || pageH > 64) return null;
 
-  const fullW = pageW * 4 * 8;
+  const fullW = pageW * allPages.length * 8;
   const fullH = pageH * 8;
   const rgba = new Uint8Array(fullW * fullH * 4);
 
-  const renderLayer = (pages: number[], transparentZero: boolean) => {
-    for (let pg = 0; pg < 4; pg++) {
-      const mOff = pages[pg];
-      if (mOff < 0 || mOff + 12 > stageBgRom.byteLength) continue;
-      const h = dv.getUint32(mOff + 4, true);
-      const w = dv.getUint32(mOff + 8, true);
-      for (let ty = 0; ty < h; ty++) {
-        for (let tx = 0; tx < w; tx++) {
-          const mapPos = mOff + 12 + (ty * w + tx) * 2;
-          if (mapPos + 2 > stageBgRom.byteLength) continue;
-          const val = dv.getUint16(mapPos, true);
-          const tileIdx = val & 0x1fff;
-          const palBank = (val >> 7) & 0xff;
-          const tileBase = tileIdx * 32;
-          const palBase = palBank * 16;
-          const px0 = (pg * w + tx) * 8;
-          const py0 = ty * 8;
-          for (let y = 0; y < 8; y++) {
-            const rowOff = tileBase + y * 4;
-            const dstRow = (py0 + y) * fullW;
-            for (let x = 0; x < 8; x++) {
-              const bVal = tileRam[rowOff + (x >> 1)];
-              const pix = (x & 1) === 0 ? (bVal >> 4) & 0xf : bVal & 0xf;
-              if (transparentZero && pix === 0) continue;
-              const [r, g, b] = rgb555ToRgb888(palRam[palBase + pix]);
-              const dst = (dstRow + px0 + x) * 4;
-              rgba[dst] = r;
-              rgba[dst + 1] = g;
-              rgba[dst + 2] = b;
-              rgba[dst + 3] = 255;
-            }
+  for (let pg = 0; pg < allPages.length; pg++) {
+    const mOff = allPages[pg];
+    if (mOff < 0 || mOff + 12 > stageBgRom.byteLength) continue;
+    const h = dv.getUint32(mOff + 4, true);
+    const w = dv.getUint32(mOff + 8, true);
+    for (let ty = 0; ty < h; ty++) {
+      for (let tx = 0; tx < w; tx++) {
+        const mapPos = mOff + 12 + (ty * w + tx) * 2;
+        if (mapPos + 2 > stageBgRom.byteLength) continue;
+        const val = dv.getUint16(mapPos, true);
+        const tileIdx = val & 0x1fff;
+        const palBank = (val >> 7) & 0xff;
+        const tileBase = tileIdx * 32;
+        const palBase = palBank * 16;
+        const px0 = (pg * w + tx) * 8;
+        const py0 = ty * 8;
+        for (let y = 0; y < 8; y++) {
+          const rowOff = tileBase + y * 4;
+          const dstRow = (py0 + y) * fullW;
+          for (let x = 0; x < 8; x++) {
+            const bVal = tileRam[rowOff + (x >> 1)];
+            const pix = (x & 1) === 0 ? (bVal >> 4) & 0xf : bVal & 0xf;
+            const [r, g, b] = rgb555ToRgb888(palRam[palBase + pix]);
+            const dst = (dstRow + px0 + x) * 4;
+            rgba[dst] = r;
+            rgba[dst + 1] = g;
+            rgba[dst + 2] = b;
+            rgba[dst + 3] = 255;
           }
         }
       }
     }
-  };
-
-  if (twoLayers) {
-    renderLayer(pagesB, false);
-    renderLayer(pagesA, true);
-  } else {
-    renderLayer(pagesA, false);
   }
 
   return {
