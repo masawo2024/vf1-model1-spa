@@ -1953,16 +1953,14 @@ export class Vf1CombatEngine {
     f.pounceStepX = dx / remainingFrames;
     f.pounceStepZ = dz / remainingFrames;
     if (isHigh) {
-      // Exact 1:1 port of V60 fe01f9 (0x3C32675B = 0.0108889 m/frame^2 = 9.80001 m/s^2 @ 30Hz)
-      // and state 0x13 febdf5..febe81: vy = 0.5 * g * T + (target_y - current_y) / T
-      // where T = 639[R25] (36/30 = 1.20s; Kage 44/30 = 1.467s) in 30Hz frames!
-      const V60_GRAVITY_MS2 = 9.80001; // 0x3C32675B * 900
-      const tFrames30 = f.jumpDur60 > 0 ? f.jumpDur60 : 36;
-      const flightTime = tFrames30 / 30;
+      // Keep the EXACT real-time jump physics (f.y, f.vy, VF1_GRAVITY = -14.8) — ZERO slow-motion moon gravity!
+      // Compute the true remaining ballistic flight time to y = 0 so XZ homing lands dead-on the opponent.
+      const g = -VF1_GRAVITY;
+      const curY = Math.max(0.05, f.y);
+      const curVy = f.vy;
+      const flightTime = (curVy + Math.sqrt(Math.max(0, curVy * curVy + 2 * g * curY))) / g;
       const flightFrames60 = Math.max(1, Math.round(flightTime * 60));
-      f.y = startY;
-      f.vy = 0.5 * V60_GRAVITY_MS2 * flightTime + (0 - startY) / flightTime;
-      f.pounceGravity = -V60_GRAVITY_MS2;
+      f.pounceGravity = 0;
       f.pounceHitFrame60 = flightFrames60;
       f.pounceStepX = dx / flightFrames60;
       f.pounceStepZ = dz / flightFrames60;
