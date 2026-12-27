@@ -1,0 +1,19 @@
+{
+  "name": "VF1 / Sega Model 1",
+  "short_name": "VF1 Model 1",
+  "description": "1993 Sega Model 1 Virtua Fighter 1 Playable Clone & 3D Inspector",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#090d18",
+  "theme_color": "#090d18",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
