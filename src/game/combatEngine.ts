@@ -955,18 +955,18 @@ export class Vf1CombatEngine {
           this.startAttack(f, 'somersault');
           return;
         }
-        // Authentic 1993 VF1 V60 0xFE9CAA..0xFE9E09 ↑+P Leaping Down Attack (追い討ち):
-        // - stateFrame 1..4  (ultra-short/short ↑ tap): Small Down Attack (ROM Bank 2 rY arc, startY = 0)
-        // - stateFrame 5..10 (slightly longer ↑ hold during takeoff): High-Leap Down Attack (tall ballistic arc)
-        // - stateFrame > 10  (already rising in a normal jump): NEVER cancel into pounce -> normal jump punch!
+        // Authentic 1993 VF1 V60 0xFE9CAA..0xFE9ECF / HighJump 0x0C (66E=7 @ 30Hz = 14f @ 60Hz):
+        // - stateFrame 0..2  (simultaneous / instant ↑+P): Small Down Attack (208[R17], ROM Bank 2 rY arc)
+        // - stateFrame 3..22 (↑ held past instant tap, through V60 66E takeoff): High-Leap Down Attack (278[R17], ballistic arc)
+        // - stateFrame > 22  (late jump): normal Jump Punch (jp)
         if (
-          f.stateFrame <= 10 &&
+          f.stateFrame <= 22 &&
           inp.pPressed &&
           this.isOpponentDownTargetable(opp, 0.45) &&
           !opp.downHitTaken &&
           Math.hypot(opp.x - f.x, opp.z - f.z) < 4.8
         ) {
-          const highLeapY = f.stateFrame >= 5 ? Math.max(f.y, 0.72) : 0;
+          const highLeapY = f.stateFrame >= 3 ? Math.max(f.y, 0.72) : 0;
           this.startPounceAttack(f, opp, highLeapY);
           return;
         }
@@ -2838,8 +2838,8 @@ export class Vf1CombatEngine {
       me.state !== 'getup' &&
       dist < 4.0
     ) {
-      // If already in the takeoff window for a high-leap pounce (5..10f), press P cleanly!
-      if (me.state === 'jump' && me.stateFrame >= 5 && me.stateFrame <= 10) {
+      // If already climbing in a jump for a high-leap pounce (V60 66E=14f @ 60Hz), press P cleanly!
+      if (me.state === 'jump' && me.stateFrame >= 6 && me.stateFrame <= 14) {
         inp.up = true;
         inp.p = true;
         inp.pPressed = true;
