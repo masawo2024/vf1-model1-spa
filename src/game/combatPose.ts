@@ -798,7 +798,18 @@ function selectRomClip(
       else if (moveId === 'pounce') clip = getMotion(catalog, tbl.pounce) ?? b1.get(15);
       else if (moveId === 'lowDown') clip = getMotion(catalog, tbl.lowDown ?? tbl.cp);
       else if (moveId === 'jp') clip = b1.get(VF1_BANK1_MOTIONS.jp);
-      else if (moveId === 'jk') clip = b1.get(VF1_BANK1_MOTIONS.jk);
+      else if (moveId === 'jk') {
+        // V60 0x07000 k=50 per-fighter high jump kick (dur30=28, hit=5..7, lvl=1 MID, reach=1.10m):
+        //   Pai/Jacky/Kage -> B2#518 (dmg=14), Wolf/Jeffry -> B2#519 (dmg=22), Akira/Sarah/Lau/Dural -> B1#52 (dmg=18)
+        const baseId = (f.fighterId ?? '').replace(/-2p$/, '');
+        if (baseId === 'pai' || baseId === 'jacky' || baseId === 'kage') {
+          clip = catalog.bank2.get(518) ?? b1.get(52) ?? b1.get(VF1_BANK1_MOTIONS.jk);
+        } else if (baseId === 'wolf' || baseId === 'jeffry') {
+          clip = catalog.bank2.get(519) ?? b1.get(52) ?? b1.get(VF1_BANK1_MOTIONS.jk);
+        } else {
+          clip = b1.get(52) ?? b1.get(VF1_BANK1_MOTIONS.jk);
+        }
+      }
 
       clip = clip ?? getMotion(catalog, tbl.p1) ?? b1.get(VF1_BANK1_MOTIONS.p1);
       // Play authentic Sega AM2 attack, combo & down-attack clips at 1:1 NATIVE 30Hz speed (0.5 ROM frames per 60Hz tick)

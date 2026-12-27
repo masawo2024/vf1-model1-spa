@@ -975,8 +975,8 @@ export class Vf1CombatEngine {
         f.moveFrame++;
         const timing = getFighterMoveTiming(f.fighterId, f.moveId);
         this.emitMoveWhooshIfDue(f, timing);
-        // Never switch a high-leap pounce into mid-air 'jump' (flailing legs) before touching the floor!
-        if (f.moveId !== 'pounce' && f.moveFrame >= timing.total60) {
+        // Never switch a pounce or high jump kick (V60 k=50) back into mid-air 'jump' before landing!
+        if (f.moveId !== 'pounce' && f.moveId !== 'jk' && f.moveFrame >= timing.total60) {
           f.state = 'jump';
           f.moveId = null;
           f.stateFrame = 0;
