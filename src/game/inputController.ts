@@ -7,8 +7,8 @@ type ActionButton = 'p' | 'k' | 'g' | 'throw';
  * Unified low-latency PC Keyboard + W3C Gamepad (Xbox / Android / iOS MFi / PlayStation / Generic)
  * + Multi-Touch Sega Astro City 8-Way Arcade Stick & 3-Button Pad for Virtua Fighter 1.
  */
-// V60 FEAA36 @ feaab6 (epr-16080/16081): tight double-tap dash flag = #7 frames @ 30Hz (233ms; outer window #C = 12 frames)
-const V60_DASH_WINDOW_MS = 233;
+// V60 FEAA36 (epr-16080/16081): outer double-tap dash window #C = 12 frames @ 30Hz (400ms; 350ms responsive threshold)
+const V60_DASH_WINDOW_MS = 350;
 const GAMEPAD_STICK_DEADZONE = 0.28;
 const GAMEPAD_TRIGGER_THRESHOLD = 0.35;
 

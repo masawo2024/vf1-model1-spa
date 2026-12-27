@@ -45,6 +45,7 @@ import { getFighterCommandList } from './game/moves';
 import { Vf1InputController } from './game/inputController';
 import { formatInputGlyphs, MoveTestController } from './game/moveTester';
 import { Vf1AttractDemoDirector } from './game/attractDemo';
+import { decodeRomTitleLogoDataUrl } from './model1/titleLogoDecoder';
 
 type VPadWidgetId = 'stick' | 'g' | 'p' | 'k';
 
@@ -59,6 +60,20 @@ type VPadLayout = Record<VPadWidgetId, VPadWidgetGeom>;
 const VPAD_WIDGET_IDS: VPadWidgetId[] = ['stick', 'g', 'p', 'k'];
 const VPAD_LAYOUT_STORAGE_KEY = 'vf1_vpad_layout_v2';
 const QUALITY_STORAGE_KEY = 'vf1_graphics_quality_v1';
+const FULLSCREEN_ASPECT_STORAGE_KEY = 'vf1_fullscreen_aspect_v1';
+
+const ARCADE_CHAR_ROSTER = [
+  { id: 'akira',  name: 'AKIRA',  fullName: 'AKIRA YUKI',     style: 'BAJIQUAN / 八極拳',    country: 'JAPAN' },
+  { id: 'pai',    name: 'PAI',    fullName: 'PAI CHAN',       style: 'ENSHOUKEN / 燕青拳',   country: 'HONG KONG' },
+  { id: 'lau',    name: 'LAU',    fullName: 'LAU CHAN',       style: 'KOENKEN / 虎燕拳',     country: 'CHINA' },
+  { id: 'wolf',   name: 'WOLF',   fullName: 'WOLF HAWKFIELD', style: 'PRO WRESTLING',       country: 'CANADA' },
+  { id: 'jeffry', name: 'JEFFRY', fullName: 'JEFFRY McWILD',  style: 'PANKRATION',          country: 'AUSTRALIA' },
+  { id: 'kage',   name: 'KAGE',   fullName: 'KAGE-MARU',      style: 'HAGAKURE NINJUTSU',   country: 'JAPAN' },
+  { id: 'sarah',  name: 'SARAH',  fullName: 'SARAH BRYANT',   style: 'MARTIAL ARTS',        country: 'U.S.A.' },
+  { id: 'jacky',  name: 'JACKY',  fullName: 'JACKY BRYANT',   style: 'JEET KUNE DO',        country: 'U.S.A.' },
+] as const;
+
+const ARCADE_STAGE_LADDER = ['jacky', 'jeffry', 'sarah', 'kage', 'pai', 'wolf', 'lau', 'akira', 'dural'] as const;
 const VPAD_X_MIN = 2;
 const VPAD_X_MAX = 98;
 const VPAD_Y_MIN = 2;
@@ -118,6 +133,15 @@ class Vf1ViewerApp {
   private attractDemo = new Vf1AttractDemoDirector();
   private attractSavedBgmSlot = 4;
   private lastAttractUiKey = '';
+  private lastAttractAct = '';
+  private romTitleLogoUrl: string | null = null;
+  private charSelectActive = false;
+  private charSelectIdx = 0;
+  private charSelectPadCooldown = 0;
+  private arcadeModeActive = false;
+  private arcadeStageIdx = 0;
+  private arcadeAdvanceTimer = 0;
+  private fullScreenAspect = false;
   private showInputMonitor = true;
   private lastInputHudKey = '';
   private wasAutoTesting = false;
@@ -220,7 +244,7 @@ class Vf1ViewerApp {
                 <button id="btn-play-fullscreen" class="btn" style="flex:1">⛶ Fullscreen</button>
               </div>
               <div class="row" style="margin-top:6px;">
-                <button id="btn-attract-demo" class="btn secondary" style="flex:1">🎬 オープニングデモ</button>
+                <button id="btn-attract-demo" class="btn secondary" style="flex:1">🕹 アーケードモード</button>
                 <button id="btn-app-reload" class="btn secondary" style="flex:0 0 auto" title="アプリを再読み込み（最新版を反映）">↻ リロード</button>
               </div>
 
@@ -299,6 +323,7 @@ class Vf1ViewerApp {
                 <label class="toggle"><input id="chk-play-bgm" type="checkbox" checked /> ROM BGM</label>
                 <label class="toggle"><input id="chk-touch-pad" type="checkbox" /> Touch Pad</label>
                 <label class="toggle"><input id="chk-play-30fps" type="checkbox" /> 30 FPS VF1</label>
+                <label class="toggle" style="grid-column: span 2;"><input id="chk-fullscreen-aspect" type="checkbox" /> 全画面比率表示 (OFF時は縦長画面で4:3上部表示)</label>
                 <label class="toggle" style="grid-column: span 2;"><input id="chk-spectate-mode" type="checkbox" /> 観戦モード (ランダムCPU連続バトル)</label>
               </div>
 
@@ -653,105 +678,124 @@ class Vf1ViewerApp {
         </aside>
 
         <main id="viewport-wrap" class="viewport-wrap">
-          <div id="viewport" style="width:100%;height:100%;"></div>
+          <div id="game-screen" class="game-screen">
+            <div id="viewport" style="width:100%;height:100%;"></div>
+
+            <!-- 1993 VIRTUA FIGHTER 1 ARCADE HUD (Exact 1993 Model 1 Layout) -->
+            <div id="arcade-hud" class="arcade-hud">
+              <div class="vf-topbar">
+                <div class="vf-side p1">
+                  <div class="vf-hp-frame">
+                    <div id="hud-p1-trail" class="vf-hp-trail" style="width:100%"></div>
+                    <div id="hud-p1-fill" class="vf-hp-fill" style="width:100%"></div>
+                  </div>
+                  <div class="vf-name-row">
+                    <span id="hud-p1-name" class="vf-name">AKIRA</span>
+                    <div class="vf-win-wrap">
+                      <span class="vf-win-tag">WIN</span>
+                      <div class="vf-pips">
+                        <span id="hud-p1-pip-0" class="vf-pip"></span>
+                        <span id="hud-p1-pip-1" class="vf-pip"></span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="vf-sub-row">
+                    <span id="hud-p1-move" class="vf-move-tag"></span>
+                    <span id="hud-p1-callout" class="vf-callout"></span>
+                  </div>
+                </div>
+
+                <div class="vf-timer-wrap">
+                  <span class="vf-time-tag">TIME</span>
+                  <div class="vf-timer-box">
+                    <div id="hud-timer" class="vf-timer">
+                      <span id="hud-timer-sec" class="vf-timer-sec">30</span><span id="hud-timer-cs-wrap" class="vf-timer-cs-wrap"><span class="vf-timer-quote">"</span><span id="hud-timer-cs" class="vf-timer-cs">00</span></span>
+                    </div>
+                  </div>
+                  <span id="hud-round-label" class="vf-round-label">ROUND 1</span>
+                </div>
+
+                <div class="vf-side p2">
+                  <div class="vf-hp-frame">
+                    <div id="hud-p2-trail" class="vf-hp-trail" style="width:100%"></div>
+                    <div id="hud-p2-fill" class="vf-hp-fill" style="width:100%"></div>
+                  </div>
+                  <div class="vf-name-row">
+                    <span id="hud-p2-name" class="vf-name">DURAL</span>
+                    <div class="vf-win-wrap">
+                      <span class="vf-win-tag">WIN</span>
+                      <div class="vf-pips">
+                        <span id="hud-p2-pip-0" class="vf-pip"></span>
+                        <span id="hud-p2-pip-1" class="vf-pip"></span>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="vf-sub-row">
+                    <span id="hud-p2-move" class="vf-move-tag"></span>
+                    <span id="hud-p2-callout" class="vf-callout"></span>
+                  </div>
+                </div>
+              </div>
+
+              <div id="hud-replay-badge" class="vf-replay-badge">
+                <span class="vf-replay-dot">●</span> REPLAY <span class="vf-replay-hint">P/K/G SKIP</span>
+              </div>
+
+              <div id="hud-banner" class="vf-banner">
+                <div id="hud-banner-title" class="vf-banner-title">ROUND 1</div>
+                <div id="hud-banner-sub" class="vf-banner-sub">READY...</div>
+                <button id="btn-hud-rematch" class="vf-rematch-btn">▶ REMATCH</button>
+              </div>
+              <!-- 1993 VF1 Opening Attract Demo & Runtime ROM Title Logo Overlay -->
+              <div id="attract-overlay" class="attract-overlay">
+                <div id="attract-title-box" class="attract-title-box">
+                  <div class="attract-title-main">VIRTUA FIGHTER</div>
+                  <div class="attract-title-sub">SEGA AM2 · MODEL 1 (1993)</div>
+                </div>
+                <div id="attract-full-logo" class="attract-full-logo">
+                  <img id="attract-rom-logo-img" class="attract-rom-logo-img" alt="Virtua Fighter 1993 ROM Title Logo" />
+                </div>
+                <div id="attract-profile-box" class="attract-profile-box">
+                  <div id="attract-prof-name" class="attract-prof-name">AKIRA YUKI</div>
+                  <div id="attract-prof-style" class="attract-prof-style">BAJIQUAN / 八極拳</div>
+                  <div id="attract-prof-country" class="attract-prof-country">JAPAN</div>
+                </div>
+                <div id="attract-demo-badge" class="attract-demo-badge">DEMO PLAY</div>
+                <div class="attract-footer">
+                  <span class="attract-press-start">PRESS START / TAP TO PLAY</span>
+                </div>
+              </div>
+              <!-- 1993 VF1 Arcade Character Select Overlay -->
+              <div id="char-select-overlay" class="char-select-overlay">
+                <div class="cs-header">
+                  <div class="cs-title">SELECT YOUR FIGHTER</div>
+                  <div class="cs-sub">ARCADE MODE · STAGE 1–8 + FINAL BOSS DURAL</div>
+                </div>
+                <div id="cs-bio" class="cs-bio">
+                  <div id="cs-bio-name" class="cs-bio-name">AKIRA YUKI</div>
+                  <div id="cs-bio-meta" class="cs-bio-meta">BAJIQUAN / 八極拳 · JAPAN</div>
+                </div>
+                <div id="cs-grid" class="cs-grid"></div>
+                <div class="cs-actions">
+                  <button type="button" id="btn-cs-start" class="btn amber cs-start-btn">▶ FIGHT! (START)</button>
+                </div>
+              </div>
+              <!-- Live Lever & Button Input Monitor (Auto & Manual Verification) -->
+              <div id="input-monitor-hud" class="input-monitor-hud">
+                <span id="im-mode" class="im-badge manual">MANUAL</span>
+                <span id="im-arrow" class="im-arrow">●</span>
+                <span id="im-btn-p" class="im-btn">P</span>
+                <span id="im-btn-k" class="im-btn">K</span>
+                <span id="im-btn-g" class="im-btn">G</span>
+                <span id="im-move" class="im-move">READY</span>
+              </div>
+            </div>
+          </div>
 
           <button id="btn-exit-fs" class="btn btn-sm btn-exit-fs">☰ Setup / Exit</button>
           <button id="btn-audio-pill" class="audio-pill active" title="音声 ON / OFF 切替">🔊</button>
           <button id="btn-hud-pause" class="hud-pause-pill" title="一時停止 / 再開">⏸</button>
           <button id="btn-vpad-quick-edit" class="vpad-quick-edit-pill" title="仮想パッドの位置・サイズをスワイプ＆−/＋で調整">⚙ 配置</button>
-
-          <!-- 1993 VIRTUA FIGHTER 1 ARCADE HUD (Exact 1993 Model 1 Layout) -->
-          <div id="arcade-hud" class="arcade-hud">
-            <div class="vf-topbar">
-              <div class="vf-side p1">
-                <div class="vf-hp-frame">
-                  <div id="hud-p1-trail" class="vf-hp-trail" style="width:100%"></div>
-                  <div id="hud-p1-fill" class="vf-hp-fill" style="width:100%"></div>
-                </div>
-                <div class="vf-name-row">
-                  <span id="hud-p1-name" class="vf-name">AKIRA</span>
-                  <div class="vf-win-wrap">
-                    <span class="vf-win-tag">WIN</span>
-                    <div class="vf-pips">
-                      <span id="hud-p1-pip-0" class="vf-pip"></span>
-                      <span id="hud-p1-pip-1" class="vf-pip"></span>
-                    </div>
-                  </div>
-                </div>
-                <div class="vf-sub-row">
-                  <span id="hud-p1-move" class="vf-move-tag"></span>
-                  <span id="hud-p1-callout" class="vf-callout"></span>
-                </div>
-              </div>
-
-              <div class="vf-timer-wrap">
-                <span class="vf-time-tag">TIME</span>
-                <div class="vf-timer-box">
-                  <div id="hud-timer" class="vf-timer">
-                    <span id="hud-timer-sec" class="vf-timer-sec">30</span><span id="hud-timer-cs-wrap" class="vf-timer-cs-wrap"><span class="vf-timer-quote">"</span><span id="hud-timer-cs" class="vf-timer-cs">00</span></span>
-                  </div>
-                </div>
-                <span id="hud-round-label" class="vf-round-label">ROUND 1</span>
-              </div>
-
-              <div class="vf-side p2">
-                <div class="vf-hp-frame">
-                  <div id="hud-p2-trail" class="vf-hp-trail" style="width:100%"></div>
-                  <div id="hud-p2-fill" class="vf-hp-fill" style="width:100%"></div>
-                </div>
-                <div class="vf-name-row">
-                  <span id="hud-p2-name" class="vf-name">DURAL</span>
-                  <div class="vf-win-wrap">
-                    <span class="vf-win-tag">WIN</span>
-                    <div class="vf-pips">
-                      <span id="hud-p2-pip-0" class="vf-pip"></span>
-                      <span id="hud-p2-pip-1" class="vf-pip"></span>
-                    </div>
-                  </div>
-                </div>
-                <div class="vf-sub-row">
-                  <span id="hud-p2-move" class="vf-move-tag"></span>
-                  <span id="hud-p2-callout" class="vf-callout"></span>
-                </div>
-              </div>
-            </div>
-
-            <div id="hud-replay-badge" class="vf-replay-badge">
-              <span class="vf-replay-dot">●</span> REPLAY <span class="vf-replay-hint">P/K/G SKIP</span>
-            </div>
-
-            <div id="hud-banner" class="vf-banner">
-              <div id="hud-banner-title" class="vf-banner-title">ROUND 1</div>
-              <div id="hud-banner-sub" class="vf-banner-sub">READY...</div>
-              <button id="btn-hud-rematch" class="vf-rematch-btn">▶ REMATCH</button>
-            </div>
-            <!-- 1993 VF1 Opening Attract Demo Overlay -->
-            <div id="attract-overlay" class="attract-overlay">
-              <div id="attract-title-box" class="attract-title-box">
-                <div class="attract-title-main">VIRTUA FIGHTER</div>
-                <div class="attract-title-sub">SEGA AM2 · MODEL 1 (1993) · OPENING ATTRACT DEMO</div>
-              </div>
-              <div id="attract-profile-box" class="attract-profile-box">
-                <div id="attract-prof-name" class="attract-prof-name">AKIRA YUKI</div>
-                <div id="attract-prof-style" class="attract-prof-style">BAJIQUAN / 八極拳</div>
-                <div id="attract-prof-country" class="attract-prof-country">JAPAN</div>
-              </div>
-              <div id="attract-demo-badge" class="attract-demo-badge">DEMO PLAY</div>
-              <div class="attract-footer">
-                <span class="attract-press-start">PRESS ANY KEY OR CLICK TO PLAY</span>
-                <button type="button" id="btn-exit-attract" class="btn btn-sm amber">■ デモ終了</button>
-              </div>
-            </div>
-            <!-- Live Lever & Button Input Monitor (Auto & Manual Verification) -->
-            <div id="input-monitor-hud" class="input-monitor-hud">
-              <span id="im-mode" class="im-badge manual">MANUAL</span>
-              <span id="im-arrow" class="im-arrow">●</span>
-              <span id="im-btn-p" class="im-btn">P</span>
-              <span id="im-btn-k" class="im-btn">K</span>
-              <span id="im-btn-g" class="im-btn">G</span>
-              <span id="im-move" class="im-move">READY</span>
-            </div>
-          </div>
 
           <!-- SEGA ASTRO CITY 8-WAY ARCADE STICK & MULTI-TOUCH 3-BUTTON PAD -->
           <div id="virtual-pad" class="virtual-pad">
@@ -831,7 +875,7 @@ class Vf1ViewerApp {
           </div>
 
           <div class="hud-top-right">
-            <div class="hud-build-ts" id="hud-build-ts">v124 · ${__VF1_BUILD_TIME__}</div>
+            <div class="hud-build-ts" id="hud-build-ts">v125 · ${__VF1_BUILD_TIME__}</div>
             <div class="hud-fps" id="hud-fps">-- FPS</div>
             <div id="hud-framems">CPU render: -- ms</div>
             <div id="hud-tris">Tris: -- | Calls: --</div>
@@ -842,7 +886,7 @@ class Vf1ViewerApp {
             Move: A/D/W/S · P: J/X · K: K/C · G: L/Z · Throw: U/Space
           </div>
 
-          <div id="drop-overlay" class="drop-overlay">
+          <div id="drop-overlay" class="drop-overlay hidden">
             <div id="drop-card" class="drop-card">
               <h2>Virtua Fighter 1 (Sega Model 1)</h2>
               <p>
@@ -919,6 +963,34 @@ class Vf1ViewerApp {
       btn.addEventListener('click', () => this.applyPreset(preset));
       presetGrid.appendChild(btn);
     }
+
+    // Build 1993 VF1 Character Select grid (8 authentic playable fighters)
+    const csGrid = this.el('cs-grid');
+    ARCADE_CHAR_ROSTER.forEach((ch, idx) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'cs-card';
+      card.dataset.csIdx = String(idx);
+      card.innerHTML = `<span class="cs-card-num">${idx + 1}</span><span class="cs-card-name">${ch.name}</span><span class="cs-card-country">${ch.country}</span>`;
+      card.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (!this.charSelectActive) return;
+        if (this.charSelectIdx === idx) {
+          this.confirmCharSelect();
+        } else {
+          this.selectCharCursor(idx);
+        }
+      });
+      csGrid.appendChild(card);
+    });
+
+    // Load Full-Screen aspect toggle (default OFF -> authentic 4:3 pinned at top on narrow/portrait screens!)
+    try {
+      this.fullScreenAspect = window.localStorage.getItem(FULLSCREEN_ASPECT_STORAGE_KEY) === '1';
+    } catch {
+      this.fullScreenAspect = false;
+    }
+    this.el<HTMLInputElement>('chk-fullscreen-aspect').checked = this.fullScreenAspect;
 
     // Populate curated AM2 ROM Motion presets
     const motPresetSel = this.el<HTMLSelectElement>('rom-motion-preset');
@@ -997,27 +1069,62 @@ class Vf1ViewerApp {
     });
     this.el('btn-attract-demo').addEventListener('click', () => {
       if (!this.romSet) return;
-      if (this.attractDemo.active) {
-        this.stopAttractDemo();
+      if (this.attractDemo.active || this.charSelectActive || this.arcadeModeActive) {
+        this.enterDebugMode();
       } else {
         void this.audio.unlock().then(() => {
           this.startAttractDemo();
         });
       }
     });
-    this.el('btn-exit-attract').addEventListener('click', (e) => {
+    this.el('btn-cs-start').addEventListener('click', (e) => {
       e.stopPropagation();
-      this.stopAttractDemo();
-    });
-    window.addEventListener('keydown', (e) => {
-      if (this.attractDemo.active && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        e.preventDefault();
-        this.stopAttractDemo();
+      if (this.charSelectActive) {
+        this.confirmCharSelect();
       }
     });
-    this.el('viewport').addEventListener('pointerdown', () => {
+    this.el<HTMLInputElement>('chk-fullscreen-aspect').addEventListener('change', (e) => {
+      this.fullScreenAspect = (e.target as HTMLInputElement).checked;
+      try {
+        window.localStorage.setItem(FULLSCREEN_ASPECT_STORAGE_KEY, this.fullScreenAspect ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      this.applyViewportAspectLayout();
+    });
+    window.addEventListener('resize', () => this.applyViewportAspectLayout());
+    this.applyViewportAspectLayout();
+
+    window.addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if (this.attractDemo.active && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        void this.audio.unlock().then(() => this.openCharSelectFromAttract());
+        return;
+      }
+      if (this.charSelectActive && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+          e.preventDefault();
+          this.selectCharCursor((this.charSelectIdx + 1) % ARCADE_CHAR_ROSTER.length);
+        } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+          e.preventDefault();
+          this.selectCharCursor((this.charSelectIdx + ARCADE_CHAR_ROSTER.length - 1) % ARCADE_CHAR_ROSTER.length);
+        } else if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') {
+          e.preventDefault();
+          this.selectCharCursor((this.charSelectIdx + 4) % ARCADE_CHAR_ROSTER.length);
+        } else if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+          e.preventDefault();
+          this.selectCharCursor((this.charSelectIdx + 4) % ARCADE_CHAR_ROSTER.length);
+        } else if (e.key === 'Enter' || e.key === ' ' || e.key === 'j' || e.key === 'J' || e.key === 'k' || e.key === 'K') {
+          e.preventDefault();
+          this.confirmCharSelect();
+        }
+      }
+    });
+    this.el('game-screen').addEventListener('pointerdown', (e) => {
+      if ((e.target as HTMLElement)?.closest('#char-select-overlay')) return;
       if (this.attractDemo.active) {
-        this.stopAttractDemo();
+        void this.audio.unlock().then(() => this.openCharSelectFromAttract());
       }
     });
 
@@ -1227,7 +1334,7 @@ class Vf1ViewerApp {
         });
       }
       if (this.attractDemo.active) {
-        this.stopAttractDemo();
+        this.openCharSelectFromAttract();
       }
     });
     this.input.onGamepadChange((count, label) => {
@@ -1352,10 +1459,34 @@ class Vf1ViewerApp {
       // Always poll connected Xbox / Android / iOS gamepads for system buttons (Start=Pause/Rematch, Any=Exit Demo/Audio Unlock)
       this.input.pollGamepadSystem();
 
+      // === 1993 VF1 CHARACTER SELECT SCREEN ===
+      if (this.charSelectActive) {
+        this.pollCharSelectGamepad();
+        this.combat.p1.state = 'idle';
+        this.combat.p1.stateFrame++;
+        return {
+          p1: this.combat.p1,
+          p2: this.combat.p2,
+          phase: 'fighting',
+          cameraShake: 0,
+          hideP2: true,
+          customCamera: {
+            pos: [0.35, 1.32, 2.75],
+            look: [0.0, 1.02, 0.0],
+            fov: 40,
+            hardCut: false,
+          },
+        };
+      }
+
       // === 1993 VF1 OPENING ATTRACT DEMO MODE ===
       if (this.attractDemo.active) {
         const af = this.attractDemo.step();
         if (!af) return null;
+        this.lastAttractAct = af.act;
+        if (af.restartOpeningBgm) {
+          this.startOpeningAttractBgm();
+        }
         if (af.sceneSwap && this.romSet && this.catalog) {
           this.loadAttractScene(af.sceneSwap);
         }
@@ -1366,7 +1497,22 @@ class Vf1ViewerApp {
           this.playCombatSfx(sfx);
         }
 
+        if (af.act === 'title_logo') {
+          return {
+            p1: this.combat.p1,
+            p2: this.combat.p2,
+            phase: 'fighting',
+            cameraShake: 0,
+            hideP2: true,
+            customCamera: null,
+          };
+        }
+
         if (af.act === 'demo_bout') {
+          // Authentic 1993 VF1 Arcade Attract Demo Play: SILENT BGM (combat SFX only)!
+          if (this.bgm.isPlaying()) {
+            this.bgm.stop();
+          }
           const rigs = this.viewer.getRigs();
           this.combat.replayEnabled = false;
           const aiP1 = this.combat.computeAttractP1Input();
@@ -1404,8 +1550,8 @@ class Vf1ViewerApp {
             dst.activeThrowSlot = src.activeThrowSlot;
             dst.victoryVariant = src.victoryVariant ?? 0;
             dst.directRomMotion = src.directRomMotion;
-            dst.hatKnockedOff = false;
-            dst.hatKnockImpulse = null;
+            dst.hatKnockedOff = !!src.hatKnockedOff;
+            dst.hatKnockImpulse = src.hatKnockImpulse ?? null;
           };
           applyAttractActor(this.combat.p1, af.pairPoses.p1);
           applyAttractActor(this.combat.p2, af.pairPoses.p2);
@@ -1418,6 +1564,26 @@ class Vf1ViewerApp {
           hideP2: false,
           customCamera: af.camera,
         };
+      }
+
+      // === 1993 VF1 ARCADE MODE STAGE PROGRESSION ===
+      if (this.arcadeModeActive && this.combat.phase === 'match_end') {
+        if (this.combat.p1.wins >= this.combat.p2.wins) {
+          this.arcadeAdvanceTimer++;
+          const waitFrames = this.arcadeStageIdx >= ARCADE_STAGE_LADDER.length - 1 ? 280 : 200;
+          if (this.arcadeAdvanceTimer >= waitFrames) {
+            this.arcadeAdvanceTimer = 0;
+            if (this.arcadeStageIdx < ARCADE_STAGE_LADDER.length - 1) {
+              this.startArcadeStage(this.arcadeStageIdx + 1);
+            } else {
+              // Cleared all 8 stages + Dural! Return to Opening Attract Demo
+              this.arcadeModeActive = false;
+              this.startAttractDemo();
+            }
+          }
+        }
+      } else {
+        this.arcadeAdvanceTimer = 0;
       }
 
       if (this.spectateMode && this.combat.phase === 'match_end') {
@@ -1784,24 +1950,22 @@ class Vf1ViewerApp {
   private async tryAutoLoadDevRom(): Promise<void> {
     const status = this.el('load-status');
 
-    // 1. Check browser-local IndexedDB cache first so returning users auto-launch with zero drag-and-drop!
-    status.textContent = 'ブラウザ内キャッシュ（IndexedDB）を確認中...';
+    // 1. Check browser-local IndexedDB cache silently — NEVER show the ROM upload card when already cached!
     const cached = await loadCachedRom();
     if (cached) {
       try {
-        status.textContent = `保存済みROMを自動起動中: ${cached.name} ...`;
         this.romCachedInBrowser = true;
         this.ingestRomBuffer(cached.buffer, cached.name);
         return;
       } catch {
-        // Corrupt or outdated cache entry — clear and fall through cleanly
         await clearCachedRom();
         this.romCachedInBrowser = false;
       }
     }
 
-    // 2. Production SPA (e.g. GitHub Pages): prompt once; subsequent visits auto-launch from IndexedDB!
+    // 2. Production SPA (e.g. GitHub Pages): no cached ROM yet — show upload overlay once
     if (!import.meta.env.DEV) {
+      this.el('drop-overlay').classList.remove('hidden');
       status.textContent =
         '初回のみお手持ちの VF1 ROM ZIP をドラッグ＆ドロップまたは選択してください（ブラウザ内に自動保存され、次回から自動起動します）。';
       return;
@@ -1813,16 +1977,17 @@ class Vf1ViewerApp {
       if (!listRes.ok) throw new Error('Dev ROM middleware unavailable');
       const { files } = (await listRes.json()) as { files: string[] };
       if (!files || files.length === 0) {
+        this.el('drop-overlay').classList.remove('hidden');
         status.textContent = 'ZIPファイルをドラッグ＆ドロップするか選択してください。';
         return;
       }
       const target = files[0];
-      status.textContent = `ローカルROM読込中: ${target} ...`;
       const romRes = await fetch(`/__dev_rom/${encodeURIComponent(target)}`);
       if (!romRes.ok) throw new Error(`HTTP ${romRes.status}`);
       const buf = await romRes.arrayBuffer();
       this.ingestRomBuffer(buf, target);
     } catch {
+      this.el('drop-overlay').classList.remove('hidden');
       status.textContent = 'ZIPファイルをここにドラッグ＆ドロップするか、「ZIPファイルを選択」を押してください。';
       this.el('btn-retry-dev').style.display = 'inline-block';
     }
@@ -1890,13 +2055,21 @@ class Vf1ViewerApp {
       bankSel.appendChild(opt);
     }
 
+    // Decode authentic 496x384 1993 VF1 Title Logo at runtime strictly from loaded ROM (zero embedded assets!)
+    this.romTitleLogoUrl = decodeRomTitleLogoDataUrl(romSet);
+    const logoImg = document.getElementById('attract-rom-logo-img') as HTMLImageElement | null;
+    if (logoImg && this.romTitleLogoUrl) {
+      logoImg.src = this.romTitleLogoUrl;
+    }
+
     this.populateRomInspector();
     this.rebuildObjectList();
     this.rebuildPcmList();
     this.previewSelectedSample(false);
 
-    // Launch directly into Milestone 3 Playable 1v1 Arcade Mode on real ROM Stage Ring!
-    this.enterPlayMode(true);
+    // Authentic 1993 Arcade Cabinet Boot: launch directly into Opening Attract Demo!
+    this.applyViewportAspectLayout();
+    this.startAttractDemo();
   }
 
   private shortFighterName(defName: string): string {
@@ -1990,10 +2163,58 @@ class Vf1ViewerApp {
     this.updatePlayBottomHint();
   }
 
-  private startPlayBgmIfReady(): void {
-    if (!this.isPlayMode || !this.playBgmEnabled) return;
+  private applyViewportAspectLayout(): void {
+    const isPortraitNarrow = window.innerHeight > window.innerWidth * 1.05;
+    const usePortrait43 = isPortraitNarrow && !this.fullScreenAspect;
+    this.el('viewport-wrap').classList.toggle('portrait-43', usePortrait43);
+    this.el('app-layout').classList.toggle('portrait-43', usePortrait43);
+    this.viewer.triggerResize();
+    requestAnimationFrame(() => this.viewer.triggerResize());
+  }
+
+  private updateArcadeDebugButtonLabel(): void {
+    const inArcadeFlow = this.attractDemo.active || this.charSelectActive || this.arcadeModeActive;
+    this.el('btn-attract-demo').textContent = inArcadeFlow
+      ? '🛠 デバッグモード'
+      : '🕹 アーケードモード';
+  }
+
+  private startOpeningAttractBgm(): void {
+    if (!this.playBgmEnabled || this.audioUserMuted) return;
     const ctx = this.audio.getContext();
     if (!ctx || ctx.state !== 'running') return;
+    // Exact V60 0xFE0969 Opening Demo BGM command (#AE1013 -> Slot #19 Advertize / Opening, 32.98s)!
+    const attractTrack =
+      this.bgm.tracks.find((t) => t.slotId === 19) ??
+      this.bgm.tracks.find((t) => t.slotId === 6) ??
+      this.bgm.tracks[0];
+    if (attractTrack) {
+      this.bgm.playTrack(attractTrack.slotId, ctx);
+    }
+  }
+
+  private startPlayBgmIfReady(): void {
+    if (!this.isPlayMode || !this.playBgmEnabled || this.audioUserMuted) return;
+    const ctx = this.audio.getContext();
+    if (!ctx || ctx.state !== 'running') return;
+    if (this.attractDemo.active) {
+      // Act 2 Demo Play is SILENT in 1993 VF1 arcade cabinet (SFX only, zero BGM!)
+      if (this.lastAttractAct === 'demo_bout') {
+        if (this.bgm.isPlaying()) this.bgm.stop();
+        return;
+      }
+      if (!this.bgm.isPlaying() || this.bgm.getCurrentSlotId() !== 19) {
+        this.startOpeningAttractBgm();
+      }
+      return;
+    }
+    if (this.charSelectActive) {
+      const selTrack = this.bgm.tracks.find((t) => t.slotId === 1) ?? this.bgm.tracks[0];
+      if (selTrack && (!this.bgm.isPlaying() || this.bgm.getCurrentSlotId() !== selTrack.slotId)) {
+        this.bgm.playTrack(selTrack.slotId, ctx);
+      }
+      return;
+    }
     if (!this.bgm.isPlaying() || this.bgm.getCurrentSlotId() !== this.selectedBgmSlot) {
       this.bgm.playTrack(this.selectedBgmSlot, ctx);
     }
@@ -2001,6 +2222,9 @@ class Vf1ViewerApp {
 
   private startAttractDemo(): void {
     if (!this.romSet || !this.catalog) return;
+    this.charSelectActive = false;
+    this.arcadeModeActive = false;
+    this.el('char-select-overlay').classList.remove('visible');
     if (!this.isPlayMode) {
       this.enterPlayMode(false);
     }
@@ -2009,36 +2233,177 @@ class Vf1ViewerApp {
     this.attractSavedBgmSlot = this.selectedBgmSlot;
     this.attractDemo.start();
     this.lastAttractUiKey = '';
+    this.lastAttractAct = 'v60_opening';
     this.el('viewport-wrap').classList.add('attract-mode');
+    this.el('viewport-wrap').classList.remove('char-select-mode');
     this.el('attract-overlay').classList.add('visible');
-    this.el('btn-attract-demo').textContent = '■ オープニングデモ終了';
     this.el('sidebar').classList.remove('open');
-
-    // Exact V60 0xFE0969 Opening Demo BGM command (#AE1013 -> Slot #19 Advertize / Opening)!
-    if (this.playBgmEnabled) {
-      const ctx = this.audio.getContext();
-      if (ctx && ctx.state === 'running') {
-        const attractTrack =
-          this.bgm.tracks.find((t) => t.slotId === 19) ??
-          this.bgm.tracks.find((t) => t.slotId === 6) ??
-          this.bgm.tracks[0];
-        if (attractTrack) {
-          this.bgm.playTrack(attractTrack.slotId, ctx);
-        }
-      }
-    }
+    this.updateArcadeDebugButtonLabel();
+    this.startOpeningAttractBgm();
     this.updateAudioPillUi();
   }
 
-  private stopAttractDemo(): void {
-    if (!this.attractDemo.active) return;
+  private openCharSelectFromAttract(): void {
+    if (!this.romSet || !this.catalog) return;
     this.attractDemo.stop();
     this.combat.p1.directRomMotion = undefined;
     this.combat.p2.directRomMotion = undefined;
-    this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo');
+    this.charSelectActive = true;
+    this.arcadeModeActive = false;
+    this.charSelectPadCooldown = 14;
     this.el('attract-overlay').classList.remove('visible');
-    this.el('btn-attract-demo').textContent = '🎬 オープニングデモ (Attract Demo)';
+    this.el('attract-full-logo').classList.remove('visible');
+    this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo');
+    this.el('viewport-wrap').classList.add('playing', 'char-select-mode');
+    this.el('char-select-overlay').classList.add('visible');
+    this.input.setEnabled(false);
+    this.updateArcadeDebugButtonLabel();
+
+    // Play authentic V60 BGM #01 (Fighter Select)
+    if (this.playBgmEnabled && !this.audioUserMuted) {
+      const ctx = this.audio.getContext();
+      if (ctx && ctx.state === 'running') {
+        const selTrack = this.bgm.tracks.find((t) => t.slotId === 1) ?? this.bgm.tracks[0];
+        if (selTrack) this.bgm.playTrack(selTrack.slotId, ctx);
+      }
+    }
+    this.selectCharCursor(this.charSelectIdx);
+  }
+
+  private selectCharCursor(idx: number): void {
+    this.charSelectIdx = ((idx % ARCADE_CHAR_ROSTER.length) + ARCADE_CHAR_ROSTER.length) % ARCADE_CHAR_ROSTER.length;
+    const ch = ARCADE_CHAR_ROSTER[this.charSelectIdx];
+    this.el('cs-bio-name').textContent = ch.fullName;
+    this.el('cs-bio-meta').textContent = `${ch.style} · ${ch.country}`;
+    document.querySelectorAll<HTMLButtonElement>('#cs-grid .cs-card').forEach((card, i) => {
+      card.classList.toggle('selected', i === this.charSelectIdx);
+    });
+    // Live 3D fighter preview in the arena behind Character Select!
+    if (this.romSet && this.catalog) {
+      const p1Def = VF1_FIGHTER_BLOCKS.find((f) => f.id === ch.id) ?? VF1_FIGHTER_BLOCKS[0];
+      const p2Def = VF1_FIGHTER_BLOCKS.find((f) => f.id === 'dural') ?? VF1_FIGHTER_BLOCKS[8];
+      const ringSpec = STAGE_RINGS.find((r) => r.id === ch.id) ?? STAGE_RINGS[0];
+      this.viewer.displayFighterArena(
+        this.romSet,
+        this.catalog,
+        p1Def,
+        this.getPalette(p1Def.defaultPaletteId),
+        p2Def,
+        this.getPalette(p2Def.defaultPaletteId),
+        ringSpec.ringIds,
+        this.getPalette('vf1-arcade'),
+        false,
+        ringSpec.id
+      );
+      this.viewer.setPlayMode(true);
+      this.combat.p1.fighterId = p1Def.id;
+      this.combat.p1.x = 0;
+      this.combat.p1.y = 0;
+      this.combat.p1.z = 0;
+      this.combat.p1.facingYaw = 0;
+      this.combat.p1.state = 'idle';
+      this.combat.p1.stateFrame = 0;
+    }
+  }
+
+  private pollCharSelectGamepad(): void {
+    if (this.charSelectPadCooldown > 0) {
+      this.charSelectPadCooldown--;
+      return;
+    }
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
+    const pads = navigator.getGamepads();
+    for (let i = 0; i < pads.length; i++) {
+      const gp = pads[i];
+      if (!gp || !gp.connected) continue;
+      const ax = gp.axes[0] ?? 0;
+      const ay = gp.axes[1] ?? 0;
+      const right = ax > 0.5 || gp.buttons[15]?.pressed;
+      const left = ax < -0.5 || gp.buttons[14]?.pressed;
+      const down = ay > 0.5 || gp.buttons[13]?.pressed;
+      const up = ay < -0.5 || gp.buttons[12]?.pressed;
+      const ok = gp.buttons[0]?.pressed || gp.buttons[2]?.pressed || gp.buttons[9]?.pressed;
+      if (ok) {
+        this.charSelectPadCooldown = 20;
+        this.confirmCharSelect();
+        return;
+      }
+      if (right) {
+        this.charSelectPadCooldown = 12;
+        this.selectCharCursor(this.charSelectIdx + 1);
+        return;
+      }
+      if (left) {
+        this.charSelectPadCooldown = 12;
+        this.selectCharCursor(this.charSelectIdx - 1);
+        return;
+      }
+      if (down || up) {
+        this.charSelectPadCooldown = 12;
+        this.selectCharCursor(this.charSelectIdx + 4);
+        return;
+      }
+    }
+  }
+
+  private confirmCharSelect(): void {
+    const ch = ARCADE_CHAR_ROSTER[this.charSelectIdx];
+    this.charSelectActive = false;
+    this.el('char-select-overlay').classList.remove('visible');
+    this.el('viewport-wrap').classList.remove('char-select-mode');
+    this.startArcadeMode(ch.id);
+  }
+
+  private startArcadeMode(playerFighterId: string): void {
+    this.p1FighterId = playerFighterId;
+    this.el<HTMLSelectElement>('play-p1-select').value = playerFighterId;
+    this.el<HTMLSelectElement>('p1-fighter-select').value = playerFighterId;
+    this.p1CpuEnabled = false;
+    this.el<HTMLSelectElement>('play-p1-mode-select').value = 'human';
+    this.spectateMode = false;
+    this.el<HTMLInputElement>('chk-spectate-mode').checked = false;
+    this.arcadeModeActive = true;
+    this.arcadeStageIdx = 0;
+    this.arcadeAdvanceTimer = 0;
+    this.updateArcadeDebugButtonLabel();
+    this.startArcadeStage(0);
+  }
+
+  private startArcadeStage(stageIdx: number): void {
+    this.arcadeStageIdx = Math.max(0, Math.min(ARCADE_STAGE_LADDER.length - 1, stageIdx));
+    const oppBase = ARCADE_STAGE_LADDER[this.arcadeStageIdx];
+    const oppId = oppBase === this.p1FighterId ? `${oppBase}-2p` : oppBase;
+    this.p2FighterId = oppId;
+    this.stageRingId = oppBase;
+    const ringSpec = STAGE_RINGS.find((r) => r.id === oppBase) ?? STAGE_RINGS[0];
+    this.selectedBgmSlot = ringSpec.bgmSlot;
+    this.cpuDifficulty = this.arcadeStageIdx >= 6 ? 'hard' : 'normal';
+
+    this.el<HTMLSelectElement>('play-p2-select').value = oppId;
+    this.el<HTMLSelectElement>('p2-fighter-select').value = oppId;
+    this.el<HTMLSelectElement>('play-ring-select').value = oppBase;
+    this.el<HTMLSelectElement>('stage-ring-select').value = oppBase;
+    this.el<HTMLSelectElement>('play-diff-select').value = this.cpuDifficulty;
+    const bgmSel = this.el<HTMLSelectElement>('play-bgm-select');
+    if (Array.from(bgmSel.options).some((o) => Number(o.value) === ringSpec.bgmSlot)) {
+      bgmSel.value = String(ringSpec.bgmSlot);
+    }
+    this.enterPlayMode(true);
+    this.startPlayBgmIfReady();
+  }
+
+  private enterDebugMode(): void {
+    this.attractDemo.stop();
+    this.charSelectActive = false;
+    this.arcadeModeActive = false;
+    this.combat.p1.directRomMotion = undefined;
+    this.combat.p2.directRomMotion = undefined;
+    this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'char-select-mode');
+    this.el('attract-overlay').classList.remove('visible');
+    this.el('attract-full-logo').classList.remove('visible');
+    this.el('char-select-overlay').classList.remove('visible');
     this.selectedBgmSlot = this.attractSavedBgmSlot;
+    this.updateArcadeDebugButtonLabel();
     this.enterPlayMode(true);
   }
 
@@ -2065,8 +2430,6 @@ class Vf1ViewerApp {
       false,
       ringSpec.id
     );
-    // CRITICAL: displayFighterArena() resets viewer.sceneMode to 'arena', which freezes combatStepCallback()
-    // and leaves both fighters swaying forever in 'stance'! Restore 'play' mode immediately!
     this.viewer.setPlayMode(true);
     const curRingMode = (this.el<HTMLSelectElement>('play-ring-size-select').value || '12') as '8' | '12' | '16' | 'inf';
     const curScale = curRingMode === '8' ? 1.0 : curRingMode === '12' ? 1.5 : curRingMode === '16' ? 2.0 : 2.5;
@@ -2074,13 +2437,14 @@ class Vf1ViewerApp {
     this.combat.setRingBounds(ringSpec.ringIds !== null);
     this.combat.setDifficulty('hard');
     if (swap.startDemoBout) {
+      // Act 2 Demo Play is SILENT (no BGM, SFX only!)
+      this.bgm.stop();
       this.combat.resetMatch(
         this.shortFighterName(p1Def.name),
         this.shortFighterName(p2Def.name),
         p1Def.id,
         p2Def.id
       );
-      // Skip straight into active demo combat!
       this.combat.phase = 'fighting';
       this.combat.phaseFrame = 0;
       this.combat.bannerTitle = '';
@@ -2093,17 +2457,19 @@ class Vf1ViewerApp {
 
   private renderAttractUi(ui: {
     showTitle: boolean;
+    showFullTitleLogo: boolean;
     profileName: string;
     profileStyle: string;
     profileCountry: string;
     showDemoBadge: boolean;
   }): void {
-    const key = `${ui.showTitle ? 1 : 0}|${ui.profileName}|${ui.showDemoBadge ? 1 : 0}`;
+    const key = `${ui.showTitle ? 1 : 0}|${ui.showFullTitleLogo ? 1 : 0}|${ui.profileName}|${ui.showDemoBadge ? 1 : 0}`;
     if (key === this.lastAttractUiKey) return;
     this.lastAttractUiKey = key;
-    this.el('attract-title-box').classList.toggle('visible', ui.showTitle);
+    this.el('attract-title-box').classList.toggle('visible', ui.showTitle && !ui.showFullTitleLogo);
+    this.el('attract-full-logo').classList.toggle('visible', ui.showFullTitleLogo);
     const profBox = this.el('attract-profile-box');
-    profBox.classList.toggle('visible', ui.profileName.length > 0);
+    profBox.classList.toggle('visible', ui.profileName.length > 0 && !ui.showFullTitleLogo);
     if (ui.profileName.length > 0) {
       this.el('attract-prof-name').textContent = ui.profileName;
       this.el('attract-prof-style').textContent = ui.profileStyle;
@@ -2113,11 +2479,15 @@ class Vf1ViewerApp {
   }
 
   private exitPlayMode(): void {
-    if (this.attractDemo.active) {
+    if (this.attractDemo.active || this.charSelectActive || this.arcadeModeActive) {
       this.attractDemo.stop();
-      this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo');
+      this.charSelectActive = false;
+      this.arcadeModeActive = false;
+      this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'char-select-mode');
       this.el('attract-overlay').classList.remove('visible');
-      this.el('btn-attract-demo').textContent = '🎬 オープニングデモ (Attract Demo)';
+      this.el('attract-full-logo').classList.remove('visible');
+      this.el('char-select-overlay').classList.remove('visible');
+      this.updateArcadeDebugButtonLabel();
     }
     this.isPlayMode = false;
     this.moveTester.stopAuto();
@@ -2350,7 +2720,9 @@ class Vf1ViewerApp {
     this.el('hud-p2-pip-0').classList.toggle('won', snap.p2.wins >= 1);
     this.el('hud-p2-pip-1').classList.toggle('won', snap.p2.wins >= 2);
 
-    this.el('hud-round-label').textContent = `ROUND ${snap.roundNumber}`;
+    this.el('hud-round-label').textContent = this.arcadeModeActive
+      ? `STAGE ${this.arcadeStageIdx + 1} · R${snap.roundNumber}`
+      : `ROUND ${snap.roundNumber}`;
     const timerEl = this.el('hud-timer');
     const secEl = this.el('hud-timer-sec');
     const csWrap = this.el('hud-timer-cs-wrap');

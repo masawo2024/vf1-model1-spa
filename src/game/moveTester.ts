@@ -221,8 +221,8 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
     });
   }
 
-  // 8. K-K (Jacky, Sarah) & →+K-K (Sarah)
-  if (key === 'jacky' || key === 'sarah') {
+  // 8. Jacky K-K (Spinning Back Kick), Sarah K-P (High Kick Straight B2#632), Sarah →+P-K (Double Joint Butt), Sarah Combo Somersault (P-P-P-←+K)!
+  if (key === 'jacky') {
     cases.push({
       id: 'kk',
       name: '2連キック (K-K)',
@@ -238,19 +238,51 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
     });
   }
   if (key === 'sarah') {
-    cases.push({
-      id: 'fk-kk',
-      name: 'ニー&キック (→+K-K)',
-      command: '→+K → K',
-      expectedSeq: ['fk', 'kk'],
-      setup: 'close',
-      buildSteps: () => [
-        { frames: 1, dir: 'F', k: true, kTap: true },
-        { frames: Math.max(5, t('fk') - 3), dir: 'N' },
-        { frames: 1, dir: 'N', k: true, kTap: true },
-        { frames: 36, dir: 'N' },
-      ],
-    });
+    cases.push(
+      {
+        id: 'combo-somersault',
+        name: 'コンボサマーソルト (P-P-P-←+K)',
+        command: 'P → P → P → ←+K',
+        expectedSeq: ['p1', 'p2', 'p3', 'somersault'],
+        setup: 'close',
+        buildSteps: () => [
+          { frames: 1, dir: 'N', p: true, pTap: true },
+          { frames: Math.max(4, t('p1') - 3), dir: 'N' },
+          { frames: 1, dir: 'N', p: true, pTap: true },
+          { frames: Math.max(4, t('p2') - 3), dir: 'N' },
+          { frames: 1, dir: 'N', p: true, pTap: true },
+          { frames: Math.max(4, t('p3') - 3), dir: 'B' },
+          { frames: 1, dir: 'B', k: true, kTap: true },
+          { frames: 48, dir: 'N' },
+        ],
+      },
+      {
+        id: 'kp',
+        name: 'ハイキックストレート (K-P)',
+        command: 'K → P',
+        expectedSeq: ['k', 'kk'],
+        setup: 'close',
+        buildSteps: () => [
+          { frames: 1, dir: 'N', k: true, kTap: true },
+          { frames: Math.max(5, t('k') - 3), dir: 'N' },
+          { frames: 1, dir: 'N', p: true, pTap: true },
+          { frames: 34, dir: 'N' },
+        ],
+      },
+      {
+        id: 'fp-k',
+        name: 'ダブルジョイントバット (→+P-K)',
+        command: '→+P → K',
+        expectedSeq: ['fp', 'pk'],
+        setup: 'close',
+        buildSteps: () => [
+          { frames: 1, dir: 'F', p: true, pTap: true },
+          { frames: Math.max(5, t('fp') - 3), dir: 'N' },
+          { frames: 1, dir: 'N', k: true, kTap: true },
+          { frames: 38, dir: 'N' },
+        ],
+      }
+    );
   }
 
   // 9. Somersault Kick (↖+K = Back+Up+K) for Sarah, Pai, Jacky, Kage, Dural!

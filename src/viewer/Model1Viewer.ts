@@ -37,6 +37,7 @@ export interface PlayCameraFrame {
   cameraShake: number;
   replayProgress?: number;
   replayWinnerSlot?: 0 | 1 | -1;
+  introProgress?: number;
   /** Hide 2P fighter mesh during solo Opening Attract Demo showcase */
   hideP2?: boolean;
   /** Optional cinematic camera override for Opening Attract Demo */
@@ -47,6 +48,29 @@ export interface PlayCameraFrame {
     hardCut?: boolean;
   } | null;
 }
+
+/**
+ * Exact 1993 NEC V60 Stage Round-Start Camera Fly-In Table (epr-16080.4+81.5 @ 0xFD15CA..0xFD16C2, 30f @ 30Hz).
+ * Model 1 -Z maps to Three.js +Z, sweeping smoothly from stage vista into exact combat framing (0, 1.239, 5.363).
+ */
+interface V60StageFlyInSpec {
+  mode: 1 | 2;
+  pos: [number, number, number];
+  look: [number, number, number];
+}
+
+const V60_STAGE_INTRO_FLYIN: Record<ArcadeStageThemeId, V60StageFlyInSpec> = {
+  jacky:  { mode: 1, pos: [ 0.000,  3.239, 20.363], look: [0, 1.239, 0] }, // [0] @0xFD15CA far stadium zoom-in
+  jeffry: { mode: 2, pos: [-4.980,  3.239,  0.000], look: [0, 1.239, 0] }, // [1] @0xFD15E9 orbital swoop
+  sarah:  { mode: 1, pos: [ 0.000,  0.139,  2.363], look: [0, 1.239, 0] }, // [2] @0xFD1608 low crane-up zoom-out
+  kage:   { mode: 2, pos: [ 3.730,  0.239,  3.730], look: [0, 1.239, 0] }, // [3] @0xFD1627 low diagonal orbit
+  pai:    { mode: 1, pos: [ 0.000, 19.239,  5.363], look: [0, 1.239, 0] }, // [4] @0xFD1646 high overhead drop
+  wolf:   { mode: 2, pos: [-3.730,  0.239,  3.730], look: [0, 1.239, 0] }, // [5] @0xFD1665 low-left diagonal orbit
+  lau:    { mode: 1, pos: [ 0.000,  0.239,  5.363], look: [0, 1.239, 0] }, // [6] @0xFD1684 low pedestal rise
+  akira:  { mode: 2, pos: [ 4.450,  4.239,  0.000], look: [0, 1.239, 0] }, // [7] @0xFD16A3 high-right orbital sweep
+  dural:  { mode: 1, pos: [ 0.000,  3.239, 16.500], look: [0, 1.239, 0] }, // Final stage dramatic far zoom-in
+  none:   { mode: 1, pos: [ 0.000,  3.239, 14.000], look: [0, 1.239, 0] },
+};
 
 export interface PerformanceTelemetry {
   fps: number;
@@ -136,6 +160,8 @@ export class Model1Viewer {
   private camDesiredLook = new THREE.Vector3(0, 0.92, 0);
   private camAxisSide = 1;
   private stageVerticalOffsetPct = 0;
+  private currentStageThemeId: ArcadeStageThemeId = 'akira';
+  private wasIntroCam = false;
   private wasReplay = false;
   private wasVictoryCam = false;
   private victoryCamTime = 0;
@@ -463,6 +489,7 @@ export class Model1Viewer {
     this.clearArena();
     this.sceneMode = 'arena';
     this.controls.enabled = true;
+    this.currentStageThemeId = stageThemeId;
 
     // Build 100% authentic 1993 Sega Model 1 ROM-decoded 2D panoramic Stage Background (mpr-16086+87)!
     if (stageThemeId !== 'none') {
@@ -853,6 +880,7 @@ export class Model1Viewer {
             cameraShake,
             replayProgress = 0,
             replayWinnerSlot = -1,
+            introProgress = 1,
             hideP2 = false,
             customCamera = null,
           } = this.latestPlayFrame;
@@ -978,7 +1006,8 @@ export class Model1Viewer {
               cameraShake,
               dtSec,
               replayProgress,
-              replayWinnerSlot
+              replayWinnerSlot,
+              introProgress
             );
           }
         }
@@ -1055,7 +1084,8 @@ export class Model1Viewer {
     cameraShake: number,
     dtSec: number,
     replayProgress = 0,
-    replayWinnerSlot: 0 | 1 | -1 = -1
+    replayWinnerSlot: 0 | 1 | -1 = -1,
+    introProgress = 1
   ): void {
     // During synchronized ROM throws OR grounded Ring-Out slips (which use applyRootXZ=true),
     // track actual 3D pelvis world positions so the camera frames the fallen fighter outside the ring cleanly!
@@ -1098,7 +1128,8 @@ export class Model1Viewer {
     const midZ = (p1z + p2z) * 0.5;
     const maxY = Math.max(Math.max(0, p1.y), Math.max(0, p2.y));
     const clampedMinY = Math.max(-2.2, Math.min(p1.y, p2.y));
-    const midY = 1.03 + maxY * 0.42 + (clampedMinY < 0 ? clampedMinY * 0.35 : 0);
+    // Exact V60 0xFF0EF1 (1.239m) eye-level framing with vertical tracking on jumps/ring-outs
+    const midY = 1.12 + maxY * 0.42 + (clampedMinY < 0 ? clampedMinY * 0.35 : 0);
 
     const dx = p2x - p1x;
     const dz = p2z - p1z;
@@ -1117,24 +1148,81 @@ export class Model1Viewer {
       }
     }
 
-    // Exact frustum-based zoom-out so both fighters stay cleanly framed on any aspect ratio (including portrait phones!)
+    // Exact 1993 NEC V60 Combat Camera (0xFF0EFA = 5.363m, 0xFF0EF1 = 1.239m, 0xFF1CD7 = 3.46354 + 0.77419*dist)!
+    // - At 4:3 arcade ratio (1.20..1.48): exact original 1993 Model 1 framing (base ~5.36m, never overly zoomed in!).
+    // - At Wide (16:9+) or Narrow Portrait (Full-Screen mobile): auto-adapt distance via exact frustum projection!
     const safeAspect = Math.max(0.35, this.camera.aspect);
     const halfFovVRad = (this.camera.fov * Math.PI) / 360;
     const tanHalfV = Math.tan(halfFovVRad);
     const tanHalfH = tanHalfV * safeAspect;
-    // Include generous side margin (0.95m per side) for extended limbs, jumps, and knockback
-    const fitHorizDist = (dist * 0.5 + 0.95) / Math.max(0.12, tanHalfH);
-    const fitVertDist = (1.55 + maxY * 0.65) / Math.max(0.18, tanHalfV);
-    const baseArcadeDist = 3.45 + dist * 0.85 + maxY * 0.6;
+    const is43Aspect = safeAspect >= 1.20 && safeAspect <= 1.48;
+    const sideMargin = is43Aspect ? 0.90 : safeAspect > 1.48 ? 1.15 : 0.95;
+    const fitHorizDist = (dist * 0.5 + sideMargin) / Math.max(0.12, tanHalfH);
+    const fitVertDist = (1.60 + maxY * 0.65) / Math.max(0.18, tanHalfV);
+    // Exact V60 0xFF1CD7 formula (at round start dist=2.46m -> 3.4635 + 2.46*0.7742 = 5.368m!)
+    const v60BaseDist = Math.max(4.95, 3.46354 + dist * 0.77419 + maxY * 0.55);
+    // For very wide screens (>4:3), slightly tighten vertical slack while never going closer than 4.45m
+    const wideScale = safeAspect > 1.48 ? Math.max(0.84, Math.min(1.0, 1.38 / safeAspect)) : 1.0;
+    const targetArcadeDist = is43Aspect ? v60BaseDist : Math.max(4.45, v60BaseDist * wideScale);
     const camDist = Math.min(
       22.0,
-      Math.max(4.1, Math.max(baseArcadeDist, fitHorizDist, fitVertDist))
+      Math.max(targetArcadeDist, fitHorizDist, fitVertDist)
     );
-    // Authentic 1993 Model 1 low-horizon broadcast camera height (slightly elevated when pulled far back)
-    const camHeight = 1.32 + maxY * 0.36 + (dist > 3.5 ? 0.20 : 0) + Math.max(0, camDist - 7.5) * 0.08;
+    // Exact V60 0xFF0EF1 (1.239m) broadcast height, rising gently when pulled far back
+    const camHeight = 1.239 + maxY * 0.36 + (dist > 3.8 ? 0.16 : 0) + Math.max(0, camDist - 6.8) * 0.075;
 
     let hardCut = false;
-    if (phase === 'replay') {
+    if (phase === 'intro' && introProgress < 1) {
+      // Exact V60 0xFD15CA..0xFD16C2 Stage Round-Start Camera Fly-In!
+      const fly = V60_STAGE_INTRO_FLYIN[this.currentStageThemeId] ?? V60_STAGE_INTRO_FLYIN.jacky;
+      const t = Math.max(0, Math.min(1, introProgress));
+      // Smooth landing into exact live combat camera (camDist, camHeight) with zero snap at GO!
+      const endPosX = midX + perpX * camDist;
+      const endPosY = camHeight;
+      const endPosZ = midZ + perpZ * camDist;
+      const endLookX = midX;
+      const endLookY = midY;
+      const endLookZ = midZ;
+
+      if (fly.mode === 2) {
+        // Exact V60 0xFF2989..0xFF2ABA orbital arc sweeping smoothly from stage start -> combat camera!
+        const sLx = fly.look[0];
+        const sLy = fly.look[1];
+        const sLz = fly.look[2];
+        const rStart = Math.hypot(fly.pos[0] - sLx, fly.pos[1] - sLy, fly.pos[2] - sLz);
+        const rEnd = Math.hypot(endPosX - endLookX, endPosY - endLookY, endPosZ - endLookZ);
+        const rCur = rStart + (rEnd - rStart) * t;
+        const cx = fly.pos[0] + (endPosX - fly.pos[0]) * t;
+        const cy = fly.pos[1] + (endPosY - fly.pos[1]) * t;
+        const cz = fly.pos[2] + (endPosZ - fly.pos[2]) * t;
+        const lx = sLx + (endLookX - sLx) * t;
+        const ly = sLy + (endLookY - sLy) * t;
+        const lz = sLz + (endLookZ - sLz) * t;
+        const dNow = Math.max(0.001, Math.hypot(cx - lx, cy - ly, cz - lz));
+        const sc = rCur / dNow;
+        this.camDesiredPos.set(lx + (cx - lx) * sc, ly + (cy - ly) * sc, lz + (cz - lz) * sc);
+        this.camDesiredLook.set(lx, ly, lz);
+      } else {
+        // Exact V60 0xFF2ABD..0xFF2C2A linear zoom-in / crane-in from stage vista!
+        this.camDesiredPos.set(
+          fly.pos[0] + (endPosX - fly.pos[0]) * t,
+          fly.pos[1] + (endPosY - fly.pos[1]) * t,
+          fly.pos[2] + (endPosZ - fly.pos[2]) * t
+        );
+        this.camDesiredLook.set(
+          fly.look[0] + (endLookX - fly.look[0]) * t,
+          fly.look[1] + (endLookY - fly.look[1]) * t,
+          fly.look[2] + (endLookZ - fly.look[2]) * t
+        );
+      }
+      if (!this.wasIntroCam) {
+        this.wasIntroCam = true;
+        this.wasReplay = false;
+        this.wasVictoryCam = false;
+      }
+      hardCut = true;
+    } else if (phase === 'replay') {
+      this.wasIntroCam = false;
       // Authentic 1993 Sega Model 1 VF1 Instant Replay Camera:
       // Hard-cuts to a dramatic reverse/diagonal low-angle close-up sweeping smoothly around the finishing blow / Ring Out!
       if (!this.wasReplay) {
@@ -1176,6 +1264,7 @@ export class Model1Viewer {
         focusZ + Math.cos(angle) * rDist
       );
     } else {
+      this.wasIntroCam = false;
       if (this.wasReplay) {
         this.wasReplay = false;
         hardCut = true;

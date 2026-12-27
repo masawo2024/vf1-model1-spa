@@ -72,6 +72,8 @@ export interface PoseInputState {
     frameFloat: number;
     loop?: boolean;
     useRomY?: boolean;
+    /** Preserve exact ROM root X/Z translation (required for synchronized Opening Demo throws!) */
+    useRomXZ?: boolean;
   };
   /** V60 0xFEAA08: true when standing P (p1) was launched at dist > 1.50m (0x0C[R17] stepping punch!) */
   p1IsFar?: boolean;
@@ -753,10 +755,10 @@ function selectRomClip(
 
     case 'walk_fwd': {
       const clip = getMotion(catalog, tbl.walkFwd) ?? b1.get(VF1_BANK1_MOTIONS.walkFwd);
-      // Sync animation stride rate 1:1 with actual movement speed (ROM_WALK_SCALE = 1.28) so feet never slide!
+      // Native 1.0x V60 30Hz playback rate synchronized 1:1 with ROM_WALK_SCALE = 1.00!
       return {
         clip,
-        frameFloat: f.stateFrame * 0.5 * 1.28,
+        frameFloat: f.stateFrame * 0.5,
         loop: true,
         useRomY: true,
       };
@@ -766,18 +768,19 @@ function selectRomClip(
       const clip = getMotion(catalog, tbl.walkBack) ?? b1.get(VF1_BANK1_MOTIONS.walkBack);
       return {
         clip,
-        frameFloat: f.stateFrame * 0.5 * 1.15,
+        frameFloat: f.stateFrame * 0.5,
         loop: true,
         useRomY: true,
       };
     }
 
     case 'dash_fwd': {
+      // V60 150[R17] B1#181 forward dash / sustained run while → is held after →→
       const clip = b1.get(VF1_BANK1_MOTIONS.dashFwd);
       return {
         clip,
-        frameFloat: clip ? Math.min(clip.frameCount - 1, f.stateFrame * 0.5) : 0,
-        loop: false,
+        frameFloat: f.stateFrame * 0.5,
+        loop: true,
         useRomY: true,
       };
     }
@@ -1343,7 +1346,7 @@ export function applyCombatRigPose(
     _romSample[1] = f.y > 0.05 ? Math.max(0.08, Math.min(1.00, _romSample[1])) : Math.max(0.08, _romSample[1]);
     _romSample[2] = 0;
   }
-  const isSyncThrow = f.state === 'throw_exec' || f.state === 'thrown';
+  const isSyncThrow = f.state === 'throw_exec' || f.state === 'thrown' || !!f.directRomMotion?.useRomXZ;
   const isGroundedRingOut =
     f.state === 'ringout' &&
     (f.ringoutKind === 'fwd' ||

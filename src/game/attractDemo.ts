@@ -7,6 +7,8 @@ export interface AttractActorPose extends PoseInputState {
   y: number;
   z: number;
   facingYaw: number;
+  hatKnockedOff?: boolean;
+  hatKnockImpulse?: [number, number, number] | null;
 }
 
 export interface AttractCutSpec {
@@ -254,7 +256,7 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
   {
     id: 'cut7_akira_vs_lau',
     start30: 590,
-    end30: 855,       // Exact V60 0xFE2617 Opening Demo end frame = 0x357 (855 @ 30Hz = 28.5s)
+    end30: 900,       // Exact V60 0xFE097C Opening Montage countdown = 0x384 (900 @ 30Hz = 30.0s, synced to 32.98s BGM #19!)
     p1Id: 'akira-2p', // FD22D7[6] fid=22 (Akira 2P) at X=-1.30, Z=0.00
     p2Id: 'lau',      // FD234E[6] fid=0  (Lau)      at X=+0.30, Z=+0.50
     stageRingId: 'jacky',
@@ -313,6 +315,8 @@ interface OpeningStrikeMeta {
   dmg: number;
   isKick: boolean;
   knockdown: boolean;
+  /** Exact V60 FD8D19[10] spinning airborne knockdown clip (B1#87, 30f, yaw=-180..180, pitch=-80..90) */
+  spinKnockdown?: boolean;
   launchVy: number;
   knockbackVx: number;
   /** Cumulative forward root-Z advance in meters from V60 ROM motion clip */
@@ -325,7 +329,7 @@ interface OpeningStrikeMeta {
 const OPENING_STRIKE_META: Record<number, OpeningStrikeMeta> = {
   1:   { dur30: 12, hit30: 5,  dmg: 12, isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.32, advanceM: 0.22, whooshTier: 'light' },
   4:   { dur30: 25, hit30: 8,  dmg: 30, isKick: true,  knockdown: false, launchVy: 0.0, knockbackVx: 0.45, advanceM: 0.35, whooshTier: 'medium' },
-  9:   { dur30: 33, hit30: 9,  dmg: 40, isKick: true,  knockdown: true,  launchVy: 3.1, knockbackVx: 2.85, advanceM: 0.45, whooshTier: 'heavy', voiceRow: 4 },
+  9:   { dur30: 33, hit30: 9,  dmg: 40, isKick: true,  knockdown: true,  spinKnockdown: true, launchVy: 3.1, knockbackVx: 2.85, advanceM: 0.45, whooshTier: 'heavy', voiceRow: 4 },
   57:  { dur30: 20, hit30: 6,  dmg: 12, isKick: true,  knockdown: false, launchVy: 0.0, knockbackVx: 0.28, advanceM: 0.26, whooshTier: 'medium' },
   60:  { dur30: 15, hit30: 5,  dmg: 12, isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.22, advanceM: 0.24, whooshTier: 'light' },
   61:  { dur30: 16, hit30: 6,  dmg: 12, isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.24, advanceM: 0.24, whooshTier: 'medium' },
@@ -333,7 +337,7 @@ const OPENING_STRIKE_META: Record<number, OpeningStrikeMeta> = {
   130: { dur30: 20, hit30: 0,  dmg: 0,  isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.00, advanceM: 0.46, whooshTier: 'light' },
   133: { dur30: 16, hit30: 5,  dmg: 12, isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.24, advanceM: 0.42, whooshTier: 'light' },
   243: { dur30: 21, hit30: 6,  dmg: 65, isKick: false, knockdown: true,  launchVy: 4.9, knockbackVx: 4.10, advanceM: 0.56, whooshTier: 'heavy', voiceRow: 1, hitSfxIdx: 1 },
-  340: { dur30: 38, hit30: 10, dmg: 50, isKick: true,  knockdown: true,  launchVy: 3.4, knockbackVx: 3.30, advanceM: 0.48, whooshTier: 'heavy', voiceRow: 4 },
+  340: { dur30: 38, hit30: 10, dmg: 50, isKick: true,  knockdown: true,  spinKnockdown: true, launchVy: 3.6, knockbackVx: 3.30, advanceM: 0.48, whooshTier: 'heavy', voiceRow: 4 },
 };
 
 interface OpeningThrowMeta {
@@ -341,21 +345,24 @@ interface OpeningThrowMeta {
   atkId: number;
   defBank: 1 | 2;
   defId: number;
-  total30: number;
+  atkDur30: number;
+  defDur30: number;
   slam30: number;
   voiceRow?: number;
 }
 
 const OPENING_THROW_META: Record<number, OpeningThrowMeta> = {
-  113: { atkBank: 1, atkId: 112, defBank: 1, defId: 113, total30: 80, slam30: 46, voiceRow: 0 }, // Jeffry + Wolf
-  238: { atkBank: 1, atkId: 237, defBank: 1, defId: 238, total30: 57, slam30: 26, voiceRow: 0 }, // Sarah Neck Breaker + Lau
-  320: { atkBank: 2, atkId: 78,  defBank: 2, defId: 79,  total30: 70, slam30: 59, voiceRow: 2 }, // Kage Tenfoot Toss + Sarah
+  113: { atkBank: 1, atkId: 112, defBank: 1, defId: 113, atkDur30: 80, defDur30: 80, slam30: 46, voiceRow: 0 }, // Jeffry + Wolf
+  238: { atkBank: 1, atkId: 237, defBank: 1, defId: 238, atkDur30: 57, defDur30: 37, slam30: 26, voiceRow: 0 }, // Sarah Neck Breaker + Lau
+  320: { atkBank: 2, atkId: 78,  defBank: 2, defId: 79,  atkDur30: 45, defDur30: 70, slam30: 59, voiceRow: 2 }, // Kage Tenfoot Toss + Sarah
 };
 
-export type AttractAct = 'v60_opening' | 'demo_bout';
+export type AttractAct = 'v60_opening' | 'title_logo' | 'demo_bout';
 
 export interface AttractFrameOutput {
   act: AttractAct;
+  /** True on exact frame 0 of each Opening cycle so host restarts BGM #19 in perfect 32.98s sync */
+  restartOpeningBgm: boolean;
   sceneSwap: {
     p1Id: string;
     p2Id: string;
@@ -376,6 +383,7 @@ export interface AttractFrameOutput {
   sfxEvents: CombatSfxEvent[];
   ui: {
     showTitle: boolean;
+    showFullTitleLogo: boolean;
     profileName: string;
     profileStyle: string;
     profileCountry: string;
@@ -383,10 +391,16 @@ export interface AttractFrameOutput {
   };
 }
 
-/** Exact V60 Opening Demo duration = 855 @ 30Hz (0x357 @ 0xFE2617 -> 1710 @ 60Hz = 28.5s). */
-const ACT1_FRAMES = 855 * 2;
-const ACT2_FRAMES = 1200;
-const TOTAL_LOOP_FRAMES = ACT1_FRAMES + ACT2_FRAMES;
+/**
+ * Exact V60 Opening Timing synced 1:1 with BGM #19 (32.98s = 990f @ 30Hz):
+ *   - Act 1 Montage (0xFE097C #384): 900f @ 30Hz (30.0s, 1800 ticks @ 60Hz)
+ *   - Title Logo Screen (0xFE0943 #5A + hold): 150f @ 30Hz (5.0s, 300 ticks @ 60Hz) — BGM #19 ends cleanly at 32.98s!
+ *   - Act 2 Silent Demo Bout (CPU vs CPU, NO BGM!): 1200 ticks @ 60Hz (20.0s)
+ */
+export const ACT1_OPENING_FRAMES = 900 * 2;
+export const ACT_TITLE_FRAMES = 150 * 2;
+export const ACT2_DEMO_FRAMES = 1200;
+const TOTAL_LOOP_FRAMES = ACT1_OPENING_FRAMES + ACT_TITLE_FRAMES + ACT2_DEMO_FRAMES;
 const V60_GRAVITY = 9.80001;
 
 function makeActor(fighterId: string, x: number, z: number, facingYaw: number): AttractActorPose {
@@ -449,13 +463,14 @@ export class Vf1AttractDemoDirector {
     if (!this.active) return null;
 
     const t = this.tick % TOTAL_LOOP_FRAMES;
-    if (t === 0 && this.tick > 0) {
+    const isLoopStart = t === 0;
+    if (isLoopStart && this.tick > 0) {
       this.emittedSfxKeys.clear();
       this.lastCamKeyIdx = -1;
     }
     this.tick++;
 
-    if (t < ACT1_FRAMES) {
+    if (t < ACT1_OPENING_FRAMES) {
       const f30 = t * 0.5;
       const cutIdx = Math.max(
         0,
@@ -555,16 +570,32 @@ export class Vf1AttractDemoDirector {
       const ev1 = cutEvs1.length > 0 ? cutEvs1[cutEvs1.length - 1] : null;
 
       if (ev0 && ev0.flags === 0x000f && OPENING_THROW_META[ev0.vid]) {
-        // Exact synchronized ROM paired throw at shared origin (0, 0) & shared facingYaw (+PI/2)
+        // Exact synchronized ROM paired throw using true ROM root (X, Y, Z) (`useRomXZ: true`)!
+        // Anchored at cut.p1Start[0] so Jeffry/Wolf (1.43m), Sarah/Lau (1.16m), and Kage/Sarah (1.50m)
+        // start at exact ROM separation with ZERO overlap and Sarah lands cleanly behind Kage at x=-1.28m!
         const tm = OPENING_THROW_META[ev0.vid];
         const age30 = Math.max(0, f30 - ev0.frame30);
-        p1.x = 0;
-        p1.z = 0;
-        p2.x = 0;
-        p2.z = 0;
+        p1.x = cut.p1Start[0];
+        p1.z = cut.p1Start[1];
+        p2.x = cut.p1Start[0];
+        p2.z = cut.p1Start[1];
         p2.facingYaw = p1.facingYaw;
-        p1.directRomMotion = { bank: tm.atkBank, id: tm.atkId, frameFloat: Math.min(tm.total30 - 1, age30), loop: false, useRomY: true };
-        p2.directRomMotion = { bank: tm.defBank, id: tm.defId, frameFloat: Math.min(tm.total30 - 1, age30), loop: false, useRomY: true };
+        p1.directRomMotion = {
+          bank: tm.atkBank,
+          id: tm.atkId,
+          frameFloat: Math.min(tm.atkDur30 - 1, age30),
+          loop: false,
+          useRomY: true,
+          useRomXZ: true,
+        };
+        p2.directRomMotion = {
+          bank: tm.defBank,
+          id: tm.defId,
+          frameFloat: Math.min(tm.defDur30 - 1, age30),
+          loop: false,
+          useRomY: true,
+          useRomXZ: true,
+        };
       } else {
         // Aim Actor 0 toward Actor 1 (important for Cut 6 where Lau is at Z=+0.50!)
         const dx0 = cut.p2Start[0] - cut.p1Start[0];
@@ -608,7 +639,34 @@ export class Vf1AttractDemoDirector {
             p2.x = cut.p2Start[0] + ux * (accP2KnockX + hMeta.knockbackVx * slideT);
             p2.z = cut.p2Start[1] + uz * (accP2KnockX + hMeta.knockbackVx * slideT);
             p2.y = yAir;
-            if (ageSec < flightSec) {
+            // Cut 0 (Sarah vs Kage): Sarah's 360° Spin Kick knocks Kage's iconic ninja mask/headband clean off!
+            if (cut.p2Id.startsWith('kage')) {
+              p2.hatKnockedOff = true;
+              const hatKey = `hat:${hEv.frame30}`;
+              if (!this.emittedSfxKeys.has(hatKey)) {
+                this.emittedSfxKeys.add(hatKey);
+                p2.hatKnockImpulse = [ux * 2.6, 3.4, uz * 1.2 + 0.9];
+              }
+            }
+            if (hMeta.spinKnockdown) {
+              // Exact V60 FD8D19[10] spinning airborne knockdown clip (B1#87, 30f, yaw=-180..180, pitch=-80..90)!
+              const age30 = Math.max(0, f30 - hitAt30);
+              p2.directRomMotion = {
+                bank: 1,
+                id: 87,
+                frameFloat: Math.min(29, age30),
+                loop: false,
+                useRomY: true,
+              };
+              if (ageSec >= flightSec) {
+                p2.y = 0;
+                this.emitOnce(
+                  `mat:${hEv.frame30}`,
+                  { kind: 'matLand', fighterId: cut.p2Id },
+                  sfxEvents
+                );
+              }
+            } else if (ageSec < flightSec) {
               p2.state = 'juggle';
               p2.stateFrame = age60;
               p2.vy = hMeta.launchVy - V60_GRAVITY * ageSec;
@@ -655,11 +713,12 @@ export class Vf1AttractDemoDirector {
         }
       }
 
-      // Exact V60 FD2460+0x48 (frame 682) VIRTUA FIGHTER title overlay reveal!
+      // Exact V60 FD2460+0x48 (frame 682) VIRTUA FIGHTER title overlay reveal during final Akira cut
       const showTitle = cutIdx === 6 && f30 >= 682;
 
       return {
         act: 'v60_opening',
+        restartOpeningBgm: isLoopStart,
         sceneSwap: swapped
           ? {
               p1Id: cut.p1Id,
@@ -679,6 +738,29 @@ export class Vf1AttractDemoDirector {
         sfxEvents,
         ui: {
           showTitle,
+          showFullTitleLogo: false,
+          profileName: '',
+          profileStyle: '',
+          profileCountry: '',
+          showDemoBadge: false,
+        },
+      };
+    }
+
+    if (t < ACT1_OPENING_FRAMES + ACT_TITLE_FRAMES) {
+      // Exact V60 Post-Opening Full-Screen ROM Title Logo Screen (900..1050 @ 30Hz -> BGM #19 finishes cleanly at 32.98s!)
+      const sceneKey = 'act1b:title_logo';
+      this.lastSceneKey = sceneKey;
+      return {
+        act: 'title_logo',
+        restartOpeningBgm: false,
+        sceneSwap: null,
+        pairPoses: null,
+        camera: null,
+        sfxEvents: [],
+        ui: {
+          showTitle: false,
+          showFullTitleLogo: true,
           profileName: '',
           profileStyle: '',
           profileCountry: '',
@@ -693,6 +775,7 @@ export class Vf1AttractDemoDirector {
 
     return {
       act: 'demo_bout',
+      restartOpeningBgm: false,
       sceneSwap: swapped
         ? {
             p1Id: 'akira',
@@ -707,6 +790,7 @@ export class Vf1AttractDemoDirector {
       sfxEvents: [],
       ui: {
         showTitle: false,
+        showFullTitleLogo: false,
         profileName: '',
         profileStyle: '',
         profileCountry: '',

@@ -1190,7 +1190,7 @@ export function buildFighterRig(
   const hipHalfW = pelvisMeta ? Math.max(0.085, pelvisMeta.sizeZ * 0.29) : 0.105;
   const thighLen = thighMeta ? Math.max(0.35, thighMeta.maxX * 0.90) : 0.40;
   const shinLen = shinMeta ? Math.max(0.38, shinMeta.maxX * 0.90) : 0.41;
-  const footSoleDepth = footMeta ? Math.max(0.06, footMeta.maxY * 0.92) : 0.10;
+  const footSoleDepth = footMeta ? Math.max(0.08, footMeta.maxY + 0.015) : 0.115;
   const faCapUp =
     forearmMeta && forearmMeta.minX < 0 && forearmMeta.minX > -0.10
       ? forearmMeta.minX

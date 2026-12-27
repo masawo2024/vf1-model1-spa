@@ -286,6 +286,7 @@ export interface CombatRenderFrame {
   cameraShake: number;
   replayProgress: number;
   replayWinnerSlot: 0 | 1 | -1;
+  introProgress?: number;
 }
 
 // Authentic 1993 Virtua Fighter 1 physics tuning (60 Hz fixed timestep)
@@ -294,22 +295,23 @@ const VF1_GRAVITY = -14.8; // Jump gravity (tuned to VF1_JUMP_VY = 7.5)
 // Exact V60 0xFE01F9 (40B200 = #3C32675B = 0.0108889 m/frame30² -> * 900 = -9.80001 m/s²) for hit launches/juggles!
 const VF1_V60_GRAVITY = -9.80001;
 const VF1_JUMP_VY = 7.5;
-// Exact V60 ROM-measured walk speed ratios (|rootZDelta| / frames * 30Hz):
-// Previously scaled by 2.2x while playing walk clips at 1.0x -> caused ice-skating/shuffling (摺り足)!
-// Matched 1:1 to V60 120/268/150/154[R17] continuous walk strides (1.28x synchronized with combatPose playback rate!).
-const ROM_WALK_SCALE = 1.28;
+// Exact V60 ROM-measured native walk speeds (|rootZDelta| / frames * 30Hz, 1.0x unscaled!):
+//   walkFwd (268[R17]): Akira 1.18, Pai 1.37, Lau 1.18, Wolf 0.85, Jeffry 0.89, Kage 1.30, Sarah 1.37, Jacky 1.26, Dural 0.78 m/s
+//   walkBack (124[R17]): B1#32 (Akira/Pai/Lau/Wolf/Kage/Dural) = 0.45..0.52 m/s, B1#214 (Sarah/Jacky) = 0.84 m/s, B1#229 (Jeffry) = 0.45 m/s
+const ROM_WALK_SCALE = 1.0;
 const V60_WALK_SPEEDS: Record<string, [number, number]> = {
-  akira:  [1.18 * ROM_WALK_SCALE, 0.96 * ROM_WALK_SCALE],
-  pai:    [1.37 * ROM_WALK_SCALE, 1.12 * ROM_WALK_SCALE],
-  lau:    [1.18 * ROM_WALK_SCALE, 0.96 * ROM_WALK_SCALE],
-  wolf:   [0.85 * ROM_WALK_SCALE, 0.78 * ROM_WALK_SCALE],
-  jeffry: [0.89 * ROM_WALK_SCALE, 0.80 * ROM_WALK_SCALE],
-  kage:   [1.30 * ROM_WALK_SCALE, 1.10 * ROM_WALK_SCALE],
-  sarah:  [1.37 * ROM_WALK_SCALE, 1.10 * ROM_WALK_SCALE],
-  jacky:  [1.26 * ROM_WALK_SCALE, 1.02 * ROM_WALK_SCALE],
-  dural:  [0.78 * ROM_WALK_SCALE, 0.76 * ROM_WALK_SCALE],
+  akira:  [1.18 * ROM_WALK_SCALE, 0.50 * ROM_WALK_SCALE],
+  pai:    [1.37 * ROM_WALK_SCALE, 0.55 * ROM_WALK_SCALE],
+  lau:    [1.18 * ROM_WALK_SCALE, 0.50 * ROM_WALK_SCALE],
+  wolf:   [0.85 * ROM_WALK_SCALE, 0.45 * ROM_WALK_SCALE],
+  jeffry: [0.89 * ROM_WALK_SCALE, 0.45 * ROM_WALK_SCALE],
+  kage:   [1.30 * ROM_WALK_SCALE, 0.52 * ROM_WALK_SCALE],
+  sarah:  [1.37 * ROM_WALK_SCALE, 0.84 * ROM_WALK_SCALE],
+  jacky:  [1.26 * ROM_WALK_SCALE, 0.84 * ROM_WALK_SCALE],
+  dural:  [0.78 * ROM_WALK_SCALE, 0.45 * ROM_WALK_SCALE],
 };
 const DASH_FWD_SPEED = 4.2;
+const DASH_RUN_SPEED = 3.1;
 const BACKSTEP_SPEED = 3.6;
 function getRomWalkSpeeds(fighterId: string): [number, number] {
   const base = fighterId.replace(/-2p$/, '');
@@ -517,7 +519,7 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     slot,
     fighterId,
     name,
-    x: slot === 0 ? -1.15 : 1.15,
+    x: slot === 0 ? -1.22 : 1.22,
     y: 0,
     z: 0,
     vx: 0,
@@ -723,7 +725,8 @@ export class Vf1CombatEngine {
 
   public startRound(): void {
     const resetF = (f: FighterState, slot: 0 | 1) => {
-      f.x = slot === 0 ? -1.15 : 1.15;
+      // Exact V60 round-start separation (~2.46m -> 3.4635 + 2.46 * 0.7742 = 5.368m matching 0xFF0EFA!)
+      f.x = slot === 0 ? -1.23 : 1.23;
       f.y = 0;
       f.z = 0;
       f.vx = 0;
@@ -858,11 +861,12 @@ export class Vf1CombatEngine {
     this.phaseFrame++;
 
     if (this.phase === 'intro') {
-      if (this.phaseFrame === 42) {
+      // Exact V60 0xFD15CA..0xFD16C2 round-start camera fly-in runs 30f @ 30Hz (60f @ 60Hz) into GO!
+      if (this.phaseFrame === 56) {
         this.bannerTitle = 'GO!';
         this.bannerSub = 'FIGHT!';
         this.sfxQueue.push({ kind: 'roundGo' });
-      } else if (this.phaseFrame >= 66) {
+      } else if (this.phaseFrame >= 76) {
         this.phase = 'fighting';
         this.phaseFrame = 0;
         this.bannerTitle = '';
@@ -1668,10 +1672,28 @@ export class Vf1CombatEngine {
     }
 
     if (f.state === 'dash_fwd') {
+      const dxOpp = opp.x - f.x;
+      const dzOpp = opp.z - f.z;
+      const distOpp = Math.hypot(dxOpp, dzOpp);
+      const runFwdX = Math.sin(f.facingYaw);
+      const runFwdZ = Math.cos(f.facingYaw);
+      // Authentic VF1 →→ (hold →) sustained forward run! Keeps dashing smoothly while → stays held and not blocked by opponent.
+      if (inp.forward && distOpp > 1.22 && f.stateFrame >= 10) {
+        f.vx = runFwdX * DASH_RUN_SPEED;
+        f.vz = runFwdZ * DASH_RUN_SPEED;
+      } else {
+        f.vx *= 0.92;
+        f.vz *= 0.92;
+      }
       f.x += f.vx * DT;
       f.z += f.vz * DT;
-      f.vx *= 0.92;
-      f.vz *= 0.92;
+      if (inp.g) {
+        f.state = inp.down ? 'guard_low' : 'guard_high';
+        f.stateFrame = 0;
+        f.vx = 0;
+        f.vz = 0;
+        return;
+      }
       if (inp.throwPressed) {
         const tm = this.resolveThrowMove(f.fighterId, f.slot, inp, false);
         if (tm && this.canThrowOpponent(f, opp)) {
@@ -1695,7 +1717,7 @@ export class Vf1CombatEngine {
         this.startAttack(f, 'dashK');
         return;
       }
-      if (f.stateFrame >= 14) {
+      if (f.stateFrame >= 14 && (!inp.forward || distOpp <= 1.22)) {
         f.state = 'idle';
         f.stateFrame = 0;
       }
@@ -4088,6 +4110,7 @@ export class Vf1CombatEngine {
       cameraShake: this.cameraShake,
       replayProgress: 0,
       replayWinnerSlot: this.roundWinnerSlot,
+      introProgress: this.phase === 'intro' ? Math.min(1, this.phaseFrame / 60) : 1,
     };
   }
 
