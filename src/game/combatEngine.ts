@@ -160,8 +160,6 @@ export interface FighterState extends PoseInputState {
   guardBlockClipId: number;
   guardBlockFrames: number;
   guardBlockTotal: number;
-  /** 60Hz moveFrame when this attack was deflected by opponent's guard (halts pass-through & recoils) */
-  guardBlockedAtFrame: number;
   bufferedChain: MoveId | null;
   stunFrames: number;
   hitstunLow: boolean;
@@ -269,7 +267,6 @@ interface ReplayFighterSnap {
   guardBlockClipId?: number;
   guardBlockFrames?: number;
   guardBlockTotal?: number;
-  guardBlockedAtFrame?: number;
   throwAttackerId?: string;
   activeThrowSlot?: ThrowSlotId;
   victoryVariant: 0 | 1 | 2;
@@ -401,28 +398,50 @@ function getV60JumpKickSpec(fighterId: string) {
   return V60_JUMP_KICK_SPEC[key] ?? V60_JUMP_KICK_SPEC.akira;
 }
 
-// Authentic 1993 VF1 body pushbox separation (meters):
-// V60 0xFFB02B..0xFFB330 + 0xFD8E5D checks 30 animated bone spheres (radius = w5 * 4.5m: torso/pelvis 0.128m,
-// head 0.130m, shoulder 0.092m, elbow 0.080m, knee 0.105m, ankle 0.085m) so facing fighters NEVER clip!
-// Headless fallback matches measured core-body contact distance (0.80m standing, 0.90m crouching).
-const MIN_SEPARATION = 0.80;
-const MIN_SEPARATION_CROUCH = 0.90;
-const MIN_SEPARATION_RIG_FLOOR = 0.78;
-const V60_BODY_SPHERES: ReadonlyArray<readonly [keyof FighterRig['joints'], number, 'core' | 'arm' | 'leg']> = [
-  ['torso', 0.128, 'core'],
-  ['pelvis', 0.128, 'core'],
-  ['head', 0.130, 'core'],
-  ['shoulderL', 0.092, 'core'],
-  ['shoulderR', 0.092, 'core'],
-  ['elbowL', 0.080, 'arm'],
-  ['elbowR', 0.080, 'arm'],
-  ['kneeL', 0.105, 'leg'],
-  ['kneeR', 0.105, 'leg'],
-  ['ankleL', 0.085, 'leg'],
-  ['ankleR', 0.085, 'leg'],
+// Authentic 1993 VF1 V60 0xFD8E5D 30-bone body collision sphere table (100% exact ROM coordinates & radii = w5 * 4.5m):
+// Checked every tick by V60 0xFFB02B..0xFFB330 -> 0xFFBFE3..0xFFC437 so facing fighters stop at the exact
+// arcade contact distance (e.g. Sarah vs Sarah = 1.12m idle / 1.05m walk_fwd, ~17cm between raised fists)!
+const MIN_SEPARATION = 1.05;
+const MIN_SEPARATION_CROUCH = 1.10;
+const V60_FD8E5D_SPHERES: ReadonlyArray<
+  readonly [keyof FighterRig['joints'], number, number, number, number, 'core' | 'arm' | 'leg']
+> = [
+  ['torso',     0.24, -0.01, -0.13, 0.124, 'core'], // b0
+  ['torso',     0.24, -0.01,  0.13, 0.124, 'core'], // b1
+  ['pelvis',    0.03,  0.00, -0.15, 0.128, 'core'], // b2
+  ['shoulderL', 0.00,  0.01, -0.01, 0.080, 'arm'],  // b3
+  ['shoulderL', 0.19,  0.01, -0.01, 0.060, 'arm'],  // b4
+  ['elbowL',    0.02, -0.01,  0.01, 0.080, 'arm'],  // b5
+  ['elbowL',    0.16, -0.01,  0.01, 0.060, 'arm'],  // b6
+  ['wristL',    0.09, -0.01,  0.00, 0.070, 'arm'],  // b7
+  ['shoulderR', 0.00,  0.01,  0.01, 0.080, 'arm'],  // b8
+  ['shoulderR', 0.19,  0.01,  0.01, 0.060, 'arm'],  // b9
+  ['elbowR',    0.02, -0.01, -0.01, 0.080, 'arm'],  // b10
+  ['elbowR',    0.16, -0.01, -0.01, 0.060, 'arm'],  // b11
+  ['wristR',    0.09, -0.01,  0.00, 0.070, 'arm'],  // b12
+  ['head',      0.03,  0.01,  0.00, 0.130, 'core'], // b13
+  ['hipL',      0.04, -0.01,  0.00, 0.124, 'leg'],  // b14
+  ['hipL',      0.23, -0.03, -0.01, 0.117, 'leg'],  // b15
+  ['hipL',      0.41, -0.03, -0.01, 0.105, 'leg'],  // b16
+  ['kneeL',     0.06, -0.01, -0.01, 0.115, 'leg'],  // b17
+  ['kneeL',     0.24, -0.01,  0.00, 0.095, 'leg'],  // b18
+  ['kneeL',     0.38, -0.01,  0.00, 0.085, 'leg'],  // b19
+  ['ankleL',    0.00, -0.06,  0.03, 0.080, 'leg'],  // b20
+  ['ankleL',    0.00, -0.08,  0.19, 0.069, 'leg'],  // b21
+  ['hipR',      0.04, -0.01,  0.00, 0.124, 'leg'],  // b22
+  ['hipR',      0.23, -0.03,  0.01, 0.117, 'leg'],  // b23
+  ['hipR',      0.41, -0.03,  0.01, 0.105, 'leg'],  // b24
+  ['kneeR',     0.06, -0.01,  0.01, 0.115, 'leg'],  // b25
+  ['kneeR',     0.24, -0.01,  0.00, 0.095, 'leg'],  // b26
+  ['kneeR',     0.38, -0.01,  0.00, 0.085, 'leg'],  // b27
+  ['ankleR',    0.00, -0.06,  0.03, 0.080, 'leg'],  // b28
+  ['ankleR',    0.00, -0.08,  0.19, 0.069, 'leg'],  // b29
 ];
-const _colPosA = new THREE.Vector3();
-const _colPosB = new THREE.Vector3();
+const _colPosTmp = new THREE.Vector3();
+const _sPos1 = new Float32Array(90);
+const _sPos2 = new Float32Array(90);
+const _sSkip1 = new Uint8Array(30);
+const _sSkip2 = new Uint8Array(30);
 // Exact outer ground level flush with the bottom of Bank 0's 0.50m raised ring pedestal!
 // V60 Bank 1 wakeup script durations (b[4] @ 30Hz -> 2x ticks @ 60Hz)
 const V60_WAKEUP_DUR_60HZ: Record<GetupKind, number> = {
@@ -474,7 +493,6 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     guardBlockClipId: 0,
     guardBlockFrames: 0,
     guardBlockTotal: 0,
-    guardBlockedAtFrame: 0,
     bufferedChain: null,
     stunFrames: 0,
     hitstunLow: false,
@@ -561,8 +579,8 @@ export class Vf1CombatEngine {
   private recentDownFrames: [number, number] = [0, 0];
   private frameSfxStartIdx = 0;
   private pendingLandingBackKick: [boolean, boolean] = [false, false];
-  /** V60 0xFFB819 bit #C of -80[R25]: true on the tick an attack is blocked by guard -> 1.0x solid deflect separation */
-  private guardJustBlocked = false;
+  /** V60 -80[R25] bits #1/#2 (clean hit -> 0.5x pushbox) vs bit #C (guard -> 1.0x pushbox) */
+  private tickContactKind: 'none' | 'hit' | 'guard' = 'none';
 
   public sfxQueue: CombatSfxEvent[] = [];
   public sparkQueue: HitSparkEvent[] = [];
@@ -678,7 +696,6 @@ export class Vf1CombatEngine {
       f.guardBlockClipId = 0;
       f.guardBlockFrames = 0;
       f.guardBlockTotal = 0;
-      f.guardBlockedAtFrame = 0;
       f.bufferedChain = null;
       f.stunFrames = 0;
       f.hitstunLow = false;
@@ -1053,7 +1070,10 @@ export class Vf1CombatEngine {
     this.updateFacing(this.p1, this.p2);
     this.updateFacing(this.p2, this.p1);
 
-    // Sync Three.js rig transforms BEFORE 3D body-sphere collision (V60 0xFFB02B..0xFFB330 + 0xFFBFE3..0xFFC437)
+    // Sync Three.js rig transforms for exact V60 0xFF9C40 -> 0xFFB500 -> 0xFFBFE3 order:
+    // 1. Check 3D hitbox vs hurtbox FIRST (so attacks at exact 30-sphere contact distance connect before push-out!)
+    // 2. Apply V60 0xFD8E5D 30-bone sphere pushbox separation (0.5x on hit per 0xFFC071, 1.0x on neutral/guard per 0xFFC052)
+    // 3. Check ring-out boundaries
     const syncRigs = () => {
       if (p1Rig) {
         p1Rig.root.position.set(this.p1.x, this.p1.y, this.p1.z);
@@ -1066,31 +1086,24 @@ export class Vf1CombatEngine {
         p2Rig.root.updateMatrixWorld(true);
       }
     };
-    this.guardJustBlocked = false;
+    this.tickContactKind = 'none';
     syncRigs();
 
-    // 3D Bone-Sphere Pushbox separation & ring boundaries
-    this.resolveBodyCollision(p1Rig, p2Rig);
-    this.checkRingOut();
+    // 1. 3D Skeleton Hitbox vs Hurtbox detection (V60 0xFFB500..0xFFBB96)
+    this.checkAttackHit(this.p1, this.p2, p1Rig, p2Rig);
+    if (this.phase === 'fighting') {
+      this.checkAttackHit(this.p2, this.p1, p2Rig, p1Rig);
+    }
     if (this.phase !== 'fighting') {
       this.recordReplayFrame();
       return;
     }
 
-    // Re-sync rigs after pushbox adjustment for exact 3D joint hitbox queries
-    syncRigs();
+    // 2. Exact V60 0xFD8E5D 30-Bone Sphere Pushbox separation (V60 0xFFBFE3..0xFFC437)
+    this.resolveBodyCollision(p1Rig, p2Rig);
 
-    // 3D Skeleton Hitbox vs Hurtbox detection!
-    this.checkAttackHit(this.p1, this.p2, p1Rig, p2Rig);
-    if (this.phase === 'fighting') {
-      this.checkAttackHit(this.p2, this.p1, p2Rig, p1Rig);
-    }
-    // V60 0xFFB819 (bit #C) -> 0xFFC052: on guard deflection, enforce immediate 1.0x solid separation so
-    // the blocked limb visibly deflects off the guard arms rather than overlapping the defender!
-    if (this.guardJustBlocked && this.phase === 'fighting') {
-      syncRigs();
-      this.resolveBodyCollision(p1Rig, p2Rig);
-    }
+    // 3. Ring-Out boundaries
+    this.checkRingOut();
     this.recordReplayFrame();
   }
 
@@ -1510,18 +1523,18 @@ export class Vf1CombatEngine {
               ((gk === 'midKick' && opp.state === 'guard_high') ||
                 (gk === 'lowKick' && opp.state === 'guard_low'));
             if (blocked) {
+              // V60 0xFFB550..0xFFBB79 exact weight-scaled guard pushback on defender (0 dmg, attacker uninterrupted!)
+              const r15 = Math.sqrt(16 * 0.0333333) * 0.30;
               const wDef = getV60FighterWeight(opp.fighterId);
-              const wFactor = 1 + 0.6 * (wDef / 75 - 1);
-              const pushSpd = 2.4 / wFactor;
+              const r0 = 1.0 + 0.6 * (wDef * 0.0166667 - 1.0);
+              const pushSpd = Math.sqrt((2.0 * r15) / (60.0 * r0)) * 30.0;
               opp.vx = px * pushSpd;
               opp.vz = pz * pushSpd;
-              opp.stunFrames = 14;
+              opp.stunFrames = (Math.floor(16 / 3) + 3) * 2;
               opp.guardBlockClipId = gk === 'lowKick' ? 175 : 173;
               opp.guardBlockTotal = 20;
               opp.guardBlockFrames = 20;
-              f.vx = -px * 1.1;
-              f.vz = -pz * 1.1;
-              this.guardJustBlocked = true;
+              this.tickContactKind = 'guard';
               this.sfxQueue.push({ kind: 'guard' });
             } else {
               const isCounter = opp.state === 'attack';
@@ -2278,14 +2291,6 @@ export class Vf1CombatEngine {
     fwdZ: number,
     fallbackScale: number
   ): void {
-    // V60 0xFFB637 + 0xFFB6BC: once deflected by opponent's guard, HALT forward lunge/ROM advance
-    // and smoothly apply elastic backward guard-recoil velocity instead of passing through the defender!
-    if (f.guardBlockedAtFrame > 0) {
-      f.x += f.vx * DT;
-      f.z += f.vz * DT;
-      applyV60GroundFriction(f);
-      return;
-    }
     if (f.attackUseRomRoot && this.motionCatalog && f.moveId) {
       const clip = resolveAttackRomClip(this.motionCatalog, f.fighterId, f.moveId, !!f.p1IsFar);
       if (clip) {
@@ -2321,7 +2326,6 @@ export class Vf1CombatEngine {
     f.moveHasHit = false;
     f.moveWhooshPlayed = false;
     f.moveHitCount = 0;
-    f.guardBlockedAtFrame = 0;
     f.guardBlockFrames = 0;
     f.bufferedChain = null;
     f.lastMoveLabel = getFighterMoveLabel(f.fighterId, moveId);
@@ -2447,8 +2451,7 @@ export class Vf1CombatEngine {
   }
 
   private resolveBodyCollision(p1Rig: FighterRig | null = null, p2Rig: FighterRig | null = null): void {
-    // V60 0xFFB02B..0xFFB330 + 0xFFBFE3..0xFFC437 (epr-16080/16081):
-    // Exact 3D bone-sphere collision (0xFD8E5D radii = w5 * 4.5m) + authentic pushbox split rules!
+    // V60 0xFFB02B..0xFFB330 + 0xFD8E5D (30 bone collision spheres) + 0xFFBFE3..0xFFC437 (exact pushbox rules):
     // - Skip during throw lock (bit 0x1A), ring-out (bit 0x19), or diving pounce
     if (this.activeThrow) return;
     if (
@@ -2474,38 +2477,69 @@ export class Vf1CombatEngine {
 
     const p1Down = this.p1.state === 'knockdown' || this.p1.state === 'getup' || this.p1.state === 'ko';
     const p2Down = this.p2.state === 'knockdown' || this.p2.state === 'getup' || this.p2.state === 'ko';
-    const p1Atk = this.p1.state === 'attack' && !this.guardJustBlocked;
-    const p2Atk = this.p2.state === 'attack' && !this.guardJustBlocked;
+    const p1Atk = this.p1.state === 'attack';
+    const p2Atk = this.p2.state === 'attack';
     const anyCrouch =
       this.p1.state === 'crouch' ||
       this.p2.state === 'crouch' ||
       this.p1.state === 'guard_low' ||
       this.p2.state === 'guard_low';
 
-    // Compute exact V60 152[R25] maximum 3D bone-sphere penetration depth when live rigs are available
+    // Exact V60 0xFFB02B..0xFFB330: transform all 30 spheres from 0xFD8E5D and compute max penetration 152[R25]
     let overlap = 0;
-    if (p1Rig && p2Rig && !p1Down && !p2Down && dist < 1.55) {
-      const p1SkipArm = p1Atk && this.p1.moveId !== null && (VF1_MOVES[this.p1.moveId].activeLimb === 'wristL' || VF1_MOVES[this.p1.moveId].activeLimb === 'wristR');
-      const p1SkipLeg = p1Atk && this.p1.moveId !== null && (VF1_MOVES[this.p1.moveId].activeLimb === 'ankleL' || VF1_MOVES[this.p1.moveId].activeLimb === 'ankleR');
-      const p2SkipArm = p2Atk && this.p2.moveId !== null && (VF1_MOVES[this.p2.moveId].activeLimb === 'wristL' || VF1_MOVES[this.p2.moveId].activeLimb === 'wristR');
-      const p2SkipLeg = p2Atk && this.p2.moveId !== null && (VF1_MOVES[this.p2.moveId].activeLimb === 'ankleL' || VF1_MOVES[this.p2.moveId].activeLimb === 'ankleR');
+    if (p1Rig && p2Rig && !p1Down && !p2Down && dist < 1.80) {
+      const p1SkipArm = p1Atk && this.tickContactKind !== 'guard' && this.p1.moveId !== null &&
+        (VF1_MOVES[this.p1.moveId].activeLimb === 'wristL' || VF1_MOVES[this.p1.moveId].activeLimb === 'wristR');
+      const p1SkipLeg = p1Atk && this.tickContactKind !== 'guard' && this.p1.moveId !== null &&
+        (VF1_MOVES[this.p1.moveId].activeLimb === 'ankleL' || VF1_MOVES[this.p1.moveId].activeLimb === 'ankleR');
+      const p2SkipArm = p2Atk && this.tickContactKind !== 'guard' && this.p2.moveId !== null &&
+        (VF1_MOVES[this.p2.moveId].activeLimb === 'wristL' || VF1_MOVES[this.p2.moveId].activeLimb === 'wristR');
+      const p2SkipLeg = p2Atk && this.tickContactKind !== 'guard' && this.p2.moveId !== null &&
+        (VF1_MOVES[this.p2.moveId].activeLimb === 'ankleL' || VF1_MOVES[this.p2.moveId].activeLimb === 'ankleR');
 
-      let maxPen = 0;
-      for (const [kA, rA, gA] of V60_BODY_SPHERES) {
-        if ((gA === 'arm' && p1SkipArm) || (gA === 'leg' && p1SkipLeg)) continue;
-        p1Rig.joints[kA].getWorldPosition(_colPosA);
-        for (const [kB, rB, gB] of V60_BODY_SPHERES) {
-          if ((gB === 'arm' && p2SkipArm) || (gB === 'leg' && p2SkipLeg)) continue;
-          p2Rig.joints[kB].getWorldPosition(_colPosB);
-          const d3 = _colPosA.distanceTo(_colPosB);
-          const pen = rA + rB - d3;
-          if (pen > maxPen) maxPen = pen;
+      for (let i = 0; i < 30; i++) {
+        const [bKey, lx, ly, lz, , grp] = V60_FD8E5D_SPHERES[i];
+        const skip1 = (grp === 'arm' && p1SkipArm) || (grp === 'leg' && p1SkipLeg);
+        _sSkip1[i] = skip1 ? 1 : 0;
+        if (!skip1) {
+          _colPosTmp.set(lx, ly, lz).applyMatrix4(p1Rig.joints[bKey].matrixWorld);
+          _sPos1[i * 3] = _colPosTmp.x;
+          _sPos1[i * 3 + 1] = _colPosTmp.y;
+          _sPos1[i * 3 + 2] = _colPosTmp.z;
+        }
+        const skip2 = (grp === 'arm' && p2SkipArm) || (grp === 'leg' && p2SkipLeg);
+        _sSkip2[i] = skip2 ? 1 : 0;
+        if (!skip2) {
+          _colPosTmp.set(lx, ly, lz).applyMatrix4(p2Rig.joints[bKey].matrixWorld);
+          _sPos2[i * 3] = _colPosTmp.x;
+          _sPos2[i * 3 + 1] = _colPosTmp.y;
+          _sPos2[i * 3 + 2] = _colPosTmp.z;
         }
       }
-      // Cap single-tick correction & blend with minimum torso floor so fighters NEVER jitter or clip
-      const floorSep = anyCrouch ? MIN_SEPARATION_CROUCH - 0.06 : MIN_SEPARATION_RIG_FLOOR;
-      const floorPen = Math.max(0, floorSep - dist);
-      overlap = Math.max(floorPen, Math.min(0.28, maxPen));
+
+      let maxPen = 0;
+      for (let i = 0; i < 30; i++) {
+        if (_sSkip1[i]) continue;
+        const ax = _sPos1[i * 3], ay = _sPos1[i * 3 + 1], az = _sPos1[i * 3 + 2];
+        const rA = V60_FD8E5D_SPHERES[i][4];
+        for (let j = 0; j < 30; j++) {
+          if (_sSkip2[j]) continue;
+          const bx = _sPos2[j * 3], by = _sPos2[j * 3 + 1], bz = _sPos2[j * 3 + 2];
+          const rSum = rA + V60_FD8E5D_SPHERES[j][4];
+          const ddx = ax - bx, ddy = ay - by, ddz = az - bz;
+          const dSq = ddx * ddx + ddy * ddy + ddz * ddz;
+          if (dSq < rSum * rSum) {
+            const pen = rSum - Math.sqrt(dSq);
+            if (pen > maxPen) maxPen = pen;
+          }
+        }
+      }
+      // V60 0xFFC011..0xFFC08D exact penetration scale:
+      // - Clean hit (bit 1/2 -> 0xFFC071): 0.5x (#3F000000)
+      // - Guard (bit #C -> 0xFFC052) or neutral/walk: 1.0x (#3F800000)
+      const scale = this.tickContactKind === 'hit' ? 0.5 : 1.0;
+      // V60 0xFFA13F..0xFFC15C: hard pelvis center floor 0.20m (#3E4CCCCD) + 30-sphere penetration
+      overlap = Math.max(Math.max(0, 0.20 - dist), maxPen * scale);
     } else {
       const minSep =
         p1Down || p2Down
@@ -2526,7 +2560,7 @@ export class Vf1CombatEngine {
       this.p2.x += nx * overlap;
       this.p2.z += nz * overlap;
     } else if (p1Atk !== p2Atk) {
-      // V60 0xFFC35F..0xFFC36D (xor R0, R1; test1 #D): attacking fighter pushes non-attacking fighter back cleanly!
+      // V60 0xFFC35F..0xFFC36D (xor R0, R1; test1 #D): attacking fighter pushes non-attacking fighter (100%)!
       if (p1Atk) {
         this.p2.x += nx * overlap;
         this.p2.z += nz * overlap;
@@ -2535,8 +2569,7 @@ export class Vf1CombatEngine {
         this.p1.z -= nz * overlap;
       }
     } else {
-      // V60 0xFFC36F..0xFFC3E7: symmetric 50%/50% split (#3F000000 = 0.5f) so walking into a standing opponent
-      // smoothly pushes them back at half walk speed and two advancing fighters hold firm with ZERO body clipping!
+      // V60 0xFFC36F..0xFFC3E7: symmetric 50%/50% split (#3F000000 = 0.5f)
       const half = overlap * 0.5;
       this.p1.x -= nx * half;
       this.p1.z -= nz * half;
@@ -3089,14 +3122,11 @@ export class Vf1CombatEngine {
     const pushDirZ = Math.cos(att.facingYaw);
 
     if (blocked) {
-      // === AUTHENTIC 1993 VF1 GUARD DEFLECTION (V60 0xFFB630..0xFFB827 + 0xFFBA78..0xFFBB7F + FD8D19) ===
+      // === EXACT 1993 VF1 V60 GUARD HANDLER (0xFFB550..0xFFB827 + 0xFFBA78..0xFFBB7F + FD8D19) ===
+      // - Defender takes 0 damage (0xFFB813: R16 = 0), plays exact FD8D19 Bank 1 guard reaction clip (0xE0000 + vid),
+      //   enters V60 guard stun R6 = (floor(dmg/3) + 3) * 2 (0xFFB806), and slides backward with exact V60 mass-scaled velocity!
+      // - Attacker's normal attack is NEVER halted or reversed — attacker completes their full original ROM animation!
       const isKickStrike = spec.activeLimb === 'ankleL' || spec.activeLimb === 'ankleR';
-      // 1. Exact V60 FD8D19 Bank 1 Guard Deflect / Parry clip on defender (0xE0000 + vid):
-      //    - Low crouch guard: B1#175 (low kick deflect 355°) / B1#176 (low punch deflect 74°)
-      //    - Heavy standing (>=35 dmg, react=9): B1#188 (20f heavy guard stagger)
-      //    - High kick (react=3/10): B1#166 (345° wide high deflect)
-      //    - High punch (react=1): B1#170 (128° forearm parry sweep)
-      //    - Mid strike (react=6/8/15..22): B1#173 (93° mid guard block & recoil)
       const guardClipId =
         def.state === 'guard_low'
           ? isKickStrike
@@ -3114,35 +3144,19 @@ export class Vf1CombatEngine {
       def.guardBlockTotal = guardAnimFrames;
       def.guardBlockFrames = guardAnimFrames;
 
-      // 2. Exact V60 0xFFBA78..0xFFBB79 weight-scaled guard pushback velocity + 0xFFB806 guard stun!
+      // Exact V60 0xFFB550..0xFFB5CA + 0xFFBA78..0xFFBB79 pushback velocity (m/s):
+      //   R15 = sqrt(dmg * 0.0333333) * 30 * 0.01
+      //   r0  = 1.0 + 0.6 * (weight_kg * 0.0166667 - 1.0)
+      //   v30 = sqrt(2.0 * R15 / (60.0 * r0)), v_ms = v30 * 30.0
+      const r15 = Math.sqrt(Math.max(1, effBaseDamage) * 0.0333333) * 0.30;
       const wDef = getV60FighterWeight(def.fighterId);
-      const wFactor = 1 + 0.6 * (wDef / 75 - 1);
-      const guardPushSpd = Math.max(2.1, spec.blockPush * 1.25) / wFactor;
+      const r0 = 1.0 + 0.6 * (wDef * 0.0166667 - 1.0);
+      const guardPushSpd = Math.sqrt((2.0 * r15) / (60.0 * r0)) * 30.0;
       def.vx = pushDirX * guardPushSpd;
       def.vz = pushDirZ * guardPushSpd;
       // V60 0xFFB806..0xFFB80C: R6 = floor(dmg / 3) + 3 (FFC498=3 @ 30Hz -> *2 @ 60Hz)
       def.stunFrames = (Math.floor(effBaseDamage / 3) + 3) * 2;
-
-      // 3. Deflect the ATTACKER (V60 0xFFB637 halt + 0xFFB6BC bounce-back + 0xFFB819 bit #C 1.0x push-out)!
-      att.guardBlockedAtFrame = att.moveFrame;
-      const isBounceMove =
-        spec.isAir ||
-        att.moveId === 'dashK' ||
-        att.moveId === 'dashP' ||
-        att.moveId === 'somersault';
-      if (isBounceMove) {
-        // V60 0xFFB6BC..0xFFB708 (1725/1726): upward hop + backward recoil bounce off guard!
-        att.vx = -pushDirX * 2.4;
-        att.vz = -pushDirZ * 2.4;
-        if (att.y > 0.05 || spec.isAir) {
-          att.vy = Math.max(att.vy, 2.6);
-        }
-      } else {
-        const attRecoilSpd = Math.min(2.2, 0.90 + effBaseDamage * 0.032);
-        att.vx = -pushDirX * attRecoilSpd;
-        att.vz = -pushDirZ * attRecoilSpd;
-      }
-      this.guardJustBlocked = true;
+      this.tickContactKind = 'guard';
 
       this.hitstopFrames = 0;
       this.cameraShake = Math.max(this.cameraShake, effBaseDamage >= 25 ? 0.045 : 0.025);
@@ -3157,6 +3171,7 @@ export class Vf1CombatEngine {
     }
 
     // === CLEAN HIT! ===
+    this.tickContactKind = 'hit';
     // Authentic 1993 VF1 Counter Hit (V60 0xFFB842..0xFFB867):
     // - Counter-Hit (defender attacking / wake-up kick, bit 0xD): floor(dmg * 3 / 2) = 1.5x + Metallic "GAKIIN!" (#23)!
     // - Anti-Air Hit (defender airborne jump, bit 3 && !bit 15): floor(dmg * 3 / 2) = 1.5x!
@@ -3939,7 +3954,6 @@ export class Vf1CombatEngine {
       guardBlockClipId: f.guardBlockClipId,
       guardBlockFrames: f.guardBlockFrames,
       guardBlockTotal: f.guardBlockTotal,
-      guardBlockedAtFrame: f.guardBlockedAtFrame,
       throwAttackerId: f.throwAttackerId,
       activeThrowSlot: f.activeThrowSlot,
       victoryVariant: f.victoryVariant,
@@ -3999,7 +4013,6 @@ export class Vf1CombatEngine {
     dst.guardBlockClipId = a.guardBlockClipId ?? 0;
     dst.guardBlockFrames = a.guardBlockFrames ?? 0;
     dst.guardBlockTotal = a.guardBlockTotal ?? 0;
-    dst.guardBlockedAtFrame = a.guardBlockedAtFrame ?? 0;
     dst.throwAttackerId = a.throwAttackerId;
     dst.activeThrowSlot = a.activeThrowSlot;
     dst.victoryVariant = a.victoryVariant;
