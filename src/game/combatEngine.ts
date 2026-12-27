@@ -1938,15 +1938,19 @@ export class Vf1CombatEngine {
     f.pounceStepX = dx / remainingFrames;
     f.pounceStepZ = dz / remainingFrames;
     if (isHigh) {
-      // High-leap pounce (V60 278[R17]): solve exact parabola peaking at H = max(startY + 0.65, 2.35m)
-      // and landing squarely at y = 0 right on timing.startup60 (so high-leap is unmistakably taller than short-hop!).
-      const flightTime = Math.max(DT, remainingFrames * DT);
-      const apexY = Math.max(startY + 0.65, 2.35);
-      const a = Math.sqrt(Math.max(0.01, apexY - startY));
-      const b = Math.sqrt(Math.max(0.01, apexY));
+      // Exact 1:1 port of V60 fe01f9 (0x3C32675B = 0.0108889 m/frame^2 = 9.80001 m/s^2 @ 30Hz)
+      // and state 0x13 febdf5..febe81: vy = 0.5 * g * T + (target_y - current_y) / T
+      // where T = 639[R25] (36/30 = 1.20s; Kage 44/30 = 1.467s) in 30Hz frames!
+      const V60_GRAVITY_MS2 = 9.80001; // 0x3C32675B * 900
+      const tFrames30 = f.jumpDur60 > 0 ? f.jumpDur60 : 36;
+      const flightTime = tFrames30 / 30;
+      const flightFrames60 = Math.max(1, Math.round(flightTime * 60));
       f.y = startY;
-      f.vy = (2 * a * (a + b)) / flightTime;
-      f.pounceGravity = (-2 * (a + b) * (a + b)) / (flightTime * flightTime);
+      f.vy = 0.5 * V60_GRAVITY_MS2 * flightTime + (0 - startY) / flightTime;
+      f.pounceGravity = -V60_GRAVITY_MS2;
+      f.pounceHitFrame60 = flightFrames60;
+      f.pounceStepX = dx / flightFrames60;
+      f.pounceStepZ = dz / flightFrames60;
     } else {
       // Grounded short-hop pounce (V60 208[R17] -> FEE054): drive vertical arc from ROM Bank 2 rY curve.
       f.y = 0;
@@ -2083,8 +2087,17 @@ export class Vf1CombatEngine {
 
     const spec = VF1_MOVES[att.moveId];
     const timing = getFighterMoveTiming(att.fighterId, att.moveId);
-    const activeEnd = spec.isPounce ? Math.max(timing.activeEnd60, timing.startup60 + 12) : timing.activeEnd60;
-    if (att.moveFrame < timing.startup60 || att.moveFrame >= activeEnd) {
+    const hitStart =
+      spec.isPounce && att.pounceIsHigh && att.pounceHitFrame60 > 0
+        ? Math.max(timing.startup60, att.pounceHitFrame60 - 6)
+        : timing.startup60;
+    const activeEnd =
+      spec.isPounce && att.pounceIsHigh && att.pounceHitFrame60 > 0
+        ? Math.max(timing.activeEnd60, att.pounceHitFrame60 + 14)
+        : spec.isPounce
+          ? Math.max(timing.activeEnd60, timing.startup60 + 12)
+          : timing.activeEnd60;
+    if (att.moveFrame < hitStart || att.moveFrame >= activeEnd) {
       return;
     }
 
