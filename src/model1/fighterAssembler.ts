@@ -9,6 +9,12 @@ import {
   type DecodedRomMotion,
   type RomMotionCatalog,
 } from './motionDecoder';
+import {
+  parseV60FaceDef,
+  createV60FaceRigState,
+  stepV60FaceRig,
+  type V60FaceRigState,
+} from './v60FaceRig';
 
 export type FighterPoseMode = 'stance' | 'punch' | 'kick' | 'guard' | 'tpose';
 
@@ -788,6 +794,8 @@ export interface FighterRig {
   /** Pre-decoded Bank 1 ROM animated hand morph slots (Left & Right) */
   handMorphL: HandMorphSlot | null;
   handMorphR: HandMorphSlot | null;
+  /** Authentic V60 0xFF06AC / 0xFF06FF 9-part animated ROM facial expression rig (eyes, eyebrows, mouth!) */
+  faceRig: V60FaceRigState | null;
   /** Reference waist height (meters) for proportional RootY scaling across fighters */
   basePelvisY: number;
   /** Sole depth below ankle joint (meters) for floor contact alignment */
@@ -1212,6 +1220,13 @@ export function buildFighterRig(
   torso.add(head);
   // Decoded Head (+5) already has +X=FACE, +Y=LEFT, +Z=UP = EXACT native Model 1 Head frame!
   attachPart(head, 5, 0, 0, 0, 0, 0, 0);
+  const staticHeadHolder = (head.children[head.children.length - 1] as THREE.Group) ?? null;
+  const v60FaceDef = parseV60FaceDef(romSet, catalog, def.id);
+  const faceRig = v60FaceDef
+    ? createV60FaceRigState(v60FaceDef, staticHeadHolder, head, (bIdx, meta) =>
+        buildMeshHolder(bIdx, meta, 0, 0, 0, 0, 0, 0, false, false, 1.0)
+      )
+    : null;
 
   // Secondary articulated hair / ponytail / braid / headband / belt chains built after pelvis exists
   const hairLinks: HairPhysicsLink[] = [];
@@ -1491,6 +1506,7 @@ export function buildFighterRig(
     },
     handMorphL,
     handMorphR,
+    faceRig,
     basePelvisY,
     footSoleDepth,
     blendChannels: new Float32Array(VF1_MOTION_CHANNELS),
@@ -1531,6 +1547,20 @@ export function setRigHandOpenness(
 ): void {
   updateHandSlot(rig.handMorphL, targetLeftOpen, smoothRate);
   updateHandSlot(rig.handMorphR, targetRightOpen, smoothRate);
+}
+
+/**
+ * Advance authentic V60 0xFF06AC / 0xFF06FF 9-part facial expression & mouth animation (Bank 2/3 ROM morphs).
+ */
+export function updateRigFacialExpression(
+  rig: FighterRig,
+  state: string,
+  stateFrame: number,
+  victoryVariant: number,
+  dtSec: number
+): void {
+  if (!rig.faceRig) return;
+  stepV60FaceRig(rig.faceRig, state, stateFrame, victoryVariant, dtSec);
 }
 
 const _tmpHeadQuat = new THREE.Quaternion();

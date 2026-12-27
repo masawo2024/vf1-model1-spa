@@ -3,6 +3,7 @@ import {
   applyRomChannelsToRig,
   setRigHandOpenness,
   stepFighterHairPhysics,
+  updateRigFacialExpression,
   type FighterRig,
 } from '../model1/fighterAssembler';
 import {
@@ -1248,6 +1249,7 @@ export function applyCombatRigPose(
 
   const [openL, openR, handRate] = computeCombatHandOpenness(rig, f, timeSec);
   setRigHandOpenness(rig, openL, openR, handRate);
+  updateRigFacialExpression(rig, f.state, f.stateFrame, f.victoryVariant ?? 0, dtSec > 0 ? dtSec : 1 / 60);
   if (dtSec > 0) {
     stepFighterHairPhysics(rig, dtSec);
   }
