@@ -1006,26 +1006,30 @@ export class Vf1CombatEngine {
       f.y += f.vy * DT;
       f.z += f.vz * DT;
 
-      if (f.y <= 0 && f.vy <= 0) {
-        f.y = 0;
+      const isOutsideNow =
+        this.ringOutEnabled &&
+        (Math.abs(f.x) > this.ringHalfExtent || Math.abs(f.z) > this.ringHalfExtent);
+      // V60 0xfed710 / 0xff0d59: outside ringHalfExtent, floor height drops to OUTER_GROUND_Y (-0.50m)!
+      // NEVER clamp an airborne ring-out victim to y=0 (ring surface height)!
+      const floorY = isOutsideNow && f.state === 'juggle' ? OUTER_GROUND_Y : 0;
+
+      if (f.y <= floorY && f.vy <= 0) {
+        f.y = floorY;
         f.vy = 0;
         if (f.state === 'juggle') {
-          // Fighter was already horizontal back-falling in mid-air -> land seamlessly onto Y=0 and play
+          // Fighter was already horizontal back-falling in mid-air -> land seamlessly onto floorY and play
           // B1#26's real 1993 VF1 mat-landing bounce (f=19..29) ON floor impact (ZERO mid-air hitch)!
           f.state = 'knockdown';
           f.stateFrame = 0;
           f.downHitTaken = false;
           f.postThrowDown = false;
           f.airLandBounce = true;
-          // Knockdown drops Pai's hat (#210/#368) and Kage's headband (#107/#337) cleanly upon hitting the ring floor!
+          // Knockdown drops Pai's hat (#210/#368) and Kage's headband (#107/#337) cleanly upon hitting the floor!
           this.dropHeadgearOnKnockdown(f, f.vx * 0.45, 3.4, f.vz * 0.45);
           f.vx *= 0.35;
           f.vz *= 0.35;
           f.juggleCount = 0;
-          const isOutsideRing =
-            this.ringOutEnabled &&
-            (Math.abs(f.x) > this.ringHalfExtent || Math.abs(f.z) > this.ringHalfExtent);
-          if (!isOutsideRing) {
+          if (!isOutsideNow) {
             this.cameraShake = Math.max(this.cameraShake, 0.045);
             // V60 FF0CB6..FF0D19: soft body-to-mat landing (Dural -> note #29 metallic, ring -> mat thud)
             this.sfxQueue.push({ kind: 'matLand', fighterId: f.fighterId, isOutside: false });
@@ -1969,7 +1973,7 @@ export class Vf1CombatEngine {
     ] as const) {
       if (Math.abs(loser.x) > lim || Math.abs(loser.z) > lim) {
         const wasAirborneOrAttack =
-          loser.y > 0.08 || loser.vy > 0.5 || loser.state === 'attack';
+          loser.y > 0.08 || loser.vy > 0.5 || loser.state === 'attack' || loser.state === 'juggle';
         loser.state = 'ringout';
         loser.stateFrame = 0;
         // Authentic 1993 VF1 Ring Out: ZERO HP damage, ZERO strike sound, ZERO phantom uppercut launch!

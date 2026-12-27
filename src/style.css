@@ -446,19 +446,27 @@ input[type='range'] {
 
 .hud-pause-pill {
   position: absolute;
-  top: 12px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 78px;
+  left: 60px;
   z-index: 40;
   background: rgba(9, 13, 24, 0.85);
   border: 1px solid var(--panel-border);
   border-radius: 999px;
   color: #f8fafc;
-  font-size: 14px;
+  font-size: 12px;
   font-weight: 700;
-  padding: 5px 14px;
+  padding: 5px 11px;
   cursor: pointer;
   backdrop-filter: blur(8px);
+}
+
+.layout.fullscreen-play .hud-pause-pill {
+  left: 184px;
+}
+
+.viewport-wrap:not(.playing) .hud-pause-pill {
+  top: 12px;
+  left: 60px;
 }
 
 .hud-pause-pill.paused {
