@@ -1190,8 +1190,9 @@ export function applyCombatRigPose(
   // authentic ROM landing height (Wolf B2#227 minY=0.10m, Jeffry B2#504 minY=0.07m — NEVER float at 0.72m!).
   if (f.state === 'attack' && f.moveId === 'pounce') {
     _romSample[0] = 0;
-    // On high-leap jump-cancel pounce (f.y > 0.05), don't double-add the ROM short-hop arc peak on top of f.y!
-    _romSample[1] = f.y > 0.05 ? 0.08 : Math.max(0.08, _romSample[1]);
+    // On high-leap pounce (f.y > 0.05), keep the 1.00m standing pelvis baseline (never crush it to 0.08m!),
+    // capping at 1.00m so the short-hop rY peak isn't double-added on top of V60 state 0x13's f.y!
+    _romSample[1] = f.y > 0.05 ? Math.max(0.08, Math.min(1.00, _romSample[1])) : Math.max(0.08, _romSample[1]);
     _romSample[2] = 0;
   }
   const isSyncThrow = f.state === 'throw_exec' || f.state === 'thrown';
