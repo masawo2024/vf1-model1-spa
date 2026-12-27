@@ -829,7 +829,7 @@ class Vf1ViewerApp {
           </div>
 
           <div class="hud-top-right">
-            <div class="hud-build-ts" id="hud-build-ts">v112 · ${__VF1_BUILD_TIME__}</div>
+            <div class="hud-build-ts" id="hud-build-ts">v113 · ${__VF1_BUILD_TIME__}</div>
             <div class="hud-fps" id="hud-fps">-- FPS</div>
             <div id="hud-framems">CPU render: -- ms</div>
             <div id="hud-tris">Tris: -- | Calls: --</div>

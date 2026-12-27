@@ -799,7 +799,19 @@ function selectRomClip(
         // out-of-range P+G falls through to normal Standing Punch (k=4) in combatEngine!
         clip = getMotion(catalog, tbl.p1) ?? b1.get(VF1_BANK1_MOTIONS.p1);
       }
-      else if (moveId === 'pounce') clip = getMotion(catalog, tbl.pounce) ?? b1.get(15);
+      else if (moveId === 'pounce') {
+        // Exact V60 0xFF5F6F 208[R17] (short) vs 278[R17] (high-leap) clips:
+        // Jeffry 278=0x147 (B2#85, 50f), Kage 278=0x1b7 (B2#197, 65f, maxY=2.49m);
+        // others share identical dur30 & sec[2] between 208 and 278.
+        const baseId = (f.fighterId ?? '').replace(/-2p$/, '');
+        if (f.pounceIsHigh && baseId === 'jeffry') {
+          clip = catalog.bank2.get(85) ?? getMotion(catalog, tbl.pounce) ?? b1.get(15);
+        } else if (f.pounceIsHigh && baseId === 'kage') {
+          clip = catalog.bank2.get(197) ?? getMotion(catalog, tbl.pounce) ?? b1.get(15);
+        } else {
+          clip = getMotion(catalog, tbl.pounce) ?? b1.get(15);
+        }
+      }
       else if (moveId === 'lowDown') clip = getMotion(catalog, tbl.lowDown ?? tbl.cp);
       else if (moveId === 'jp') clip = b1.get(VF1_BANK1_MOTIONS.jp);
       else if (moveId === 'jk') {

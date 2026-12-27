@@ -1951,29 +1951,21 @@ export class Vf1CombatEngine {
     const dx = targetX - f.x;
     const dz = targetZ - f.z;
     // V60 fecc51..fecc5c: remainingFrames = (hitFrame659 - currentFrame) + 1
-    const remainingFrames = Math.max(1, timing.startup60 - f.moveFrame + 1);
+    // Use exact per-fighter V60 208[R17] / 278[R17] hit frame so homing matches the ROM clip!
+    const pTbl = Vf1CombatEngine.V60_POUNCE_208_278[f.fighterId];
+    const hitFrame60 = pTbl
+      ? (isHigh ? pTbl.highHit30 : pTbl.shortHit30) * 2
+      : timing.startup60;
+    const remainingFrames = Math.max(1, Math.max(timing.startup60, hitFrame60) - f.moveFrame + 1);
     // V60 fecc60..fecc82: exact uncapped per-frame homing step (16EC, 16F4)
-    f.pounceHitFrame60 = timing.startup60;
+    f.pounceHitFrame60 = Math.max(timing.startup60, hitFrame60);
     f.pounceStepX = dx / remainingFrames;
     f.pounceStepZ = dz / remainingFrames;
-    if (isHigh) {
-      // Keep the EXACT real-time jump physics (f.y, f.vy, VF1_GRAVITY = -14.8) — ZERO slow-motion moon gravity!
-      // Compute the true remaining ballistic flight time to y = 0 so XZ homing lands dead-on the opponent.
-      const g = -VF1_GRAVITY;
-      const curY = Math.max(0.05, f.y);
-      const curVy = f.vy;
-      const flightTime = (curVy + Math.sqrt(Math.max(0, curVy * curVy + 2 * g * curY))) / g;
-      const flightFrames60 = Math.max(1, Math.round(flightTime * 60));
-      f.pounceGravity = 0;
-      f.pounceHitFrame60 = flightFrames60;
-      f.pounceStepX = dx / flightFrames60;
-      f.pounceStepZ = dz / flightFrames60;
-    } else {
-      // Grounded short-hop pounce (V60 208[R17] -> FEE054): drive vertical arc from ROM Bank 2 rY curve.
-      f.y = 0;
-      f.vy = 0;
-      f.pounceGravity = 0;
-    }
+    // Drive BOTH 208[R17] (short) and 278[R17] (high) SOLELY from their real ROM Bank 2 rY curve!
+    // (Never bolt a separate 55f TS jump parabola on top of a 35-65f ROM clip!)
+    f.y = 0;
+    f.vy = 0;
+    f.pounceGravity = 0;
     f.vx = 0;
     f.vz = 0;
     f.lastMoveLabel = isHigh ? '大ジャンプダウン攻撃 (↑+P)' : 'ダウン攻撃 (↑+P)';
