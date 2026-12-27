@@ -105,34 +105,55 @@ export function createModel1ShaderMaterial(): THREE.ShaderMaterial {
 }
 
 /**
- * Authentic Sega Model 1 Projected Planar Shadow Material:
- * Projects every vertex onto the ground plane Y = uPlaneY along uLightDir
- * in a single ultra-cheap pass (no shadow-map FBO overhead on mobile GPUs).
+ * Authentic Sega Model 1 Dual-Plane Projected Planar Shadow Material:
+ * - Projects vertices above & inside ±uRingHalf cleanly onto the ring deck (Y = uPlaneY)
+ * - Projects vertices outside ±uRingHalf or below the ring edge cleanly onto the outer arena floor (Y = uOuterPlaneY)
+ * - Discards cliff-spanning triangles and outer-plane shadows occluded beneath the solid 50cm stone ring pedestal!
  */
 export function createPlanarShadowMaterial(): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     uniforms: {
       uLightDir: { value: new THREE.Vector3(0.45, 0.78, 0.43).normalize() },
-      uPlaneY: { value: 0.0 },
+      uPlaneY: { value: 0.014 },
+      uOuterPlaneY: { value: -0.501 },
       uShadowAlpha: { value: 0.38 },
-      /** Ring half-extent for clipping deck shadows cleanly at ±uRingHalf (prevents floating shadows off the edge!) */
+      /** Ring half-extent for dual-plane split & solid pedestal occlusion (999.0 = no ring) */
       uRingHalf: { value: 999.0 },
+      /** 1.0 = dual-plane arena mode (deck + outer ground), 0.0 = single-plane mode (viewer / infinite ring) */
+      uDualPlane: { value: 0.0 },
     },
     vertexShader: /* glsl */ `
       uniform vec3 uLightDir;
       uniform float uPlaneY;
+      uniform float uOuterPlaneY;
+      uniform float uRingHalf;
+      uniform float uDualPlane;
       varying vec2 vProjXZ;
+      varying float vOnOuter;
 
       void main() {
         vec4 worldPos = modelMatrix * vec4(position, 1.0);
         vec3 l = normalize(uLightDir);
         float denom = max(l.y, 0.22);
-        float t = max(0.0, (worldPos.y - uPlaneY) / denom);
-        vec3 projected = vec3(
-          worldPos.x - l.x * t,
-          uPlaneY + 0.0005,
-          worldPos.z - l.z * t
-        );
+
+        float tDeck = max(0.0, (worldPos.y - uPlaneY) / denom);
+        vec2 deckXZ = vec2(worldPos.x - l.x * tDeck, worldPos.z - l.z * tDeck);
+        bool onDeck = (uDualPlane < 0.5) ||
+          (worldPos.y >= -0.03 && abs(deckXZ.x) <= uRingHalf && abs(deckXZ.y) <= uRingHalf);
+
+        vec3 projected;
+        if (onDeck) {
+          vOnOuter = 0.0;
+          projected = vec3(deckXZ.x, uPlaneY + 0.0005, deckXZ.y);
+        } else {
+          vOnOuter = 1.0;
+          float tOut = max(0.0, (worldPos.y - uOuterPlaneY) / denom);
+          projected = vec3(
+            worldPos.x - l.x * tOut,
+            uOuterPlaneY + 0.0005,
+            worldPos.z - l.z * tOut
+          );
+        }
         vProjXZ = projected.xz;
         gl_Position = projectionMatrix * viewMatrix * vec4(projected, 1.0);
       }
@@ -140,9 +161,22 @@ export function createPlanarShadowMaterial(): THREE.ShaderMaterial {
     fragmentShader: /* glsl */ `
       uniform float uShadowAlpha;
       uniform float uRingHalf;
+      uniform float uDualPlane;
       varying vec2 vProjXZ;
+      varying float vOnOuter;
       void main() {
-        if (abs(vProjXZ.x) > uRingHalf || abs(vProjXZ.y) > uRingHalf) discard;
+        if (uDualPlane >= 0.5) {
+          // Discard triangles straddling the 50cm pedestal drop (no stretched cliff shadows!)
+          if (vOnOuter > 0.02 && vOnOuter < 0.98) discard;
+          if (vOnOuter < 0.5) {
+            if (abs(vProjXZ.x) > uRingHalf || abs(vProjXZ.y) > uRingHalf) discard;
+          } else {
+            // Outer-ground shadow cannot shine underneath the opaque 50cm stone ring pedestal!
+            if (abs(vProjXZ.x) < uRingHalf && abs(vProjXZ.y) < uRingHalf) discard;
+          }
+        } else {
+          if (abs(vProjXZ.x) > uRingHalf || abs(vProjXZ.y) > uRingHalf) discard;
+        }
         gl_FragColor = vec4(0.03, 0.04, 0.07, uShadowAlpha);
       }
     `,

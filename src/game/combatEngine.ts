@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import type { FighterRig } from '../model1/fighterAssembler';
+import type { DecodedRomMotion, RomMotionCatalog } from '../model1/motionDecoder';
 import {
   getFighterThrowPair,
   getRigLimbWorldPos,
+  resolveAttackRomClip,
   type FighterActionState,
   type GetupKind,
   type PoseInputState,
@@ -139,6 +141,12 @@ export interface FighterState extends PoseInputState {
   moveWhooshPlayed: boolean;
   /** Number of hits landed during the current attack (supports Akira's 2-hit ROM down attacks!) */
   moveHitCount: number;
+  /** V60 0xFEAA08: true when standing P (p1) was launched at dist > 1.50m (0x0C[R17] stepping punch!) */
+  p1IsFar?: boolean;
+  /** V60 0xFED337 / 0xFEE09D: live ROM root (X, Z) tracking for exact per-frame attack advance */
+  attackUseRomRoot?: boolean;
+  attackPrevRootX?: number;
+  attackPrevRootZ?: number;
   bufferedChain: MoveId | null;
   stunFrames: number;
   hitstunLow: boolean;
@@ -242,6 +250,7 @@ interface ReplayFighterSnap {
   getupKind?: GetupKind;
   ringoutKind?: 'fwd' | 'back' | 'downFwd' | 'downBack' | 'air';
   jumpAttackKind?: 'short' | 'shortBack' | 'highRise' | 'highFwd' | 'highBack' | 'highMid' | 'highLow';
+  p1IsFar?: boolean;
   throwAttackerId?: string;
   activeThrowSlot?: ThrowSlotId;
   victoryVariant: 0 | 1 | 2;
@@ -499,7 +508,11 @@ export class Vf1CombatEngine {
     defEndKdYawOffset: number;
     atkEndsGrounded: boolean;
     damage: number;
+    atkClip?: DecodedRomMotion;
+    defClip?: DecodedRomMotion;
+    firstOutSlot: -1 | 0 | 1;
   } | null = null;
+  private motionCatalog: RomMotionCatalog | null = null;
   public cameraShake = 0;
   // Rolling directional input history (frames remaining) for ←→+P+G & Wolf's ←↙↓↘→+P Giant Swing!
   private recentBackFrames: [number, number] = [0, 0];
@@ -575,6 +588,10 @@ export class Vf1CombatEngine {
 
   public setDifficulty(diff: CpuDifficulty): void {
     this.difficulty = diff;
+  }
+
+  public setMotionCatalog(catalog: RomMotionCatalog | null): void {
+    this.motionCatalog = catalog;
   }
 
   public abortActiveThrow(): void {
@@ -1603,7 +1620,7 @@ export class Vf1CombatEngine {
         return;
       }
 
-      // Forward lunge during startup & active
+      // Forward lunge / authentic V60 0xFED337 per-frame ROM root (X, Z) advance during attacks!
       // V60 FECC8B..FECCBC: pounce uses exact per-frame step (16EC/16F4) until hitFrame659!
       if (f.moveId === 'pounce') {
         if (f.moveFrame <= f.pounceHitFrame60) {
@@ -1615,10 +1632,8 @@ export class Vf1CombatEngine {
         }
         f.vx = 0;
         f.vz = 0;
-      } else if (f.moveFrame <= timing.activeEnd60 && spec.lungeSpeed > 0) {
-        const lunge = spec.lungeSpeed * (1 - f.moveFrame / (timing.activeEnd60 + 4));
-        f.x += fwdX * lunge * DT;
-        f.z += fwdZ * lunge * DT;
+      } else {
+        this.applyAttackRootAdvance(f, spec, timing, fwdX, fwdZ, 1.0);
       }
 
       const pounceRecoveryExtra =
@@ -1832,12 +1847,10 @@ export class Vf1CombatEngine {
       const spec = VF1_MOVES[f.moveId];
       const timing = getFighterMoveTiming(f.fighterId, f.moveId);
       this.emitMoveWhooshIfDue(f, timing);
-      if (f.moveFrame <= timing.activeEnd60 && spec.lungeSpeed > 0 && f.y <= 0.01) {
+      if (f.moveId !== 'pounce' && f.y <= 0.01) {
         const fwdX = Math.sin(f.facingYaw);
         const fwdZ = Math.cos(f.facingYaw);
-        const lunge = spec.lungeSpeed * 0.45 * (1 - f.moveFrame / (timing.activeEnd60 + 4));
-        f.x += fwdX * lunge * DT;
-        f.z += fwdZ * lunge * DT;
+        this.applyAttackRootAdvance(f, spec, timing, fwdX, fwdZ, 0.45);
         if (!this.ringOutEnabled) {
           const lim = this.ringHalfExtent - 0.16;
           f.x = Math.max(-lim, Math.min(lim, f.x));
@@ -2097,7 +2110,69 @@ export class Vf1CombatEngine {
     });
   }
 
+  private sampleClipRootXZ(clip: DecodedRomMotion, frame30: number): [number, number] {
+    const T = clip.frameCount;
+    if (T <= 1) return [clip.channels[0] ?? 0, clip.channels[2 * T] ?? 0];
+    const f = Math.max(0, Math.min(T - 1.0001, frame30));
+    const f0 = Math.floor(f);
+    const f1 = Math.min(T - 1, f0 + 1);
+    const a = f - f0;
+    const x = clip.channels[f0] + (clip.channels[f1] - clip.channels[f0]) * a;
+    const zBase = 2 * T;
+    const z = clip.channels[zBase + f0] + (clip.channels[zBase + f1] - clip.channels[zBase + f0]) * a;
+    return [x, z];
+  }
+
+  private sampleClipRootXYZ(clip: DecodedRomMotion, frame30: number): [number, number, number] {
+    const T = clip.frameCount;
+    if (T <= 1) return [clip.channels[0] ?? 0, clip.channels[T] ?? 0, clip.channels[2 * T] ?? 0];
+    const f = Math.max(0, Math.min(T - 1.0001, frame30));
+    const f0 = Math.floor(f);
+    const f1 = Math.min(T - 1, f0 + 1);
+    const a = f - f0;
+    const x = clip.channels[f0] + (clip.channels[f1] - clip.channels[f0]) * a;
+    const y = clip.channels[T + f0] + (clip.channels[T + f1] - clip.channels[T + f0]) * a;
+    const zBase = 2 * T;
+    const z = clip.channels[zBase + f0] + (clip.channels[zBase + f1] - clip.channels[zBase + f0]) * a;
+    return [x, y, z];
+  }
+
+  private applyAttackRootAdvance(
+    f: FighterState,
+    spec: { lungeSpeed: number },
+    timing: { activeEnd60: number },
+    fwdX: number,
+    fwdZ: number,
+    fallbackScale: number
+  ): void {
+    if (f.attackUseRomRoot && this.motionCatalog && f.moveId) {
+      const clip = resolveAttackRomClip(this.motionCatalog, f.fighterId, f.moveId, !!f.p1IsFar);
+      if (clip) {
+        const [curX, curZ] = this.sampleClipRootXZ(clip, f.moveFrame * 0.5);
+        const dxL = curX - (f.attackPrevRootX ?? curX);
+        const dzL = curZ - (f.attackPrevRootZ ?? curZ);
+        f.attackPrevRootX = curX;
+        f.attackPrevRootZ = curZ;
+        const cosY = Math.cos(f.facingYaw);
+        const sinY = Math.sin(f.facingYaw);
+        f.x += -dxL * cosY + dzL * sinY;
+        f.z += dxL * sinY + dzL * cosY;
+        return;
+      }
+    }
+    if (f.moveFrame <= timing.activeEnd60 && spec.lungeSpeed > 0) {
+      const lunge = spec.lungeSpeed * fallbackScale * (1 - f.moveFrame / (timing.activeEnd60 + 4));
+      f.x += fwdX * lunge * DT;
+      f.z += fwdZ * lunge * DT;
+    }
+  }
+
   private startAttack(f: FighterState, moveId: MoveId): void {
+    const prevMove = f.state === 'attack' ? f.moveId : null;
+    const prevWasP1Far = !!f.p1IsFar;
+    const prevRootX = f.attackPrevRootX ?? 0;
+    const prevRootZ = f.attackPrevRootZ ?? 0;
+
     f.state = 'attack';
     f.stateFrame = 0;
     f.moveId = moveId;
@@ -2107,6 +2182,45 @@ export class Vf1CombatEngine {
     f.moveHitCount = 0;
     f.bufferedChain = null;
     f.lastMoveLabel = getFighterMoveLabel(f.fighterId, moveId);
+
+    // V60 0xFEAA08 (#3FC00000 = 1.50m): standing P selects 0x0C[R17] stepping punch when dist > 1.50m!
+    const opp = f.slot === 0 ? this.p2 : this.p1;
+    f.p1IsFar = moveId === 'p1' && Math.hypot(opp.x - f.x, opp.z - f.z) > 1.50;
+
+    // V60 0xFED337 & 0xFEE098..0xFEE0BA: drive grounded attack displacement from exact ROM channels[0,2]!
+    f.attackUseRomRoot = false;
+    f.attackPrevRootX = 0;
+    f.attackPrevRootZ = 0;
+    if (this.motionCatalog && moveId !== 'pounce' && moveId !== 'jp' && moveId !== 'jk') {
+      const clip = resolveAttackRomClip(this.motionCatalog, f.fighterId, moveId, f.p1IsFar);
+      if (clip && clip.frameCount > 1) {
+        const T = clip.frameCount;
+        const zBase = 2 * T;
+        const z0 = clip.channels[zBase];
+        let maxZ = z0;
+        for (let i = 1; i < T; i++) {
+          const z = clip.channels[zBase + i];
+          if (z > maxZ) maxZ = z;
+        }
+        // Use exact ROM root-XZ for all forward-stepping clips AND Kage's genuine backflip somersault;
+        // keep lunge fallback only for velocity-only clips (dZ==0) or turn-around clips (b5=0x61, maxZ==z0).
+        if (maxZ - z0 >= 0.025 || moveId === 'somersault') {
+          f.attackUseRomRoot = true;
+          const isKeepOrigChain =
+            (moveId === 'p2' && prevMove === 'p1' && !prevWasP1Far) ||
+            (moveId === 'p3' && prevMove === 'p2');
+          if (isKeepOrigChain && z0 > prevRootZ) {
+            // V60 0xFEE09D (b5 bit 7 = keepOrig): continue smoothly in same combo origin!
+            f.attackPrevRootX = prevRootX;
+            f.attackPrevRootZ = prevRootZ;
+          } else {
+            // V60 0xFEE0A9: bake prior world pos & start new clip from its frame 0
+            f.attackPrevRootX = clip.channels[0];
+            f.attackPrevRootZ = z0;
+          }
+        }
+      }
+    }
   }
 
   /** Authentic 1993 VF1 V60 0xFF5F6F pounce scripts: 208[R17] (short) vs 278[R17] (high-leap) + sec[6] (669, 170A, 1702, 1706) */
@@ -2258,7 +2372,15 @@ export class Vf1CombatEngine {
       if (Math.abs(loser.x) > effLim || Math.abs(loser.z) > effLim) {
         const wasAirborneOrAttack =
           !isDowned &&
-          (loser.y > 0.08 || loser.vy > 0.5 || loser.state === 'attack' || loser.state === 'juggle' || loser.state === 'jump');
+          (loser.y > 0.08 ||
+            loser.vy > 0.5 ||
+            loser.state === 'attack' ||
+            loser.state === 'juggle' ||
+            loser.state === 'jump' ||
+            loser.state === 'getup' ||
+            loser.state === 'throw_exec' ||
+            loser.state === 'thrown');
+        const farPastEdge = Math.max(Math.abs(loser.x), Math.abs(loser.z)) > lim + 0.22;
         loser.state = 'ringout';
         loser.stateFrame = 0;
         // Authentic 1993 VF1 Ring Out: ZERO HP damage, ZERO strike sound, ZERO phantom uppercut launch!
@@ -2267,18 +2389,18 @@ export class Vf1CombatEngine {
         const outX = Math.abs(loser.x) > effLim ? Math.sign(loser.x) : Math.sign(loser.vx);
         const outZ = Math.abs(loser.z) > effLim ? Math.sign(loser.z) : Math.sign(loser.vz);
         const fwdDot = outX * Math.sin(loser.facingYaw) + outZ * Math.cos(loser.facingYaw);
-        if (wasAirborneOrAttack) {
+        if (wasAirborneOrAttack || farPastEdge) {
           loser.ringoutKind = 'air';
           // Push decisively past the ring pedestal edge so gravity drops the fighter onto OUTER_GROUND_Y (-0.50m)
-          // — even when a player attacks/lunges out at y=0!
+          // — even when a player attacks, throws, or lunges out at y=0!
           const sx = edgeOutX;
           const sz = edgeOutZ;
           if (sx !== 0 && Math.abs(loser.x) < lim + 0.45) loser.x = sx * (lim + 0.45);
           if (sz !== 0 && Math.abs(loser.z) < lim + 0.45) loser.z = sz * (lim + 0.45);
-          loser.vx = sx !== 0 ? sx * Math.max(3.4, Math.abs(loser.vx)) : loser.vx * 0.7;
-          loser.vz = sz !== 0 ? sz * Math.max(3.4, Math.abs(loser.vz)) : loser.vz * 0.7;
+          loser.vx = sx !== 0 ? sx * Math.max(2.6, Math.abs(loser.vx)) : loser.vx * 0.7;
+          loser.vz = sz !== 0 ? sz * Math.max(2.6, Math.abs(loser.vz)) : loser.vz * 0.7;
           if (loser.y >= -0.02 && loser.vy >= 0) {
-            loser.vy = Math.min(loser.vy, 1.2);
+            loser.vy = Math.min(loser.vy, 0.4);
           }
         } else if (isDowned) {
           // V60 0xFED663 / 0xFED680: Dedicated supine overhang-drop Bank 1 clips!
@@ -2931,6 +3053,13 @@ export class Vf1CombatEngine {
       this.calloutTimerP2 = 72;
     }
 
+    const atkClip = this.motionCatalog
+      ? (pair.atk.bank === 1 ? this.motionCatalog.bank1.get(pair.atk.id) : this.motionCatalog.bank2.get(pair.atk.id))
+      : undefined;
+    const defClip = this.motionCatalog
+      ? (pair.def.bank === 1 ? this.motionCatalog.bank1.get(pair.def.id) : this.motionCatalog.bank2.get(pair.def.id))
+      : undefined;
+
     this.activeThrow = {
       attackerSlot: att.slot,
       defenderSlot: def.slot,
@@ -2950,6 +3079,9 @@ export class Vf1CombatEngine {
       defEndKdYawOffset: meta.defEndKdYawOffset,
       atkEndsGrounded: meta.atkEndsGrounded,
       damage: meta.damage,
+      atkClip,
+      defClip,
+      firstOutSlot: -1,
     };
 
     // Play attacker's grab kiai right when the throw locks in!
@@ -2975,22 +3107,64 @@ export class Vf1CombatEngine {
     def.z = t.originZ;
     def.facingYaw = t.yaw;
 
+    const cosY = Math.cos(t.yaw);
+    const sinY = Math.sin(t.yaw);
+    const bakeWorld = (rx: number, rz: number): [number, number] => [
+      t.originX + -rx * cosY + rz * sinY,
+      t.originZ + rx * sinY + rz * cosY,
+    ];
+    const lim = this.ringHalfExtent;
+    const isOutside = (wx: number, wz: number) =>
+      this.ringOutEnabled && (Math.abs(wx) > lim || Math.abs(wz) > lim);
+
+    // Track live world positions of BOTH thrower & victim per frame so Neckbreaker Drop (B2#13/14)
+    // and all throws know EXACTLY who crossed the ring edge FIRST (e.g. attacker at z=+2.91m before defender at +1.92m)!
+    let liveAx = t.originX;
+    let liveAy = 1.0;
+    let liveAz = t.originZ;
+    let liveDx = t.originX;
+    let liveDy = 1.0;
+    let liveDz = t.originZ;
+    let hasLiveClips = false;
+    if (t.atkClip && t.defClip) {
+      hasLiveClips = true;
+      const f30 = t.frame * 0.5;
+      const [arx, ary, arz] = this.sampleClipRootXYZ(t.atkClip, f30);
+      const [drx, dry, drz] = this.sampleClipRootXYZ(t.defClip, f30);
+      [liveAx, liveAz] = bakeWorld(arx, arz);
+      [liveDx, liveDz] = bakeWorld(drx, drz);
+      liveAy = ary;
+      liveDy = dry;
+      if (t.firstOutSlot === -1 && this.ringOutEnabled && t.frame >= t.slam60 - 4) {
+        const aOut = isOutside(liveAx, liveAz) && liveAy <= 0.55;
+        const dOut = isOutside(liveDx, liveDz) && liveDy <= 0.55;
+        if (aOut && !dOut) t.firstOutSlot = att.slot;
+        else if (dOut && !aOut) t.firstOutSlot = def.slot;
+        else if (aOut && dOut) {
+          const aEx = Math.max(Math.abs(liveAx), Math.abs(liveAz));
+          const dEx = Math.max(Math.abs(liveDx), Math.abs(liveDz));
+          t.firstOutSlot = aEx >= dEx ? att.slot : def.slot;
+        }
+      }
+    }
+
     // Exact ROM slam frame: deal throw damage, mat slam SFX, shake, and pop headgear off!
-    // If the throw flings the opponent OFF the ring deck (Ring Out), skip the ring-floor slam damage/sound!
+    // If either victim OR grounded attacker (e.g. Neckbreaker Drop) lands OFF the ring deck, skip the ring-floor slam sound!
     if (!t.slamDone && t.frame >= t.slam60) {
       t.slamDone = true;
-      const cosSlam = Math.cos(t.yaw);
-      const sinSlam = Math.sin(t.yaw);
-      const endDefX = t.originX + -t.defEnd[0] * cosSlam + t.defEnd[1] * sinSlam;
-      const endDefZ = t.originZ + t.defEnd[0] * sinSlam + t.defEnd[1] * cosSlam;
-      const thrownOffRing =
-        this.ringOutEnabled &&
-        (Math.abs(endDefX) > this.ringHalfExtent || Math.abs(endDefZ) > this.ringHalfExtent);
-      if (!thrownOffRing) {
+      const [endDefX, endDefZ] = hasLiveClips ? [liveDx, liveDz] : bakeWorld(t.defEnd[0], t.defEnd[1]);
+      const [endAtkX, endAtkZ] = hasLiveClips ? [liveAx, liveAz] : bakeWorld(t.atkEnd[0], t.atkEnd[1]);
+      const defOffRing = isOutside(endDefX, endDefZ);
+      const atkOffRing = t.atkEndsGrounded && isOutside(endAtkX, endAtkZ);
+      if (!defOffRing && !atkOffRing) {
         const slamDmg = t.extraHit60 > 0 ? Math.round(t.damage * 0.55) : t.damage;
         def.hp = Math.max(0, def.hp - slamDmg);
         this.cameraShake = 0.14;
         this.sfxQueue.push({ kind: 'throwSlam', fighterId: def.fighterId });
+      } else if (!defOffRing) {
+        // Victim slammed on ring even though attacker flew off the edge (e.g. Neckbreaker Drop edge self-ringout!)
+        const slamDmg = t.extraHit60 > 0 ? Math.round(t.damage * 0.55) : t.damage;
+        def.hp = Math.max(0, def.hp - slamDmg);
       }
       const pushDirX = Math.sin(t.yaw);
       const pushDirZ = Math.cos(t.yaw);
@@ -3006,18 +3180,21 @@ export class Vf1CombatEngine {
       this.sfxQueue.push({ kind: 'hitHeavy' });
     }
 
-    if (t.frame < t.duration60) return;
+    // V60 0xFED6A9..0xFED7A1: If a fighter landed/flew OFF the ring pedestal during the throw,
+    // release right after slam when their body reaches ring-deck height so they drop naturally onto OUTER_GROUND_Y (-0.50m)
+    // instead of lying suspended on thin air at Y=0 until duration60!
+    const earlyOffRingRelease =
+      this.ringOutEnabled &&
+      t.slamDone &&
+      t.frame >= t.slam60 + 2 &&
+      hasLiveClips &&
+      ((isOutside(liveAx, liveAz) && liveAy <= 0.45) || (isOutside(liveDx, liveDz) && liveDy <= 0.45));
 
-    // Bake exact final ROM (X, Z) coordinates into world space on throw completion!
-    const cosY = Math.cos(t.yaw);
-    const sinY = Math.sin(t.yaw);
-    const bakeWorld = (rx: number, rz: number): [number, number] => [
-      t.originX + -rx * cosY + rz * sinY,
-      t.originZ + rx * sinY + rz * cosY,
-    ];
+    if (t.frame < t.duration60 && !earlyOffRingRelease) return;
 
-    const [ax, az] = bakeWorld(t.atkEnd[0], t.atkEnd[1]);
-    const [dxPos, dzPos] = bakeWorld(t.defEnd[0], t.defEnd[1]);
+    // Bake exact final (or release-moment) ROM (X, Z) coordinates into world space!
+    const [ax, az] = earlyOffRingRelease ? [liveAx, liveAz] : bakeWorld(t.atkEnd[0], t.atkEnd[1]);
+    const [dxPos, dzPos] = earlyOffRingRelease ? [liveDx, liveDz] : bakeWorld(t.defEnd[0], t.defEnd[1]);
 
     // Apply authentic baked ROM world positions directly (no invented pull-back clamp when ring-out is enabled!)
     if (this.ringOutEnabled) {
@@ -3045,6 +3222,80 @@ export class Vf1CombatEngine {
     def.throwAttackerId = undefined;
     def.activeThrowSlot = undefined;
 
+    // Check Ring Out FIRST if either attacker or defender went past the ring edge!
+    // (Handles Neckbreaker Drop where attacker crosses FIRST at z=+2.91m while defender is at +1.92m!)
+    const attOutFinal = isOutside(att.x, att.z);
+    const defOutFinal = isOutside(def.x, def.z);
+    if (attOutFinal || defOutFinal) {
+      let loser: FighterState;
+      let winner: FighterState;
+      if (attOutFinal && !defOutFinal) {
+        loser = att;
+        winner = def;
+      } else if (defOutFinal && !attOutFinal) {
+        loser = def;
+        winner = att;
+      } else if (t.firstOutSlot === att.slot) {
+        loser = att;
+        winner = def;
+      } else if (t.firstOutSlot === def.slot) {
+        loser = def;
+        winner = att;
+      } else {
+        const aEx = Math.max(Math.abs(att.x), Math.abs(att.z));
+        const dEx = Math.max(Math.abs(def.x), Math.abs(def.z));
+        loser = aEx >= dEx ? att : def;
+        winner = loser === att ? def : att;
+      }
+
+      // Drop loser smoothly onto OUTER_GROUND_Y (-0.50m) with real gravity (NEVER stuck at y=0!)
+      const edgeOutX = Math.abs(loser.x) >= Math.abs(loser.z) ? Math.sign(loser.x) : 0;
+      const edgeOutZ = Math.abs(loser.z) > Math.abs(loser.x) ? Math.sign(loser.z) : 0;
+      loser.state = 'ringout';
+      loser.stateFrame = 0;
+      loser.ringoutKind = 'air';
+      loser.postThrowDown = true;
+      loser.airLandBounce = false;
+      if (edgeOutX !== 0 && Math.abs(loser.x) < lim + 0.45) loser.x = edgeOutX * (lim + 0.45);
+      if (edgeOutZ !== 0 && Math.abs(loser.z) < lim + 0.45) loser.z = edgeOutZ * (lim + 0.45);
+      loser.y = Math.max(0.02, earlyOffRingRelease ? Math.max(0.02, (loser === att ? liveAy : liveDy) - 0.12) : 0.02);
+      loser.vx = edgeOutX * 2.2;
+      loser.vz = edgeOutZ * 2.2;
+      loser.vy = -1.2;
+
+      // Put winner into grounded recovery — AND if winner ALSO went outside the ring (both fell off),
+      // drop winner physically onto OUTER_GROUND_Y (-0.50m) too so winner never floats at Y=0!
+      winner.state = winner === def ? 'knockdown' : t.atkEndsGrounded ? 'getup' : 'idle';
+      winner.stateFrame = 0;
+      winner.postThrowDown = winner === def;
+      if (isOutside(winner.x, winner.z)) {
+        const wOutX = Math.abs(winner.x) >= Math.abs(winner.z) ? Math.sign(winner.x) : 0;
+        const wOutZ = Math.abs(winner.z) > Math.abs(winner.x) ? Math.sign(winner.z) : 0;
+        winner.y = 0.04;
+        winner.vy = -1.0;
+        winner.vx = wOutX * 1.4;
+        winner.vz = wOutZ * 1.4;
+      } else {
+        winner.y = 0;
+        winner.vy = 0;
+        winner.vx = 0;
+        winner.vz = 0;
+      }
+
+      winner.wins++;
+      this.roundWinnerSlot = winner.slot;
+      this.roundVictoryTriggered = false;
+      this.roundEndCause = 'ringout';
+      this.replayDone = false;
+      this.phase = 'round_end';
+      this.phaseFrame = 0;
+      this.bannerTitle = 'RING OUT!';
+      this.bannerSub = `${winner.name} TAKES ROUND ${this.roundNumber}`;
+      this.cameraShake = 0;
+      this.sfxQueue.push({ kind: 'ringOut' });
+      return;
+    }
+
     // Attacker returns to idle (or smoothly springs up via getup after a suplex/brainbuster!)
     att.state = t.atkEndsGrounded ? 'getup' : 'idle';
     att.stateFrame = 0;
@@ -3057,10 +3308,6 @@ export class Vf1CombatEngine {
       this.triggerKo(att, def);
       return;
     }
-
-    // Check Ring Out if opponent was thrown off the ring edge!
-    this.checkRingOut();
-    if (this.phase !== 'fighting') return;
 
     // Opponent remains naturally flat on their back (B1#116 f=0, atomic handoff with 0° spin / 0cm slide!)
     def.state = 'knockdown';
@@ -3373,6 +3620,7 @@ export class Vf1CombatEngine {
       getupKind: f.getupKind,
       ringoutKind: f.ringoutKind,
       jumpAttackKind: f.jumpAttackKind,
+      p1IsFar: f.p1IsFar,
       throwAttackerId: f.throwAttackerId,
       activeThrowSlot: f.activeThrowSlot,
       victoryVariant: f.victoryVariant,
@@ -3428,6 +3676,7 @@ export class Vf1CombatEngine {
     dst.getupKind = a.getupKind ?? 'normal';
     dst.ringoutKind = a.ringoutKind;
     dst.jumpAttackKind = a.jumpAttackKind;
+    dst.p1IsFar = a.p1IsFar;
     dst.throwAttackerId = a.throwAttackerId;
     dst.activeThrowSlot = a.activeThrowSlot;
     dst.victoryVariant = a.victoryVariant;

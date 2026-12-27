@@ -193,10 +193,9 @@ export function buildArcadeStageBackdrop(
     geometries.push(topGeo);
     materials.push(topMat);
 
-    // Authentic outer arena ground plane flush with the bottom of Bank 0's 0.50m raised ring pedestal (Y = -0.52m)!
-    // Catches Ring-Out fighters cleanly so they visibly land & rest on the ground outside the ring
-    // instead of falling into an empty void, blending seamlessly into the ROM horizon color at R = 92m!
-    const OUTER_FLOOR_Y = -0.52;
+    // Authentic outer arena ground plane flush with the exact bottom of Bank 0's 0.50m raised ring pedestal (Y = -0.506m)!
+    // Aligns with V60 0xFF0D59 OUTER_GROUND_Y (-0.50m) and outer shadow plane (-0.501m) so neither fighter nor shadow floats!
+    const OUTER_FLOOR_Y = -0.506;
     const groundGeo = new THREE.RingGeometry(0.1, R + 0.5, 48, 4);
     groundGeo.rotateX(-Math.PI * 0.5);
     const gPos = groundGeo.getAttribute('position');
@@ -249,7 +248,7 @@ export function buildArcadeStageBackdrop(
       fog: false,
     });
     const apronMesh = new THREE.Mesh(apronGeo, apronMat);
-    apronMesh.position.y = OUTER_FLOOR_Y + 0.008;
+    apronMesh.position.y = OUTER_FLOOR_Y + 0.002;
     apronMesh.frustumCulled = false;
     apronMesh.renderOrder = -5;
     apronMesh.matrixAutoUpdate = false;

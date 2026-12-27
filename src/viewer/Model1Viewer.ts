@@ -146,6 +146,8 @@ export class Model1Viewer {
   // Ultra-lightweight contact shadow discs used in 'low' (60FPS Performance) mode instead of full planar shadow pass
   private p1DiscShadow: THREE.Mesh;
   private p2DiscShadow: THREE.Mesh;
+  private readonly tmpVecA = new THREE.Vector3();
+  private readonly tmpVecB = new THREE.Vector3();
   private renderFrameParity = 0;
 
   private tgpSinLut: Float32Array | null = null;
@@ -216,10 +218,15 @@ export class Model1Viewer {
     this.syncMaterialSide();
 
     this.shadowMaterial = createPlanarShadowMaterial();
+    this.shadowMaterial.uniforms.uPlaneY.value = 0.014;
+    this.shadowMaterial.uniforms.uOuterPlaneY.value = -0.501;
     this.shadowMaterial.uniforms.uRingHalf.value = 4.02;
+    this.shadowMaterial.uniforms.uDualPlane.value = 1.0;
     this.ringOutShadowMaterial = createPlanarShadowMaterial();
-    this.ringOutShadowMaterial.uniforms.uPlaneY.value = -0.505;
+    this.ringOutShadowMaterial.uniforms.uPlaneY.value = -0.501;
+    this.ringOutShadowMaterial.uniforms.uOuterPlaneY.value = -0.501;
     this.ringOutShadowMaterial.uniforms.uRingHalf.value = 999.0;
+    this.ringOutShadowMaterial.uniforms.uDualPlane.value = 0.0;
 
     this.wireframeMaterial = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
@@ -532,8 +539,10 @@ export class Model1Viewer {
       this.arenaGroup.add(stageHolder);
     }
 
-    this.shadowMaterial.uniforms.uPlaneY.value = 0.018;
-    this.gridHelper.position.y = stageRingIds ? -0.52 : -0.004;
+    this.shadowMaterial.uniforms.uPlaneY.value = 0.014;
+    this.shadowMaterial.uniforms.uOuterPlaneY.value = -0.501;
+    this.shadowMaterial.uniforms.uDualPlane.value = stageRingIds && stageRingIds.length > 0 ? 1.0 : 0.0;
+    this.gridHelper.position.y = stageRingIds ? -0.508 : -0.004;
     this.gridHelper.visible = this.options.showGrid && stageThemeId === 'none';
 
     // Build 1P Fighter Rig
@@ -660,6 +669,7 @@ export class Model1Viewer {
 
     this.applyOrientationTransform();
     this.shadowMaterial.uniforms.uPlaneY.value = 0.0;
+    this.shadowMaterial.uniforms.uDualPlane.value = 0.0;
     this.gridHelper.position.y = -0.001;
 
     if (resetCamera) {
@@ -773,6 +783,7 @@ export class Model1Viewer {
     }
     const ringHalf = scaleXZ > 0 ? 4.02 * scaleXZ : 999.0;
     this.shadowMaterial.uniforms.uRingHalf.value = ringHalf;
+    this.shadowMaterial.uniforms.uDualPlane.value = scaleXZ > 0 ? 1.0 : 0.0;
   }
 
   public setStageVerticalOffset(pct: number): void {
@@ -883,22 +894,25 @@ export class Model1Viewer {
           const usePlanar = this.options.showShadow && this.options.qualityPreset !== 'low';
           const showDisc = this.options.showShadow && this.options.qualityPreset === 'low';
           if (this.p1Rig) {
-            const curRingHalf = (this.shadowMaterial.uniforms.uRingHalf?.value as number) || 4.02;
-            const p1RingOut =
-              p1.state === 'ringout' || Math.abs(p1.x) > curRingHalf || Math.abs(p1.z) > curRingHalf;
-            // Authentic Sega Model 1 directional light-projected polygonal shadow on BOTH the ring deck (+0.018m,
-            // clipped cleanly at the stone pedestal edge ±4.02m) and the lower outer arena ground (-0.505m)!
-            const p1ShadowMat = p1RingOut ? this.ringOutShadowMaterial : this.shadowMaterial;
+            // Unified dual-plane Sega Model 1 planar shadow automatically casts deck vertices onto +0.014m
+            // and outside/falling vertices flush onto the outer arena ground (-0.501m) with zero floating!
             for (const sm of this.p1Rig.shadowMeshes) {
               sm.visible = usePlanar;
-              if (usePlanar && sm.material !== p1ShadowMat) {
-                sm.material = p1ShadowMat;
+              if (usePlanar && sm.material !== this.shadowMaterial) {
+                sm.material = this.shadowMaterial;
               }
             }
             if (showDisc) {
-              const p1Ground = p1RingOut ? -0.505 : 0.019;
-              const s1 = Math.max(0.45, 1.0 - Math.max(0, p1.y - p1Ground) * 0.22);
-              this.p1DiscShadow.position.set(p1.x, p1Ground, p1.z);
+              const curRingHalf = (this.shadowMaterial.uniforms.uRingHalf?.value as number) || 4.02;
+              this.p1Rig.root.updateMatrixWorld(true);
+              this.p1Rig.joints.pelvis.getWorldPosition(this.tmpVecA);
+              const p1Outside =
+                Math.abs(this.tmpVecA.x) > curRingHalf ||
+                Math.abs(this.tmpVecA.z) > curRingHalf ||
+                this.tmpVecA.y < -0.02;
+              const p1Ground = p1Outside ? -0.501 : 0.014;
+              const s1 = Math.max(0.45, 1.0 - Math.max(0, this.tmpVecA.y - 0.85 - p1Ground) * 0.22);
+              this.p1DiscShadow.position.set(this.tmpVecA.x, p1Ground, this.tmpVecA.z);
               this.p1DiscShadow.scale.setScalar(s1);
               this.p1DiscShadow.visible = true;
             } else {
@@ -908,20 +922,23 @@ export class Model1Viewer {
             this.p1DiscShadow.visible = false;
           }
           if (this.p2Rig) {
-            const curRingHalf = (this.shadowMaterial.uniforms.uRingHalf?.value as number) || 4.02;
-            const p2RingOut =
-              p2.state === 'ringout' || Math.abs(p2.x) > curRingHalf || Math.abs(p2.z) > curRingHalf;
-            const p2ShadowMat = p2RingOut ? this.ringOutShadowMaterial : this.shadowMaterial;
             for (const sm of this.p2Rig.shadowMeshes) {
               sm.visible = usePlanar && !hideP2;
-              if (usePlanar && sm.material !== p2ShadowMat) {
-                sm.material = p2ShadowMat;
+              if (usePlanar && sm.material !== this.shadowMaterial) {
+                sm.material = this.shadowMaterial;
               }
             }
             if (showDisc && !hideP2) {
-              const p2Ground = p2RingOut ? -0.505 : 0.019;
-              const s2 = Math.max(0.45, 1.0 - Math.max(0, p2.y - p2Ground) * 0.22);
-              this.p2DiscShadow.position.set(p2.x, p2Ground, p2.z);
+              const curRingHalf = (this.shadowMaterial.uniforms.uRingHalf?.value as number) || 4.02;
+              this.p2Rig.root.updateMatrixWorld(true);
+              this.p2Rig.joints.pelvis.getWorldPosition(this.tmpVecB);
+              const p2Outside =
+                Math.abs(this.tmpVecB.x) > curRingHalf ||
+                Math.abs(this.tmpVecB.z) > curRingHalf ||
+                this.tmpVecB.y < -0.02;
+              const p2Ground = p2Outside ? -0.501 : 0.014;
+              const s2 = Math.max(0.45, 1.0 - Math.max(0, this.tmpVecB.y - 0.85 - p2Ground) * 0.22);
+              this.p2DiscShadow.position.set(this.tmpVecB.x, p2Ground, this.tmpVecB.z);
               this.p2DiscShadow.scale.setScalar(s2);
               this.p2DiscShadow.visible = true;
             } else {
