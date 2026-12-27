@@ -576,11 +576,11 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
   jk: {
     id: 'jk',
     label: 'Flying Kick',
-    // V60 0x07000 k=50 (B1#52 / B2#518 / B2#519): dur30=28 (56F), hit=5..7 (10..16F), lvl=1 MID, reach=1.10m
-    startup: 10,
+    // Exact V60 0x98[R17] High Jump Kick (0x00d / 0x2d3 / 0x2fa): dur30=35 (70F), hit=10..13 (20..26F), dmg=30 (Wolf/Jeffry 36)
+    startup: 20,
     active: 6,
-    recovery: 40,
-    damage: 18,
+    recovery: 44,
+    damage: 30,
     hitLevel: 'mid',
     knockback: 3.4,
     blockPush: 2.8,

@@ -799,15 +799,18 @@ function selectRomClip(
       else if (moveId === 'lowDown') clip = getMotion(catalog, tbl.lowDown ?? tbl.cp);
       else if (moveId === 'jp') clip = b1.get(VF1_BANK1_MOTIONS.jp);
       else if (moveId === 'jk') {
-        // V60 0x07000 k=50 per-fighter high jump kick (dur30=28, hit=5..7, lvl=1 MID, reach=1.10m):
-        //   Pai/Jacky/Kage -> B2#518 (dmg=14), Wolf/Jeffry -> B2#519 (dmg=22), Akira/Sarah/Lau/Dural -> B1#52 (dmg=18)
+        // Exact V60 0x98[R17] High Jump Kick (dur30=35, hit=10..13, dmg=30/36):
+        //   Kage        -> 0x2d3 (B2#481, dmg=30)
+        //   Wolf/Jeffry -> 0x2fa (B2#520, dmg=36)
+        //   Others      -> 0x00d (B1#13,  dmg=30)
+        // (Previously mistakenly mapped to 0xC0[R17] short-hop kick B1#52 / B2#518 / B2#519!)
         const baseId = (f.fighterId ?? '').replace(/-2p$/, '');
-        if (baseId === 'pai' || baseId === 'jacky' || baseId === 'kage') {
-          clip = catalog.bank2.get(518) ?? b1.get(52) ?? b1.get(VF1_BANK1_MOTIONS.jk);
+        if (baseId === 'kage') {
+          clip = catalog.bank2.get(481) ?? b1.get(13) ?? b1.get(VF1_BANK1_MOTIONS.jk);
         } else if (baseId === 'wolf' || baseId === 'jeffry') {
-          clip = catalog.bank2.get(519) ?? b1.get(52) ?? b1.get(VF1_BANK1_MOTIONS.jk);
+          clip = catalog.bank2.get(520) ?? b1.get(13) ?? b1.get(VF1_BANK1_MOTIONS.jk);
         } else {
-          clip = b1.get(52) ?? b1.get(VF1_BANK1_MOTIONS.jk);
+          clip = b1.get(13) ?? b1.get(VF1_BANK1_MOTIONS.jk);
         }
       }
 
