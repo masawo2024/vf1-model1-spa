@@ -193,15 +193,15 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
   akira: {
     idle: { bank: 2, id: 138 },      // k=0   (33f) Akira Bajiquan stance
     walkFwd: { bank: 2, id: 546 },   // 268[R17] (14f, dZ=+0.550m true forward walk!)
-    walkBack: { bank: 1, id: 182 },  // 154[R17] (10f, dZ=-0.564m true backward walk!)
+    walkBack: { bank: 1, id: 32 },   // 124[R17] @0xFEB46A (16f, dZ=-0.238m true upright walk-back!)
     p1: { bank: 2, id: 166 },        // k=4   (12f) Akira Jab (P, close <=1.50m)
     p1Far: { bank: 2, id: 167 },     // 0x0C[R17] (16f, dZ=+0.56m) Akira Stepping Jab (P, >1.50m)!
     p2: { bank: 2, id: 169 },        // V60 chain (15f) 八門開打 (P-P)
     p3: { bank: 2, id: 168 },        // k=5   (15f) Akira Palm
     pk: { bank: 1, id: 99 },         // V60 chain (23f) P-K Snap Kick!
     k: { bank: 1, id: 1 },           // k=11  (25f) High Kick
-    fk: { bank: 1, id: 3 },          // k=13  (25f) Launching Knee / Mid Kick
-    fp: { bank: 2, id: 35 },         // k=23  (20f) Chochu Mid Elbow
+    fk: { bank: 1, id: 3 },          // 23C[R17] (25f) Launching Knee / Mid Kick
+    fp: { bank: 2, id: 206 },        // 234[R17] @0xFEA4A2 (20f, limb=3, dmg=20) True Akira Chochu Mid Elbow!
     ppk: { bank: 1, id: 5 },         // k=24  (25f) Spin Kick
     cp: { bank: 1, id: 6 },          // k=26  (14f) Low Punch
     ck: { bank: 1, id: 7 },          // k=28  (25f) Low Sweep
@@ -248,15 +248,15 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
   pai: {
     idle: { bank: 2, id: 128 },      // k=0   (34f) Pai Ensei-ken stance
     walkFwd: { bank: 2, id: 473 },   // 268[R17] (12f, dZ=+0.547m true forward walk!)
-    walkBack: { bank: 1, id: 182 },  // 154[R17] (10f, dZ=-0.564m true backward walk!)
+    walkBack: { bank: 1, id: 32 },   // 124[R17] @0xFEB46A (16f, dZ=-0.238m true upright walk-back!)
     p1: { bank: 2, id: 329 },        // k=4   (15f) Pai Jab (P, close <=1.50m)
     p1Far: { bank: 2, id: 330 },     // 0x0C[R17] (15f, dZ=+0.55m) Pai Stepping Jab (P, >1.50m)!
     p2: { bank: 2, id: 332 },        // V60 chain (18f) Pai P-P
     p3: { bank: 2, id: 336 },        // V60 chain (15f) Pai P-P-P
     pk: { bank: 2, id: 64 },         // V60 chain (30f) Pai P-K!
     k: { bank: 2, id: 375 },         // k=11  (24f) Pai High Kick
-    fk: { bank: 2, id: 378 },        // k=13  (24f) Pai Mid Kick
-    fp: { bank: 1, id: 4 },          // k=23  (20f) Pai Palm Strike
+    fk: { bank: 2, id: 378 },        // 23C[R17] (24f) Pai Mid Kick
+    fp: { bank: 2, id: 331 },        // 234[R17] @0xFEA4A2 (15f) True Pai Forward Palm Strike!
     ppk: { bank: 2, id: 132 },       // V60 chain (28f) Pai P-P-K!
     cp: { bank: 2, id: 355 },        // k=26  (13f) Pai Low Punch
     ck: { bank: 2, id: 374 },        // k=28  (24f) Pai Low Sweep
@@ -270,8 +270,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     sigPK: { bank: 1, id: 8 },       // k=134   (33f) 燕青連脚 Ensei Spin Kick (P+K)!
     sigKG: { bank: 1, id: 193 },     // k=94    (30f) 燕青脚 Ensei Rising Kick (K+G)!
     somersault: { bank: 2, id: 538 }, // ↖+K   (30f) バック宙蹴り True Backflip Somersault (footY=2.44m)!
-    pppk: { bank: 2, id: 525 },      // V60 chain @0x5428 (37f) Pai P-P-P-K High 360° Spin Kick Finisher!
-    pppkLow: { bank: 1, id: 9 },     // k=135 (35f) TRUE Deep Crouching Low Spin Sweep (minPelY=0.65m, maxFootY=0.52m — vs B2#131 mid 0.76m!)
+    pppk: { bank: 2, id: 525 },      // V60 chain @0xFC5428 slot[0xB] (37f) Pai P-P-P-K High 360° Spin Kick Finisher!
+    pppkLow: { bank: 2, id: 131 },   // V60 chain @0xFC5428 slot[0xE] (38f, v373) Exact ROM Pai P-P-P-↓+K Low Sweep Finisher!
     kk: { bank: 2, id: 376 },        // k=104   (27f) Pai Mid Kick (replaces air-landing k=44 B2#449)!
     throwAtk: { bank: 2, id: 6 },    // Cmd[39] (60f) 背負い投げ Pai Standing Throw!
     throwDef: { bank: 2, id: 7 },    // Paired victim motion (V60 u16@13 = vid 249)
@@ -303,15 +303,15 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
   lau: {
     idle: { bank: 1, id: 217 },      // k=0   (38f) Lau Koen-ken stance
     walkFwd: { bank: 2, id: 471 },   // 268[R17] (14f, dZ=+0.550m true forward walk!)
-    walkBack: { bank: 1, id: 182 },  // 154[R17] (10f, dZ=-0.564m true backward walk!)
+    walkBack: { bank: 1, id: 32 },   // 124[R17] @0xFEB46A (16f, dZ=-0.238m true upright walk-back!)
     p1: { bank: 2, id: 61 },         // k=4   (16f) Lau Jab (P, close <=1.50m)
     p1Far: { bank: 2, id: 62 },      // 0x0C[R17] (16f) Lau Stepping Jab (P, >1.50m)!
     p2: { bank: 2, id: 80 },         // V60 chain (19f) Lau P-P
     p3: { bank: 2, id: 81 },         // V60 chain (20f) Lau Shajousho P-P-P!
     pk: { bank: 2, id: 64 },         // V60 chain (30f) Lau P-K!
     k: { bank: 1, id: 1 },           // k=11  (25f) Lau High Kick
-    fk: { bank: 1, id: 3 },          // k=13  (25f) Lau Mid Kick
-    fp: { bank: 1, id: 4 },          // k=23  (20f) Lau Palm Strike
+    fk: { bank: 1, id: 3 },          // 23C[R17] (25f) Lau Mid Kick
+    fp: { bank: 2, id: 205 },        // 234[R17] @0xFEA4A2 (20f, limb=3, dmg=20) True Lau Forward Elbow!
     ppk: { bank: 2, id: 391 },       // V60 chain (30f) Lau P-P-K!
     cp: { bank: 1, id: 6 },          // k=26  (14f) Lau Low Punch
     ck: { bank: 1, id: 7 },          // k=28  (25f) Lau Low Sweep
@@ -324,8 +324,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     dashK: { bank: 2, id: 587 },     // k=48    (25f) 虎燕飛び蹴り Koen Jumping Kick (→→+K)!
     sigPK: { bank: 1, id: 8 },       // k=134   (33f) 虎燕連脚 Koen Spin Kick (P+K, replaces air-landing k=44 B2#449)!
     sigKG: { bank: 1, id: 193 },     // k=94    (30f) 虎燕脚 Koen Crescent Kick (K+G)!
-    pppk: { bank: 2, id: 98 },       // V60 chain (38f) Lau P-P-P-K Finisher!
-    pppkLow: { bank: 1, id: 9 },     // k=135   (35f) Lau P-P-P-↓+K TRUE Deep Crouching 411° Low Spin Sweep (pelY=0.57m, footY=0.43m)!
+    pppk: { bank: 2, id: 98 },       // V60 chain slot[0xB] (38f) Lau P-P-P-K Finisher!
+    pppkLow: { bank: 2, id: 131 },   // V60 chain slot[0xE] (38f, v373) Exact ROM Lau P-P-P-↓+K Low Sweep Finisher!
     kk: { bank: 1, id: 86 },         // k=104   (28f) Lau Mid Kick (replaces air-landing k=44 B2#449)!
     throwAtk: { bank: 2, id: 247 },  // Cmd[39] (58f) 虎燕投げ Lau Standing Throw!
     throwDef: { bank: 2, id: 248 },  // Paired victim motion (V60 u16@13 = vid 490)
@@ -351,15 +351,15 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
   wolf: {
     idle: { bank: 1, id: 211 },      // k=0   (22f) Wolf Pro-Wrestling stance
     walkFwd: { bank: 2, id: 469 },   // 268[R17] (16f, dZ=+0.454m true forward walk!)
-    walkBack: { bank: 1, id: 182 },  // 154[R17] (10f, dZ=-0.564m true backward walk!)
+    walkBack: { bank: 1, id: 32 },   // 124[R17] @0xFEB46A (16f, dZ=-0.238m true upright walk-back!)
     p1: { bank: 2, id: 340 },        // k=4   (13f) Wolf Punch (P, close <=1.50m)
     p1Far: { bank: 2, id: 341 },     // 0x0C[R17] (16f) Wolf Stepping Punch (P, >1.50m)!
     p2: { bank: 2, id: 343 },        // V60 chain (16f) Wolf P-P
     p3: { bank: 2, id: 164 },        // V60 chain (25f) Wolf P-P-P Heavy Finisher!
     pk: { bank: 1, id: 99 },         // V60 chain (23f) Wolf P-K!
     k: { bank: 2, id: 385 },         // k=11  (26f) Wolf Boot Kick
-    fk: { bank: 2, id: 388 },        // k=13  (26f) Wolf Knee Smash
-    fp: { bank: 2, id: 35 },         // k=23  (20f) Wolf Elbow
+    fk: { bank: 1, id: 57 },         // 23C[R17] @0xFEA5AA (35f, limb=8, dmg=30, kbIdx=1) True Wolf Launching Knee!
+    fp: { bank: 2, id: 341 },        // 234[R17] @0xFEA4A2 (17f) True Wolf Forward Stepping Punch!
     ppk: { bank: 1, id: 103 },       // fallback (Wolf has no P-P-K in VF1 ROM)
     cp: { bank: 2, id: 357 },        // k=26  (15f) Wolf Low Punch
     ck: { bank: 2, id: 384 },        // k=28  (26f) Wolf Low Kick
@@ -409,8 +409,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     p3: { bank: 2, id: 418 },        // V60 chain (25f) Jeffry P-P-P Heavy Upper/Hammer!
     pk: { bank: 1, id: 99 },         // V60 chain (23f) Jeffry P-K!
     k: { bank: 2, id: 380 },         // k=11  (26f) Jeffry Kenka Kick
-    fk: { bank: 2, id: 383 },        // k=13  (26f) Jeffry Heavy Knee
-    fp: { bank: 2, id: 35 },         // k=23  (20f) Jeffry Elbow Butt
+    fk: { bank: 1, id: 57 },         // 23C[R17] @0xFEA5AA (35f, limb=8, dmg=30, kbIdx=1) True Jeffry Heavy Knee!
+    fp: { bank: 2, id: 348 },        // 234[R17] @0xFEA4A2 (17f) True Jeffry Forward Punch!
     ppk: { bank: 1, id: 103 },       // fallback (Jeffry has no P-P-K in VF1 ROM)
     cp: { bank: 2, id: 358 },        // k=26  (15f) Jeffry Low Punch
     ck: { bank: 2, id: 379 },        // k=28  (26f) Jeffry Low Kick
@@ -452,16 +452,16 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
   // V60 Combo Script Chains: P(B2#318)->PP(B2#321)->PPP(B2#325)->PPPK(B1#101), PPK(B1#103), PK(B1#99)
   kage: {
     idle: { bank: 1, id: 232 },      // k=0   (32f) Kage Hagakure Ninja stance
-    walkFwd: { bank: 2, id: 490 },   // 120[R17] (11f, dZ=+0.477m true forward walk!)
-    walkBack: { bank: 1, id: 182 },  // 154[R17] (10f, dZ=-0.564m true backward walk!)
+    walkFwd: { bank: 2, id: 491 },   // 268[R17] (true continuous forward walk loop!)
+    walkBack: { bank: 1, id: 32 },   // 124[R17] @0xFEB46A (16f, dZ=-0.238m true upright walk-back!)
     p1: { bank: 2, id: 318 },        // k=4   (11f) Kage Jab (P, close <=1.50m)
     p1Far: { bank: 2, id: 319 },     // 0x0C[R17] (15f) Kage Stepping Jab (P, >1.50m)!
     p2: { bank: 2, id: 321 },        // V60 chain (14f) Kage P-P
     p3: { bank: 2, id: 325 },        // V60 chain (15f) Kage P-P-P
     pk: { bank: 1, id: 99 },         // V60 chain (23f) Kage P-K!
     k: { bank: 2, id: 365 },         // k=11  (24f) Kage High Kick
-    fk: { bank: 2, id: 368 },        // k=13  (24f) Kage Mid Kick
-    fp: { bank: 2, id: 36 },         // k=23  (20f) Kage Ninja Elbow
+    fk: { bank: 2, id: 368 },        // 23C[R17] (24f) Kage Mid Kick
+    fp: { bank: 2, id: 203 },        // 234[R17] @0xFEA4A2 (20f, limb=3, dmg=20) True Kage Ninja Elbow!
     ppk: { bank: 1, id: 103 },       // V60 chain (28f) Kage P-P-K!
     cp: { bank: 2, id: 356 },        // k=26  (13f) Kage Low Punch
     ck: { bank: 2, id: 364 },        // k=28  (24f) Kage Low Sweep
@@ -513,8 +513,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     p3: { bank: 2, id: 262 },        // V60 chain (16f) Sarah P-P-P
     pk: { bank: 1, id: 95 },         // V60 chain (23f) Sarah P-K!
     k: { bank: 2, id: 370 },         // k=11  (24f) Sarah High Kick (AL y=1.42m, HIGH, dmg=30)
-    fk: { bank: 2, id: 371 },        // k=104 (27f) Sarah Mid/Side Kick (→+K, AR y=1.08m, MID, dmg=10)!
-    fp: { bank: 2, id: 35 },         // k=23  (20f) Sarah Rising Elbow
+    fk: { bank: 2, id: 215 },        // 23C[R17] @0xFEA5AA (35f, limb=8, dmg=30, kbIdx=1) True Sarah Rising Knee!
+    fp: { bank: 1, id: 56 },         // 234[R17] @0xFEA4A2 (20f, limb=3, dmg=12) True Sarah Forward Elbow!
     ppk: { bank: 1, id: 103 },       // V60 chain (28f) Sarah P-P-K!
     cp: { bank: 2, id: 354 },        // k=26  (13f) Sarah Low Punch
     ck: { bank: 2, id: 369 },        // k=28  (24f) Sarah Low Sweep (AL y=0.61m, LOW, dmg=8)
@@ -557,8 +557,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     p3: { bank: 2, id: 154 },        // V60 chain (16f) Jacky P-P-P
     pk: { bank: 2, id: 274 },        // V60 chain (28f) Jacky P-K!
     k: { bank: 2, id: 416 },         // k=11  (24f) Jacky High Kick (-> K-K B2#225!)
-    fk: { bank: 1, id: 3 },          // k=13  (25f) Jacky Knee
-    fp: { bank: 2, id: 35 },         // k=23  (20f) Jacky Elbow
+    fk: { bank: 2, id: 213 },        // 23C[R17] @0xFEA5AA (35f, limb=8, dmg=30, kbIdx=1) True Jacky Rising Knee!
+    fp: { bank: 2, id: 199 },        // 234[R17] @0xFEA4A2 (20f, limb=3, dmg=20) True Jacky Forward Elbow!
     ppk: { bank: 1, id: 103 },       // V60 chain (28f) Jacky P-P-K!
     ppbp: { bank: 2, id: 199 },      // V60 chain (20f, Bank1#56 alias @ 0x10fb3c) Jacky P-P-←+P Beat Backfist!
     ppbpK: { bank: 2, id: 64 },      // V60 chain (30f) Jacky P-P-←+P-K Spin Kick Finisher!
@@ -602,8 +602,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     p3: { bank: 1, id: 60 },         // V60 chain (16f) Dural P-P-P
     pk: { bank: 1, id: 99 },         // V60 chain (23f) Dural P-K!
     k: { bank: 1, id: 1 },           // k=11  (25f) Dural High Kick
-    fk: { bank: 1, id: 3 },          // k=13  (25f) Dural Launching Knee
-    fp: { bank: 1, id: 4 },          // k=23  (20f) Dural Mid Palm
+    fk: { bank: 1, id: 57 },         // 23C[R17] @0xFEA5AA (35f, limb=8, dmg=30, kbIdx=1) True Dural Launching Knee!
+    fp: { bank: 1, id: 56 },         // 234[R17] @0xFEA4A2 (20f, limb=3, dmg=12) True Dural Forward Elbow!
     ppk: { bank: 1, id: 103 },       // V60 chain (28f) Dural P-P-K!
     cp: { bank: 1, id: 6 },          // k=26  (14f) Dural Low Punch
     ck: { bank: 1, id: 7 },          // k=28  (25f) Dural Low Sweep

@@ -4,11 +4,125 @@ export type VirtualButton = 'left' | 'right' | 'up' | 'down' | 'p' | 'k' | 'g' |
 type ActionButton = 'p' | 'k' | 'g' | 'throw';
 
 /**
- * Unified low-latency PC Keyboard + Multi-Touch Sega Astro City 8-Way Arcade Stick & 3-Button Pad
- * for Virtua Fighter 1 (P / K / G simultaneous chords + 8-way lever).
+ * Unified low-latency PC Keyboard + W3C Gamepad (Xbox / Android / iOS MFi / PlayStation / Generic)
+ * + Multi-Touch Sega Astro City 8-Way Arcade Stick & 3-Button Pad for Virtua Fighter 1.
  */
 // V60 FEAA36 @ feaab6 (epr-16080/16081): tight double-tap dash flag = #7 frames @ 30Hz (233ms; outer window #C = 12 frames)
 const V60_DASH_WINDOW_MS = 233;
+const GAMEPAD_STICK_DEADZONE = 0.28;
+const GAMEPAD_TRIGGER_THRESHOLD = 0.35;
+
+export interface GamepadPollSnapshot {
+  left: boolean;
+  right: boolean;
+  up: boolean;
+  down: boolean;
+  p: boolean;
+  k: boolean;
+  g: boolean;
+  thr: boolean;
+  pk: boolean;
+  kg: boolean;
+  start: boolean;
+  select: boolean;
+  anyButton: boolean;
+}
+
+export interface GamepadLike {
+  connected: boolean;
+  id: string;
+  index: number;
+  mapping: string;
+  axes: readonly number[];
+  buttons: readonly { pressed: boolean; value: number }[];
+}
+
+function isGpBtnPressed(
+  buttons: readonly { pressed: boolean; value: number }[],
+  idx: number,
+  threshold = GAMEPAD_TRIGGER_THRESHOLD
+): boolean {
+  const b = buttons[idx];
+  if (!b) return false;
+  return Boolean(b.pressed) || (typeof b.value === 'number' && b.value >= threshold);
+}
+
+/**
+ * Decode a W3C Gamepad (PC Xbox XInput, Android Bluetooth/USB, iOS MFi/Xbox/DualSense)
+ * into Virtua Fighter 1 directional + P/K/G/macro states.
+ *
+ * Standard VF1 Arcade Mapping (matches Sega Saturn / Xbox VF layout):
+ *   - Left Stick / D-Pad / Android HAT axis -> 8-way lever
+ *   - X (btn 2) = P (Punch)
+ *   - B (btn 1) or Y (btn 3) = K (Kick)
+ *   - A (btn 0) or LB (btn 4) = G (Guard)
+ *   - RB (btn 5) = P+G (Throw)
+ *   - RT (btn 7) = P+K
+ *   - LT (btn 6) = K+G
+ *   - Start / Menu (btn 9) = Pause / Rematch / Exit Demo
+ */
+export function readGamepadState(gp: GamepadLike | null | undefined): GamepadPollSnapshot {
+  if (!gp || !gp.connected) {
+    return {
+      left: false, right: false, up: false, down: false,
+      p: false, k: false, g: false, thr: false, pk: false, kg: false,
+      start: false, select: false, anyButton: false,
+    };
+  }
+  const btns = gp.buttons ?? [];
+  const axes = gp.axes ?? [];
+
+  const axX = axes[0] ?? 0;
+  const axY = axes[1] ?? 0;
+  let left = axX < -GAMEPAD_STICK_DEADZONE || isGpBtnPressed(btns, 14, 0.5);
+  let right = axX > GAMEPAD_STICK_DEADZONE || isGpBtnPressed(btns, 15, 0.5);
+  let up = axY < -GAMEPAD_STICK_DEADZONE || isGpBtnPressed(btns, 12, 0.5);
+  let down = axY > GAMEPAD_STICK_DEADZONE || isGpBtnPressed(btns, 13, 0.5);
+
+  // Android / Linux non-standard HID D-Pad fallback (axes[6]/axes[7] or axes[9] hat-switch)
+  if (gp.mapping !== 'standard') {
+    if (axes.length >= 8) {
+      const hatX = axes[6] ?? 0;
+      const hatY = axes[7] ?? 0;
+      if (hatX < -0.5) left = true;
+      if (hatX > 0.5) right = true;
+      if (hatY < -0.5) up = true;
+      if (hatY > 0.5) down = true;
+    }
+    // Standard Android/Linux 8-way HAT encoded on axes[9] in [-1.0 .. +1.0] (>1.1 = centered)
+    if (axes.length >= 10) {
+      const h = axes[9];
+      if (typeof h === 'number' && h >= -1.05 && h <= 1.05) {
+        // -1.0=N, -0.714=NE, -0.429=E, -0.143=SE, +0.143=S, +0.429=SW, +0.714=W, +1.0=NW
+        if (h < -0.57 || h > 0.86) up = true;
+        if (h > -0.86 && h < 0.0) right = true;
+        if (h > -0.28 && h < 0.57) down = true;
+        if (h > 0.28 && h <= 1.05) left = true;
+      }
+    }
+  }
+
+  const btnA = isGpBtnPressed(btns, 0, 0.5);
+  const btnB = isGpBtnPressed(btns, 1, 0.5);
+  const btnX = isGpBtnPressed(btns, 2, 0.5);
+  const btnY = isGpBtnPressed(btns, 3, 0.5);
+  const btnLB = isGpBtnPressed(btns, 4, 0.5);
+  const btnRB = isGpBtnPressed(btns, 5, 0.5);
+  const btnLT = isGpBtnPressed(btns, 6, GAMEPAD_TRIGGER_THRESHOLD);
+  const btnRT = isGpBtnPressed(btns, 7, GAMEPAD_TRIGGER_THRESHOLD);
+  const select = isGpBtnPressed(btns, 8, 0.5);
+  const start = isGpBtnPressed(btns, 9, 0.5);
+
+  const p = btnX;
+  const k = btnB || btnY;
+  const g = btnA || btnLB;
+  const thr = btnRB || (p && g);
+  const pk = btnRT || (p && k);
+  const kg = btnLT || (k && g);
+  const anyButton = btnA || btnB || btnX || btnY || btnLB || btnRB || btnLT || btnRT || start || select;
+
+  return { left, right, up, down, p, k, g, thr, pk, kg, start, select, anyButton };
+}
 
 export class Vf1InputController {
   private keys = new Set<string>();
@@ -52,6 +166,13 @@ export class Vf1InputController {
   private enabled = false;
   private local2p = false;
   private rematchCallback: (() => void) | null = null;
+  private pauseCallback: (() => void) | null = null;
+  private gamepadChangeCallback: ((count: number, label: string) => void) | null = null;
+  private gamepadAnyPressCallback: (() => void) | null = null;
+  private prevGpStart = false;
+  private prevGpAny = false;
+  private lastGpCount = -1;
+  private lastGpLabel = '';
 
   constructor() {
     window.addEventListener('keydown', this.onKeyDown, { passive: false });
@@ -60,6 +181,90 @@ export class Vf1InputController {
     window.addEventListener('pointermove', this.onGlobalPointerMove, { passive: false });
     window.addEventListener('pointerup', this.onGlobalPointerEnd);
     window.addEventListener('pointercancel', this.onGlobalPointerEnd);
+    window.addEventListener('gamepadconnected', this.onGamepadStatusChanged);
+    window.addEventListener('gamepaddisconnected', this.onGamepadStatusChanged);
+  }
+
+  public onPauseShortcut(cb: () => void): void {
+    this.pauseCallback = cb;
+  }
+
+  public onGamepadChange(cb: (count: number, label: string) => void): void {
+    this.gamepadChangeCallback = cb;
+    this.refreshGamepadStatus();
+  }
+
+  public onGamepadAnyPress(cb: () => void): void {
+    this.gamepadAnyPressCallback = cb;
+  }
+
+  private getConnectedGamepads(): GamepadLike[] {
+    if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') return [];
+    const raw = navigator.getGamepads();
+    const out: GamepadLike[] = [];
+    if (!raw) return out;
+    for (let i = 0; i < raw.length; i++) {
+      const gp = raw[i];
+      if (gp && gp.connected) out.push(gp);
+    }
+    return out;
+  }
+
+  private formatGamepadLabel(gp: GamepadLike | undefined): string {
+    if (!gp) return '';
+    const id = (gp.id || '').toLowerCase();
+    if (id.includes('xbox') || id.includes('xinput') || id.includes('045e')) return 'Xbox';
+    if (id.includes('dualsense') || id.includes('dualshock') || id.includes('054c') || id.includes('playstation')) return 'PS';
+    if (id.includes('nintendo') || id.includes('pro controller') || id.includes('joy-con') || id.includes('057e')) return 'Switch';
+    if (id.includes('8bitdo')) return '8BitDo';
+    return 'Gamepad';
+  }
+
+  private refreshGamepadStatus(): void {
+    const pads = this.getConnectedGamepads();
+    const count = pads.length;
+    const label = this.formatGamepadLabel(pads[0]);
+    if (count !== this.lastGpCount || label !== this.lastGpLabel) {
+      this.lastGpCount = count;
+      this.lastGpLabel = label;
+      this.gamepadChangeCallback?.(count, label);
+    }
+  }
+
+  private onGamepadStatusChanged = (): void => {
+    this.refreshGamepadStatus();
+  };
+
+  /**
+   * Poll gamepad system buttons (Start/Menu -> Pause/Rematch/Exit Demo, Any button -> Audio Unlock/Exit Demo)
+   * even while paused, in Attract Demo, or on Match End screen!
+   */
+  public pollGamepadSystem(): { startPressed: boolean; anyPressed: boolean; count: number } {
+    const pads = this.getConnectedGamepads();
+    const count = pads.length;
+    if (count !== this.lastGpCount) {
+      this.refreshGamepadStatus();
+    }
+    let startDown = false;
+    let anyDown = false;
+    for (const gp of pads) {
+      const s = readGamepadState(gp);
+      if (s.start) startDown = true;
+      if (s.anyButton) anyDown = true;
+    }
+    const startPressed = startDown && !this.prevGpStart;
+    const anyPressed = anyDown && !this.prevGpAny;
+    this.prevGpStart = startDown;
+    this.prevGpAny = anyDown;
+
+    if (anyPressed && this.gamepadAnyPressCallback) {
+      this.gamepadAnyPressCallback();
+    }
+    if (startPressed && this.enabled) {
+      if (this.rematchCallback) this.rematchCallback();
+      if (this.pauseCallback) this.pauseCallback();
+    }
+    return { startPressed, anyPressed, count };
   }
 
   public setEnabled(enabled: boolean): void {
@@ -442,18 +647,20 @@ export class Vf1InputController {
     const sd = this.stickDirs;
     const act = this.activeActions;
     const allowArrows = !this.local2p;
+    const pads = this.getConnectedGamepads();
+    const gp1 = readGamepadState(pads[0]);
 
-    const rawLeft = k.has('KeyA') || (allowArrows && k.has('ArrowLeft')) || sd.left;
-    const rawRight = k.has('KeyD') || (allowArrows && k.has('ArrowRight')) || sd.right;
-    const up = k.has('KeyW') || (allowArrows && k.has('ArrowUp')) || sd.up;
-    const down = k.has('KeyS') || (allowArrows && k.has('ArrowDown')) || sd.down;
+    const rawLeft = k.has('KeyA') || (allowArrows && k.has('ArrowLeft')) || sd.left || gp1.left;
+    const rawRight = k.has('KeyD') || (allowArrows && k.has('ArrowRight')) || sd.right || gp1.right;
+    const up = k.has('KeyW') || (allowArrows && k.has('ArrowUp')) || sd.up || gp1.up;
+    const down = k.has('KeyS') || (allowArrows && k.has('ArrowDown')) || sd.down || gp1.down;
 
-    const p = k.has('KeyJ') || k.has('KeyX') || act.p;
-    const kick = k.has('KeyK') || k.has('KeyC') || act.k;
-    const g = k.has('KeyL') || k.has('KeyZ') || act.g;
-    const thr = k.has('KeyU') || k.has('Space') || act.throw || (p && g);
-    const pkBtn = k.has('KeyI') || (p && kick);
-    const kgBtn = k.has('KeyO') || (kick && g);
+    const p = k.has('KeyJ') || k.has('KeyX') || act.p || gp1.p;
+    const kick = k.has('KeyK') || k.has('KeyC') || act.k || gp1.k;
+    const g = k.has('KeyL') || k.has('KeyZ') || act.g || gp1.g;
+    const thr = k.has('KeyU') || k.has('Space') || act.throw || gp1.thr || (p && g);
+    const pkBtn = k.has('KeyI') || gp1.pk || (p && kick);
+    const kgBtn = k.has('KeyO') || gp1.kg || (kick && g);
 
     const forward = facingRight ? rawRight : rawLeft;
     const back = facingRight ? rawLeft : rawRight;
@@ -566,21 +773,24 @@ export class Vf1InputController {
   }
 
   /**
-   * Sample local 2P keyboard input (Arrows + Numpad 1/2/3/0 or N/M/,/.).
+   * Sample local 2P input (2nd connected Gamepad OR Keyboard Arrows + Numpad 1/2/3/0 or N/M/,/.).
    */
   public sampleP2(facingRight: boolean): FighterInput {
     const k = this.keys;
-    const rawLeft = k.has('ArrowLeft');
-    const rawRight = k.has('ArrowRight');
-    const up = k.has('ArrowUp');
-    const down = k.has('ArrowDown');
+    const pads = this.getConnectedGamepads();
+    const gp2 = readGamepadState(pads[1]);
 
-    const p = k.has('Numpad1') || k.has('KeyN');
-    const kick = k.has('Numpad2') || k.has('KeyM');
-    const g = k.has('Numpad3') || k.has('Comma');
-    const thr = k.has('Numpad0') || k.has('Period') || (p && g);
-    const pkBtn = k.has('Numpad4') || (p && kick);
-    const kgBtn = k.has('Numpad5') || (kick && g);
+    const rawLeft = k.has('ArrowLeft') || gp2.left;
+    const rawRight = k.has('ArrowRight') || gp2.right;
+    const up = k.has('ArrowUp') || gp2.up;
+    const down = k.has('ArrowDown') || gp2.down;
+
+    const p = k.has('Numpad1') || k.has('KeyN') || gp2.p;
+    const kick = k.has('Numpad2') || k.has('KeyM') || gp2.k;
+    const g = k.has('Numpad3') || k.has('Comma') || gp2.g;
+    const thr = k.has('Numpad0') || k.has('Period') || gp2.thr || (p && g);
+    const pkBtn = k.has('Numpad4') || gp2.pk || (p && kick);
+    const kgBtn = k.has('Numpad5') || gp2.kg || (kick && g);
 
     const forward = facingRight ? rawRight : rawLeft;
     const back = facingRight ? rawLeft : rawRight;
@@ -633,5 +843,7 @@ export class Vf1InputController {
     window.removeEventListener('pointermove', this.onGlobalPointerMove);
     window.removeEventListener('pointerup', this.onGlobalPointerEnd);
     window.removeEventListener('pointercancel', this.onGlobalPointerEnd);
+    window.removeEventListener('gamepadconnected', this.onGamepadStatusChanged);
+    window.removeEventListener('gamepaddisconnected', this.onGamepadStatusChanged);
   }
 }

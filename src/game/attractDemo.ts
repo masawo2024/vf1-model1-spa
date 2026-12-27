@@ -11,12 +11,15 @@ export interface AttractActorPose extends PoseInputState {
 
 export interface AttractCutSpec {
   id: string;
-  /** Exact V60 ROM 30Hz frame range (epr-16080+81 @ 0x122d7 / 0x1234e) */
+  /** Exact V60 ROM 30Hz frame range (epr-16080.4+81.5 @ 0xFD22D7 / 0xFD234E) */
   start30: number;
   end30: number;
+  /** Actor 0 (Left, FD22D7) & Actor 1 (Right, FD234E) exact V60 fid -> fighterId */
   p1Id: string;
   p2Id: string;
+  /** Exact FD234E+0x11 stage byte (0x00 -> FD1711[0] = Stage 0 Jacky Stadium) */
   stageRingId: string;
+  /** Exact FD22D7+3/+7 (X, Z) and FD234E+3/+7 (X, Z) */
   p1Start: [number, number];
   p2Start: [number, number];
   p1Name: string;
@@ -24,45 +27,177 @@ export interface AttractCutSpec {
 }
 
 export interface V60ChoreoEvent {
-  /** Exact 30Hz frame index (epr-16080+81 @ 0x123cc..0x1244f) */
+  /** Exact 30Hz frame index (epr-16080.4+81.5 @ 0xFD23CC..0xFD244F, 6-byte records!) */
   frame30: number;
-  /** 0 = left actor (0x122d7), 1 = right actor (0x1234e) */
+  /** 0 = Actor 0 Left (0xFD22D7 -> 50130C), 1 = Actor 1 Right (0xFD234E -> 50130C+0x1800) */
   actor: 0 | 1;
+  /** Exact V60 1-based motion VID (1..241 = Bank1 #(vid-1), 242+ = Bank2 #(vid-242)) */
+  vid: number;
   bank: 1 | 2;
   id: number;
+  /** Exact upper 16-bit action flags (0x000F = synchronized paired throw!) */
   flags: number;
 }
 
+export interface V60OpeningCamKeyframe {
+  /** Exact 30Hz trigger frame (0xFD12C3..0xFD15CA, 25 entries x 31 bytes) */
+  frame30: number;
+  /** Exact V60 camera mode: 0 = static hold, 1 = linear pos+look lerp, 2 = constant-radius orbital arc */
+  mode: 0 | 1 | 2;
+  /** Exact Model 1 viewport focal scale written to 5020F0+4/+8 (normal combat @0xFF102B = 149.625) */
+  focalScale: number;
+  pos: [number, number, number];
+  look: [number, number, number];
+}
+
+/** Model 1 default combat viewport focal scale (0xFF102B: 0x4315A000 = 149.625 -> 42.0° vertical FOV). */
+const MODEL1_BASE_FOCAL_SCALE = 149.625;
+const MODEL1_BASE_TAN_HALF_FOV = Math.tan((42 * Math.PI) / 360);
+
+/** Convert exact V60 5020F0+4 focal scale into Three.js vertical PerspectiveCamera FOV (degrees). */
+export function v60FocalToFovDeg(focalScale: number): number {
+  const safe = Math.max(40, focalScale);
+  const halfRad = Math.atan((MODEL1_BASE_FOCAL_SCALE / safe) * MODEL1_BASE_TAN_HALF_FOV);
+  return Math.max(10, Math.min(75, (halfRad * 360) / Math.PI));
+}
+
 /**
- * Exact 8 camera cue frames (30Hz) from epr-16080.4+81.5 @ 0x12450..0x1245f.
+ * Exact 8 tile-clear / subtitle sync frames (30Hz) from epr-16080.4+81.5 @ 0xFD2450..0xFD245F.
  */
 export const V60_OPENING_CAM_CUES_30 = [100, 193, 281, 359, 439, 528, 590, 681] as const;
 
 /**
- * Exact 7 fighter-pair entries from epr-16080.4+81.5:
- *   Left  table @ 0x122d7..0x1234d (7 x 17 bytes)
- *   Right table @ 0x1234e..0x123cb (7 x 18 bytes)
+ * Exact 25-entry V60 Opening Demo 3D Camera Keyframe Table (epr-16080.4+81.5 @ 0xFD12C3..0xFD15CA,
+ * consumed by 0xFF27A4..0xFF2C64). Every coordinate, mode, frame, and focal scale is verbatim ROM data.
+ */
+export const V60_OPENING_CAMERA_KEYS: readonly V60OpeningCamKeyframe[] = [
+  { frame30: 0,   mode: 1, focalScale: 232, pos: [  2.00, 1.00,  9.00], look: [ 0.00, 1.00, 0.00] },
+  { frame30: 1,   mode: 1, focalScale: 232, pos: [  2.00, 1.00,  9.00], look: [ 0.00, 1.00, 0.00] },
+  { frame30: 90,  mode: 0, focalScale: 232, pos: [ -2.00, 1.00,  9.00], look: [ 0.00, 1.00, 0.00] },
+  { frame30: 91,  mode: 0, focalScale: 232, pos: [ -1.61, 0.54,  4.05], look: [-0.30, 0.65, 1.10] },
+  { frame30: 103, mode: 2, focalScale: 170, pos: [ -8.10, 0.24,  1.84], look: [ 0.15, 0.65, 1.10] },
+  { frame30: 194, mode: 0, focalScale: 150, pos: [ -3.00, 0.24,  5.10], look: [ 0.15, 0.65, 1.10] },
+  { frame30: 195, mode: 1, focalScale: 400, pos: [ -5.00, 0.30, 10.00], look: [ 0.00, 0.50, 0.00] },
+  { frame30: 223, mode: 0, focalScale: 400, pos: [ -5.00, 0.30, 10.00], look: [ 3.00, 0.50, 0.00] },
+  { frame30: 224, mode: 1, focalScale: 150, pos: [  3.10, 0.50,  5.40], look: [ 1.95, 0.80, 0.00] },
+  { frame30: 270, mode: 0, focalScale: 150, pos: [ -0.27, 0.50,  6.46], look: [ 2.50, 0.80, 0.00] },
+  { frame30: 271, mode: 1, focalScale: 150, pos: [  8.00, 1.00,  5.00], look: [ 0.00, 1.00, 0.00] },
+  { frame30: 331, mode: 1, focalScale: 150, pos: [  3.70, 0.15,  1.50], look: [ 0.85, 0.45, 0.00] },
+  { frame30: 360, mode: 0, focalScale: 150, pos: [  3.00, 0.15,  1.20], look: [ 0.85, 0.45, 0.00] },
+  { frame30: 361, mode: 0, focalScale: 450, pos: [-10.00, 1.00, -8.00], look: [ 0.00, 1.00, 0.00] },
+  { frame30: 411, mode: 1, focalScale: 300, pos: [ -0.10, 1.21,  2.55], look: [ 0.55, 0.90, 0.00] },
+  { frame30: 500, mode: 0, focalScale: 300, pos: [-10.00, 0.50, 12.00], look: [ 0.00, 0.50, 0.00] },
+  { frame30: 501, mode: 1, focalScale: 500, pos: [  0.00, 1.00, 15.00], look: [ 0.00, 1.00, 0.00] },
+  { frame30: 523, mode: 0, focalScale: 500, pos: [  0.00, 1.00, 15.00], look: [ 2.40, 1.00, 0.00] },
+  { frame30: 524, mode: 0, focalScale: 250, pos: [  0.00, 1.00,  3.00], look: [ 2.40, 1.00, 0.00] },
+  { frame30: 538, mode: 0, focalScale: 250, pos: [  2.55, 0.25,  6.35], look: [ 1.65, 0.60, 0.00] },
+  { frame30: 591, mode: 1, focalScale: 250, pos: [  1.00, 1.50,  2.35], look: [-0.95, 1.30, 0.00] },
+  { frame30: 680, mode: 0, focalScale: 250, pos: [ -0.45, 1.50,  2.35], look: [-0.95, 1.30, 0.00] },
+  { frame30: 681, mode: 1, focalScale: 150, pos: [ -5.00, 1.19,  0.89], look: [ 0.00, 1.00, 0.00] },
+  { frame30: 741, mode: 1, focalScale: 150, pos: [  5.00, 1.19,  0.89], look: [ 0.00, 1.00, 0.00] },
+  { frame30: 850, mode: 0, focalScale: 150, pos: [ 12.30, 1.19,  0.89], look: [ 0.00, 1.00, 0.00] },
+];
+
+/**
+ * Evaluate exact V60 0xFF27A4..0xFF2C64 Opening Demo camera state at 30Hz time `f30`.
+ */
+export function evaluateV60OpeningCamera(f30: number): {
+  pos: [number, number, number];
+  look: [number, number, number];
+  fov: number;
+  keyIndex: number;
+} {
+  let idx = 0;
+  for (let i = 0; i < V60_OPENING_CAMERA_KEYS.length; i++) {
+    if (f30 >= V60_OPENING_CAMERA_KEYS[i].frame30) idx = i;
+    else break;
+  }
+  const cur = V60_OPENING_CAMERA_KEYS[idx];
+  const next = V60_OPENING_CAMERA_KEYS[Math.min(V60_OPENING_CAMERA_KEYS.length - 1, idx + 1)];
+  const fov = v60FocalToFovDeg(cur.focalScale);
+
+  if (cur.mode === 0 || cur === next || next.frame30 <= cur.frame30) {
+    return {
+      pos: [cur.pos[0], cur.pos[1], cur.pos[2]],
+      look: [cur.look[0], cur.look[1], cur.look[2]],
+      fov,
+      keyIndex: idx,
+    };
+  }
+
+  const dur = next.frame30 - cur.frame30;
+  const t = Math.max(0, Math.min(1, (f30 - cur.frame30) / dur));
+
+  if (cur.mode === 1) {
+    // Exact V60 0xFF2ABD..0xFF2C2A: linear interpolation of pos & look
+    return {
+      pos: [
+        cur.pos[0] + (next.pos[0] - cur.pos[0]) * t,
+        cur.pos[1] + (next.pos[1] - cur.pos[1]) * t,
+        cur.pos[2] + (next.pos[2] - cur.pos[2]) * t,
+      ],
+      look: [
+        cur.look[0] + (next.look[0] - cur.look[0]) * t,
+        cur.look[1] + (next.look[1] - cur.look[1]) * t,
+        cur.look[2] + (next.look[2] - cur.look[2]) * t,
+      ],
+      fov,
+      keyIndex: idx,
+    };
+  }
+
+  // Exact V60 0xFF2989..0xFF2ABA (mode = 2): constant-radius orbital sweep around look!
+  // Chord moves linearly from cur.pos -> next.pos, then normalized onto initial sphere radius R0 = |cur.pos - cur.look|.
+  const r0 = Math.hypot(
+    cur.pos[0] - cur.look[0],
+    cur.pos[1] - cur.look[1],
+    cur.pos[2] - cur.look[2]
+  );
+  const cx = cur.pos[0] + (next.pos[0] - cur.pos[0]) * t;
+  const cy = cur.pos[1] + (next.pos[1] - cur.pos[1]) * t;
+  const cz = cur.pos[2] + (next.pos[2] - cur.pos[2]) * t;
+  const dNow = Math.max(
+    0.001,
+    Math.hypot(cx - cur.look[0], cy - cur.look[1], cz - cur.look[2])
+  );
+  const scale = r0 / dNow;
+  return {
+    pos: [
+      cur.look[0] + (cx - cur.look[0]) * scale,
+      cur.look[1] + (cy - cur.look[1]) * scale,
+      cur.look[2] + (cz - cur.look[2]) * scale,
+    ],
+    look: [cur.look[0], cur.look[1], cur.look[2]],
+    fov,
+    keyIndex: idx,
+  };
+}
+
+/**
+ * Exact 7 fighter-pair cuts from epr-16080.4+81.5:
+ *   Actor 0 (Left,  yaw=-90° facing +X) @ 0xFD22D7 (7 x 17B)
+ *   Actor 1 (Right, yaw=+90° facing -X) @ 0xFD234E (7 x 18B, byte+17 = stageId 0 -> Stage 0 Jacky Stadium)
  */
 export const V60_OPENING_CUTS: AttractCutSpec[] = [
   {
     id: 'cut1_sarah_vs_kage',
     start30: 0,
     end30: 194,
-    p1Id: 'kage',
-    p2Id: 'sarah',
+    p1Id: 'sarah',    // FD22D7[0] fid=6 (Sarah) at X=-0.70, Z=0.00
+    p2Id: 'kage',     // FD234E[0] fid=2 (Kage)  at X=+0.70, Z=0.00
     stageRingId: 'jacky',
     p1Start: [-0.70, 0.00],
     p2Start: [0.70, 0.00],
-    p1Name: 'KAGE-MARU',
-    p2Name: 'SARAH BRYANT',
+    p1Name: 'SARAH BRYANT',
+    p2Name: 'KAGE-MARU',
   },
   {
     id: 'cut2_pai_vs_jacky',
     start30: 194,
     end30: 270,
-    p1Id: 'pai',
-    p2Id: 'jacky-2p',
-    stageRingId: 'pai',
+    p1Id: 'pai',      // FD22D7[1] fid=7  (Pai)      at X=-0.70, Z=0.00
+    p2Id: 'jacky-2p', // FD234E[1] fid=13 (Jacky 2P) at X=+0.50, Z=0.00
+    stageRingId: 'jacky',
     p1Start: [-0.70, 0.00],
     p2Start: [0.50, 0.00],
     p1Name: 'PAI CHAN',
@@ -72,9 +207,9 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     id: 'cut3_jeffry_vs_wolf',
     start30: 270,
     end30: 360,
-    p1Id: 'jeffry',
-    p2Id: 'wolf',
-    stageRingId: 'jacky', // Original 1993 VF1 arcade screenshot: bright blue sky & white clouds!
+    p1Id: 'jeffry',   // FD22D7[2] fid=8 (Jeffry) at X=-0.60, Z=0.00
+    p2Id: 'wolf',     // FD234E[2] fid=4 (Wolf)   at X=+0.60, Z=0.00
+    stageRingId: 'jacky',
     p1Start: [-0.60, 0.00],
     p2Start: [0.60, 0.00],
     p1Name: 'JEFFRY McWILD',
@@ -84,9 +219,9 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     id: 'cut4_sarah_vs_lau',
     start30: 360,
     end30: 410,
-    p1Id: 'sarah',
-    p2Id: 'lau',
-    stageRingId: 'lau',
+    p1Id: 'sarah',    // FD22D7[3] fid=6 (Sarah) at X=-0.70, Z=0.00
+    p2Id: 'lau',      // FD234E[3] fid=0 (Lau)   at X=+0.70, Z=0.00
+    stageRingId: 'jacky',
     p1Start: [-0.70, 0.00],
     p2Start: [0.70, 0.00],
     p1Name: 'SARAH BRYANT',
@@ -96,9 +231,9 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     id: 'cut5_kage_vs_sarah',
     start30: 410,
     end30: 500,
-    p1Id: 'kage',
-    p2Id: 'sarah',
-    stageRingId: 'kage',
+    p1Id: 'kage',     // FD22D7[4] fid=2 (Kage)  at X=-0.70, Z=0.00
+    p2Id: 'sarah',    // FD234E[4] fid=6 (Sarah) at X=+0.70, Z=0.00
+    stageRingId: 'jacky',
     p1Start: [-0.70, 0.00],
     p2Start: [0.70, 0.00],
     p1Name: 'KAGE-MARU',
@@ -108,8 +243,8 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
     id: 'cut6_jacky_vs_jeffry',
     start30: 500,
     end30: 590,
-    p1Id: 'jacky',
-    p2Id: 'jeffry',
+    p1Id: 'jacky-2p', // FD22D7[5] fid=13 (Jacky 2P) at X=-0.70, Z=0.00
+    p2Id: 'jeffry',   // FD234E[5] fid=8  (Jeffry)   at X=+0.70, Z=0.00
     stageRingId: 'jacky',
     p1Start: [-0.70, 0.00],
     p2Start: [0.70, 0.00],
@@ -119,10 +254,10 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
   {
     id: 'cut7_akira_vs_lau',
     start30: 590,
-    end30: 780,
-    p1Id: 'akira',
-    p2Id: 'lau',
-    stageRingId: 'akira',
+    end30: 855,       // Exact V60 0xFE2617 Opening Demo end frame = 0x357 (855 @ 30Hz = 28.5s)
+    p1Id: 'akira-2p', // FD22D7[6] fid=22 (Akira 2P) at X=-1.30, Z=0.00
+    p2Id: 'lau',      // FD234E[6] fid=0  (Lau)      at X=+0.30, Z=+0.50
+    stageRingId: 'jacky',
     p1Start: [-1.30, 0.00],
     p2Start: [0.30, 0.50],
     p1Name: 'AKIRA YUKI',
@@ -130,35 +265,92 @@ export const V60_OPENING_CUTS: AttractCutSpec[] = [
   },
 ];
 
+function vidToBankId(vid: number): { bank: 1 | 2; id: number } {
+  if (vid < 242) return { bank: 1, id: Math.max(0, vid - 1) };
+  return { bank: 2, id: vid - 242 };
+}
+
+function choreo(frame30: number, actor: 0 | 1, vid: number, flags = 0x0000): V60ChoreoEvent {
+  const { bank, id } = vidToBankId(vid);
+  return { frame30, actor, vid, bank, id, flags };
+}
+
 /**
- * Exact 22-entry choreography table from epr-16080.4+81.5 @ 0x123cc..0x1244f.
+ * Exact 22-entry choreography table from epr-16080.4+81.5 @ 0xFD23CC..0xFD244F (6-byte records).
+ * Uses TRUE 1-based V60 VIDs (1 -> B1#0, 9 -> B1#8, 113 -> B1#112, 238 -> B1#237, 320 -> B2#78, etc.)!
  */
 export const V60_CHOREO_EVENTS: V60ChoreoEvent[] = [
-  // Actor 0 (Left) — 19 records @ 0x123cc..0x1243d
-  { frame30: 90, actor: 0, bank: 1, id: 1, flags: 0x0000 },
-  { frame30: 100, actor: 0, bank: 1, id: 9, flags: 0x0000 },
-  { frame30: 194, actor: 0, bank: 1, id: 133, flags: 0x0000 },
-  { frame30: 200, actor: 0, bank: 1, id: 60, flags: 0x0000 },
-  { frame30: 206, actor: 0, bank: 1, id: 61, flags: 0x0000 },
-  { frame30: 213, actor: 0, bank: 2, id: 98, flags: 0x0000 },
-  { frame30: 270, actor: 0, bank: 1, id: 57, flags: 0x0000 },
-  { frame30: 282, actor: 0, bank: 1, id: 113, flags: 0x000f },
-  { frame30: 360, actor: 0, bank: 1, id: 238, flags: 0x000f },
-  { frame30: 420, actor: 0, bank: 2, id: 78, flags: 0x000f },
-  { frame30: 505, actor: 0, bank: 1, id: 133, flags: 0x0000 },
-  { frame30: 511, actor: 0, bank: 1, id: 60, flags: 0x0000 },
-  { frame30: 517, actor: 0, bank: 1, id: 61, flags: 0x0000 },
-  { frame30: 529, actor: 0, bank: 1, id: 9, flags: 0x0000 },
-  { frame30: 692, actor: 0, bank: 1, id: 4, flags: 0x0000 },
-  { frame30: 707, actor: 0, bank: 1, id: 130, flags: 0x0000 },
-  { frame30: 712, actor: 0, bank: 1, id: 99, flags: 0x0000 },
-  { frame30: 726, actor: 0, bank: 1, id: 130, flags: 0x0000 },
-  { frame30: 728, actor: 0, bank: 2, id: 1, flags: 0x0000 },
-  // Actor 1 (Right) — 3 records @ 0x1243e..0x1244f
-  { frame30: 92, actor: 1, bank: 1, id: 60, flags: 0x0000 },
-  { frame30: 272, actor: 1, bank: 1, id: 60, flags: 0x0000 },
-  { frame30: 694, actor: 1, bank: 1, id: 4, flags: 0x0000 },
+  // Actor 0 (Left, 50130C) — 19 records @ 0xFD23CC..0xFD243D
+  choreo(90,  0,   1, 0x0000), // Cut 0 Sarah:  B1#0   Standing Punch (hit@+5, dmg=12)
+  choreo(100, 0,   9, 0x0000), // Cut 0 Sarah:  B1#8   360° Spin Kick (hit@+9, dmg=40, KD)
+  choreo(194, 0, 133, 0x0000), // Cut 1 Pai:    B1#132 Stepping Punch (hit@+5, dmg=12)
+  choreo(200, 0,  60, 0x0000), // Cut 1 Pai:    B1#59  P-P (hit@+5, dmg=12)
+  choreo(206, 0,  61, 0x0000), // Cut 1 Pai:    B1#60  P-P-P (hit@+6, dmg=12)
+  choreo(213, 0, 340, 0x0000), // Cut 1 Pai:    B2#98  P-P-P-K Spin Kick (hit@+10, dmg=50, KD)
+  choreo(270, 0,  57, 0x0000), // Cut 2 Jeffry: B1#56  Elbow (hit@+6, dmg=12)
+  choreo(282, 0, 113, 0x000f), // Cut 2 Jeffry: B1#112 + Wolf B1#113 Synchronized Throw (80f, dmg=80)
+  choreo(360, 0, 238, 0x000f), // Cut 3 Sarah:  B1#237 + Lau  B1#238 Neck Breaker Throw (57f, dmg=50)
+  choreo(420, 0, 320, 0x000f), // Cut 4 Kage:   B2#78  + Sarah B2#79 Tenfoot Toss Throw (70f, dmg=40)
+  choreo(505, 0, 133, 0x0000), // Cut 5 Jacky:  B1#132 Stepping Punch (hit@+5, dmg=12)
+  choreo(511, 0,  60, 0x0000), // Cut 5 Jacky:  B1#59  P-P (hit@+5, dmg=12)
+  choreo(517, 0,  61, 0x0000), // Cut 5 Jacky:  B1#60  P-P-P (hit@+6, dmg=12)
+  choreo(529, 0,   9, 0x0000), // Cut 5 Jacky:  B1#8   360° Spin Kick (hit@+9, dmg=40, KD)
+  choreo(692, 0,   4, 0x0000), // Cut 6 Akira:  B1#3   Mid Kick (hit@+8, dmg=30)
+  choreo(707, 0, 130, 0x0000), // Cut 6 Akira:  B1#129 Step-in
+  choreo(712, 0,  99, 0x0000), // Cut 6 Akira:  B1#98  Upper Palm (hit@+9, dmg=20)
+  choreo(726, 0, 130, 0x0000), // Cut 6 Akira:  B1#129 Step-in
+  choreo(728, 0, 243, 0x0000), // Cut 6 Akira:  B2#1   Mouko Kouhazan! (hit@+6, dmg=65, KD, hitSfxIdx=1)
+  // Actor 1 (Right, 50130C+0x1800) — 3 records @ 0xFD243E..0xFD244F
+  choreo(92,  1,  60, 0x0000), // Cut 0 Kage:   B1#59  Counter punch attempt
+  choreo(272, 1,  60, 0x0000), // Cut 2 Wolf:   B1#59  Counter punch attempt
+  choreo(694, 1,   4, 0x0000), // Cut 6 Lau:    B1#3   Mid Kick clash
 ];
+
+/** Exact V60 move script metadata (hitFrame30, damage, isKick, knockdown, advanceM, voiceRow, hitSfxIdx) for each choreo VID. */
+interface OpeningStrikeMeta {
+  dur30: number;
+  hit30: number;
+  dmg: number;
+  isKick: boolean;
+  knockdown: boolean;
+  launchVy: number;
+  knockbackVx: number;
+  /** Cumulative forward root-Z advance in meters from V60 ROM motion clip */
+  advanceM: number;
+  whooshTier: 'light' | 'medium' | 'heavy';
+  voiceRow?: number;
+  hitSfxIdx?: number;
+}
+
+const OPENING_STRIKE_META: Record<number, OpeningStrikeMeta> = {
+  1:   { dur30: 12, hit30: 5,  dmg: 12, isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.32, advanceM: 0.22, whooshTier: 'light' },
+  4:   { dur30: 25, hit30: 8,  dmg: 30, isKick: true,  knockdown: false, launchVy: 0.0, knockbackVx: 0.45, advanceM: 0.35, whooshTier: 'medium' },
+  9:   { dur30: 33, hit30: 9,  dmg: 40, isKick: true,  knockdown: true,  launchVy: 3.1, knockbackVx: 2.85, advanceM: 0.45, whooshTier: 'heavy', voiceRow: 4 },
+  57:  { dur30: 20, hit30: 6,  dmg: 12, isKick: true,  knockdown: false, launchVy: 0.0, knockbackVx: 0.28, advanceM: 0.26, whooshTier: 'medium' },
+  60:  { dur30: 15, hit30: 5,  dmg: 12, isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.22, advanceM: 0.24, whooshTier: 'light' },
+  61:  { dur30: 16, hit30: 6,  dmg: 12, isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.24, advanceM: 0.24, whooshTier: 'medium' },
+  99:  { dur30: 25, hit30: 9,  dmg: 20, isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.36, advanceM: 0.38, whooshTier: 'medium' },
+  130: { dur30: 20, hit30: 0,  dmg: 0,  isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.00, advanceM: 0.46, whooshTier: 'light' },
+  133: { dur30: 16, hit30: 5,  dmg: 12, isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.24, advanceM: 0.42, whooshTier: 'light' },
+  243: { dur30: 21, hit30: 6,  dmg: 65, isKick: false, knockdown: true,  launchVy: 4.9, knockbackVx: 4.10, advanceM: 0.56, whooshTier: 'heavy', voiceRow: 1, hitSfxIdx: 1 },
+  340: { dur30: 38, hit30: 10, dmg: 50, isKick: true,  knockdown: true,  launchVy: 3.4, knockbackVx: 3.30, advanceM: 0.48, whooshTier: 'heavy', voiceRow: 4 },
+};
+
+interface OpeningThrowMeta {
+  atkBank: 1 | 2;
+  atkId: number;
+  defBank: 1 | 2;
+  defId: number;
+  total30: number;
+  slam30: number;
+  voiceRow?: number;
+}
+
+const OPENING_THROW_META: Record<number, OpeningThrowMeta> = {
+  113: { atkBank: 1, atkId: 112, defBank: 1, defId: 113, total30: 80, slam30: 46, voiceRow: 0 }, // Jeffry + Wolf
+  238: { atkBank: 1, atkId: 237, defBank: 1, defId: 238, total30: 57, slam30: 26, voiceRow: 0 }, // Sarah Neck Breaker + Lau
+  320: { atkBank: 2, atkId: 78,  defBank: 2, defId: 79,  total30: 70, slam30: 59, voiceRow: 2 }, // Kage Tenfoot Toss + Sarah
+};
 
 export type AttractAct = 'v60_opening' | 'demo_bout';
 
@@ -178,6 +370,7 @@ export interface AttractFrameOutput {
   camera: {
     pos: [number, number, number];
     look: [number, number, number];
+    fov: number;
     hardCut: boolean;
   } | null;
   sfxEvents: CombatSfxEvent[];
@@ -190,9 +383,11 @@ export interface AttractFrameOutput {
   };
 }
 
-const ACT1_FRAMES = 780 * 2;
+/** Exact V60 Opening Demo duration = 855 @ 30Hz (0x357 @ 0xFE2617 -> 1710 @ 60Hz = 28.5s). */
+const ACT1_FRAMES = 855 * 2;
 const ACT2_FRAMES = 1200;
 const TOTAL_LOOP_FRAMES = ACT1_FRAMES + ACT2_FRAMES;
+const V60_GRAVITY = 9.80001;
 
 function makeActor(fighterId: string, x: number, z: number, facingYaw: number): AttractActorPose {
   return {
@@ -215,50 +410,49 @@ function makeActor(fighterId: string, x: number, z: number, facingYaw: number): 
   };
 }
 
-function findActiveChoreoEvent(
-  actor: 0 | 1,
-  cutStart30: number,
-  f30: number
-): V60ChoreoEvent | null {
-  let latest: V60ChoreoEvent | null = null;
-  for (const ev of V60_CHOREO_EVENTS) {
-    if (ev.actor !== actor) continue;
-    if (ev.frame30 >= cutStart30 && ev.frame30 <= f30) {
-      if (!latest || ev.frame30 >= latest.frame30) {
-        latest = ev;
-      }
-    }
-  }
-  return latest;
-}
-
 /**
- * Pure literal V60 ROM Opening Attract Demo Director (ZERO invented choreography/offsets).
+ * 1:1 NEC V60 ROM Opening Attract Demo Director:
+ *   - 25-entry 3D camera table (0xFD12C3..0xFD15CA) + exact mode 0/1/2 & 5020F0+4 focal-scale FOV (0xFF27A4..0xFF2C64)
+ *   - 7 fighter cuts (0xFD22D7 + 0xFD234E) on Stage 0 (FD1711[0])
+ *   - 22 choreography actions (0xFD23CC..0xFD244F) with exact 1-based VIDs, synchronized throws, V60 gravity arcs, & MultiPCM SFX!
  */
 export class Vf1AttractDemoDirector {
   public active = false;
   private tick = 0;
   private lastSceneKey = '';
-  private lastCamCueCount = -1;
+  private lastCamKeyIdx = -1;
+  private emittedSfxKeys = new Set<string>();
 
   public start(): void {
     this.active = true;
     this.tick = 0;
     this.lastSceneKey = '';
-    this.lastCamCueCount = -1;
+    this.lastCamKeyIdx = -1;
+    this.emittedSfxKeys.clear();
   }
 
   public stop(): void {
     this.active = false;
     this.tick = 0;
     this.lastSceneKey = '';
-    this.lastCamCueCount = -1;
+    this.lastCamKeyIdx = -1;
+    this.emittedSfxKeys.clear();
+  }
+
+  private emitOnce(key: string, ev: CombatSfxEvent, out: CombatSfxEvent[]): void {
+    if (this.emittedSfxKeys.has(key)) return;
+    this.emittedSfxKeys.add(key);
+    out.push(ev);
   }
 
   public step(): AttractFrameOutput | null {
     if (!this.active) return null;
 
     const t = this.tick % TOTAL_LOOP_FRAMES;
+    if (t === 0 && this.tick > 0) {
+      this.emittedSfxKeys.clear();
+      this.lastCamKeyIdx = -1;
+    }
     this.tick++;
 
     if (t < ACT1_FRAMES) {
@@ -272,93 +466,197 @@ export class Vf1AttractDemoDirector {
       const swapped = sceneKey !== this.lastSceneKey;
       this.lastSceneKey = sceneKey;
 
-      const cueCount = V60_OPENING_CAM_CUES_30.filter((c) => c <= f30).length;
-      const camHardCut = swapped || cueCount !== this.lastCamCueCount;
-      this.lastCamCueCount = cueCount;
+      const cam = evaluateV60OpeningCamera(f30);
+      const camHardCut = swapped || cam.keyIndex !== this.lastCamKeyIdx;
+      this.lastCamKeyIdx = cam.keyIndex;
 
-      // Cut 1: Sarah is on the RIGHT (+0.70, facing -X) and executes ev0 (B1#1 / B1#9) against Kage on the LEFT (-0.70)!
-      const isCut1Swapped = cutIdx === 0;
-      const p1 = makeActor(
-        cut.p1Id,
-        cut.p1Start[0],
-        cut.p1Start[1],
-        Math.PI * 0.5
+      const sfxEvents: CombatSfxEvent[] = [];
+
+      // Exact FD22D7 (Actor 0 LEFT, yaw=-90° -> +X) & FD234E (Actor 1 RIGHT, yaw=+90° -> -X)
+      const p1 = makeActor(cut.p1Id, cut.p1Start[0], cut.p1Start[1], Math.PI * 0.5);
+      const p2 = makeActor(cut.p2Id, cut.p2Start[0], cut.p2Start[1], -Math.PI * 0.5);
+
+      // Collect all choreography events inside this cut up to current f30
+      const cutEvs0 = V60_CHOREO_EVENTS.filter(
+        (e) => e.actor === 0 && e.frame30 >= cut.start30 && e.frame30 <= f30
       );
-      const p2 = makeActor(
-        cut.p2Id,
-        cut.p2Start[0],
-        cut.p2Start[1],
-        -Math.PI * 0.5
+      const cutEvs1 = V60_CHOREO_EVENTS.filter(
+        (e) => e.actor === 1 && e.frame30 >= cut.start30 && e.frame30 <= f30
       );
 
-      const ev0 = findActiveChoreoEvent(0, cut.start30, f30);
-      const ev1 = findActiveChoreoEvent(1, cut.start30, f30);
-      const att = isCut1Swapped ? p2 : p1;
-      const def = isCut1Swapped ? p1 : p2;
-      const attDir = isCut1Swapped ? -1 : 1;
+      // Accumulate authentic forward root-Z advance for Actor 0 across completed & active events in this cut
+      let accP1Advance = 0;
+      let accP2KnockX = 0;
+      let latestHitEvent: { ev: V60ChoreoEvent; meta: OpeningStrikeMeta; hitAt30: number } | null = null;
 
-      if (ev0) {
-        const age0 = Math.max(0, f30 - ev0.frame30);
-        // ROM paired throw fix: all three flags=0x000f events are paired throw clips sharing exact origin (0,0) & SAME facingYaw!
-        //   Cut 3: Jeffry (att) = B1#112 (80f thrower) + Wolf (def) = B1#113 (80f victim) — proved by 1993 arcade screenshot!
-        //   Cut 4: Sarah  (att) = B1#237 (57f thrower) + Lau  (def) = B1#238 (37f victim — Neck Breaker!)
-        //   Cut 5: Kage   (att) = B2#92  (46f thrower) + Sarah(def) = B2#93  (46f victim — Hagakure toss!)
-        if (ev0.bank === 1 && ev0.id === 113) {
-          att.x = 0; att.z = 0; def.x = 0; def.z = 0;
-          def.facingYaw = att.facingYaw;
-          att.directRomMotion = { bank: 1, id: 112, frameFloat: age0, loop: false, useRomY: true };
-          def.directRomMotion = { bank: 1, id: 113, frameFloat: age0, loop: false, useRomY: true };
-        } else if (ev0.bank === 1 && ev0.id === 238) {
-          att.x = 0; att.z = 0; def.x = 0; def.z = 0;
-          def.facingYaw = att.facingYaw;
-          att.directRomMotion = { bank: 1, id: 237, frameFloat: age0, loop: false, useRomY: true };
-          def.directRomMotion = { bank: 1, id: 238, frameFloat: age0, loop: false, useRomY: true };
-        } else if (ev0.bank === 2 && ev0.id === 78) {
-          att.x = 0; att.z = 0; def.x = 0; def.z = 0;
-          def.facingYaw = att.facingYaw;
-          att.directRomMotion = { bank: 2, id: 92, frameFloat: age0, loop: false, useRomY: true };
-          def.directRomMotion = { bank: 2, id: 93, frameFloat: age0, loop: false, useRomY: true };
-        } else {
-          // Close attacker slightly into real strike contact distance (~0.92m) so hits visibly connect!
-          att.x += attDir * 0.24;
-          att.directRomMotion = {
-            bank: ev0.bank,
-            id: ev0.id,
-            frameFloat: age0,
-            loop: false,
-            useRomY: true,
-          };
-          if (age0 >= 7) {
-            const r60 = Math.floor((age0 - 7) * 2);
-            def.state = cutIdx === 1 ? 'hitstun' : 'knockdown';
-            def.stateFrame = r60;
-            def.x += attDir * Math.min(cutIdx === 1 ? 0.32 : 0.72, (1 - Math.exp(-r60 / 10)) * 0.72);
+      for (let i = 0; i < cutEvs0.length; i++) {
+        const ev = cutEvs0[i];
+        const age30 = Math.max(0, f30 - ev.frame30);
+
+        // Paired throw (flags === 0x000F)
+        if (ev.flags === 0x000f && OPENING_THROW_META[ev.vid]) {
+          const tm = OPENING_THROW_META[ev.vid];
+          this.emitOnce(
+            `thr:${ev.frame30}`,
+            { kind: 'throw', fighterId: cut.p1Id, voiceRow: tm.voiceRow },
+            sfxEvents
+          );
+          if (age30 >= tm.slam30) {
+            this.emitOnce(
+              `slam:${ev.frame30}`,
+              { kind: 'throwSlam', fighterId: cut.p2Id },
+              sfxEvents
+            );
+          }
+          continue;
+        }
+
+        const meta = OPENING_STRIKE_META[ev.vid];
+        if (!meta) continue;
+
+        this.emitOnce(
+          `w:${ev.frame30}`,
+          {
+            kind: 'whoosh',
+            fighterId: cut.p1Id,
+            whooshTier: meta.whooshTier,
+            voiceRow: meta.voiceRow,
+          },
+          sfxEvents
+        );
+
+        const nextStart30 = i + 1 < cutEvs0.length ? cutEvs0[i + 1].frame30 : ev.frame30 + meta.dur30;
+        const activeSpan = Math.max(1, Math.min(meta.dur30, nextStart30 - ev.frame30));
+        const prog = Math.min(1, age30 / activeSpan);
+        accP1Advance += meta.advanceM * prog;
+
+        if (meta.hit30 > 0 && age30 >= meta.hit30) {
+          const hitAt30 = ev.frame30 + meta.hit30;
+          latestHitEvent = { ev, meta, hitAt30 };
+          this.emitOnce(
+            `hit:${ev.frame30}`,
+            {
+              kind: meta.knockdown || meta.dmg >= 30 ? 'hitHeavy' : 'hitLight',
+              fighterId: cut.p1Id,
+              damage: meta.dmg,
+              isKick: meta.isKick,
+              hitSfxIdx: meta.hitSfxIdx,
+            },
+            sfxEvents
+          );
+          if (!meta.knockdown) {
+            const sinceHit = Math.min(10, f30 - hitAt30);
+            accP2KnockX += meta.knockbackVx * Math.min(1, sinceHit / 4);
           }
         }
+      }
+
+      const ev0 = cutEvs0.length > 0 ? cutEvs0[cutEvs0.length - 1] : null;
+      const ev1 = cutEvs1.length > 0 ? cutEvs1[cutEvs1.length - 1] : null;
+
+      if (ev0 && ev0.flags === 0x000f && OPENING_THROW_META[ev0.vid]) {
+        // Exact synchronized ROM paired throw at shared origin (0, 0) & shared facingYaw (+PI/2)
+        const tm = OPENING_THROW_META[ev0.vid];
+        const age30 = Math.max(0, f30 - ev0.frame30);
+        p1.x = 0;
+        p1.z = 0;
+        p2.x = 0;
+        p2.z = 0;
+        p2.facingYaw = p1.facingYaw;
+        p1.directRomMotion = { bank: tm.atkBank, id: tm.atkId, frameFloat: Math.min(tm.total30 - 1, age30), loop: false, useRomY: true };
+        p2.directRomMotion = { bank: tm.defBank, id: tm.defId, frameFloat: Math.min(tm.total30 - 1, age30), loop: false, useRomY: true };
       } else {
-        att.state = 'idle';
-        att.stateFrame = Math.floor((f30 - cut.start30) * 2);
+        // Aim Actor 0 toward Actor 1 (important for Cut 6 where Lau is at Z=+0.50!)
+        const dx0 = cut.p2Start[0] - cut.p1Start[0];
+        const dz0 = cut.p2Start[1] - cut.p1Start[1];
+        const d0 = Math.max(0.001, Math.hypot(dx0, dz0));
+        const ux = dx0 / d0;
+        const uz = dz0 / d0;
+        if (Math.abs(dz0) > 0.05) {
+          p1.facingYaw = Math.atan2(dx0, dz0);
+          p2.facingYaw = Math.atan2(-dx0, -dz0);
+        }
+
+        p1.x = cut.p1Start[0] + ux * accP1Advance;
+        p1.z = cut.p1Start[1] + uz * accP1Advance;
+
+        if (ev0) {
+          const age0 = Math.max(0, f30 - ev0.frame30);
+          const meta0 = OPENING_STRIKE_META[ev0.vid];
+          if (!meta0 || age0 < meta0.dur30) {
+            p1.directRomMotion = { bank: ev0.bank, id: ev0.id, frameFloat: age0, loop: false, useRomY: true };
+          } else {
+            p1.state = 'idle';
+            p1.stateFrame = Math.floor((age0 - meta0.dur30) * 2);
+          }
+        } else {
+          p1.state = 'idle';
+          p1.stateFrame = Math.floor((f30 - cut.start30) * 2);
+        }
+
+        // Apply Defender reaction from latest connected strike using exact V60 gravity (-9.80001 m/s²)
+        if (latestHitEvent) {
+          const { ev: hEv, meta: hMeta, hitAt30 } = latestHitEvent;
+          const ageSec = Math.max(0, (f30 - hitAt30) / 30);
+          const age60 = Math.floor((f30 - hitAt30) * 2);
+
+          if (hMeta.knockdown) {
+            const flightSec = (2 * hMeta.launchVy) / V60_GRAVITY;
+            const airT = Math.min(ageSec, flightSec);
+            const yAir = Math.max(0, hMeta.launchVy * airT - 0.5 * V60_GRAVITY * airT * airT);
+            const slideT = ageSec <= flightSec ? ageSec : flightSec + (1 - Math.exp(-(ageSec - flightSec) * 4.5)) * 0.35;
+            p2.x = cut.p2Start[0] + ux * (accP2KnockX + hMeta.knockbackVx * slideT);
+            p2.z = cut.p2Start[1] + uz * (accP2KnockX + hMeta.knockbackVx * slideT);
+            p2.y = yAir;
+            if (ageSec < flightSec) {
+              p2.state = 'juggle';
+              p2.stateFrame = age60;
+              p2.vy = hMeta.launchVy - V60_GRAVITY * ageSec;
+            } else {
+              const land60 = Math.floor((ageSec - flightSec) * 60);
+              p2.state = 'knockdown';
+              p2.airLandBounce = true;
+              p2.stateFrame = land60;
+              this.emitOnce(
+                `mat:${hEv.frame30}`,
+                { kind: 'matLand', fighterId: cut.p2Id },
+                sfxEvents
+              );
+            }
+          } else {
+            p2.x = cut.p2Start[0] + ux * accP2KnockX;
+            p2.z = cut.p2Start[1] + uz * accP2KnockX;
+            if (age60 < 24) {
+              p2.state = 'hitstun';
+              p2.stateFrame = age60;
+            } else {
+              p2.state = 'idle';
+              p2.stateFrame = age60 - 24;
+            }
+          }
+        } else if (ev1) {
+          // Defender executes its own ROM choreo clip before being hit
+          const age1 = Math.max(0, f30 - ev1.frame30);
+          const meta1 = OPENING_STRIKE_META[ev1.vid];
+          this.emitOnce(
+            `w1:${ev1.frame30}`,
+            { kind: 'whoosh', fighterId: cut.p2Id, whooshTier: meta1?.whooshTier ?? 'light' },
+            sfxEvents
+          );
+          if (!meta1 || age1 < meta1.dur30) {
+            p2.directRomMotion = { bank: ev1.bank, id: ev1.id, frameFloat: age1, loop: false, useRomY: true };
+          } else {
+            p2.state = 'idle';
+            p2.stateFrame = Math.floor((age1 - meta1.dur30) * 2);
+          }
+        } else {
+          p2.state = 'idle';
+          p2.stateFrame = Math.floor((f30 - cut.start30) * 2);
+        }
       }
 
-      if (ev1 && !def.directRomMotion && (!ev0 || f30 - ev0.frame30 < 7)) {
-        def.directRomMotion = {
-          bank: ev1.bank,
-          id: ev1.id,
-          frameFloat: Math.max(0, f30 - ev1.frame30),
-          loop: false,
-          useRomY: true,
-        };
-      } else if (!def.directRomMotion && def.state === 'idle') {
-        def.state = 'idle';
-        def.stateFrame = Math.floor((f30 - cut.start30) * 2);
-      }
-
-      // Standard neutral Model 1 side-broadcast camera cutting strictly on the 8 ROM cues (0x12450)
-      const midX = (cut.p1Start[0] + cut.p2Start[0]) * 0.5;
-      const midZ = (cut.p1Start[1] + cut.p2Start[1]) * 0.5;
-      const showTitle = cutIdx === 6 && f30 >= 681;
-      const camPos: [number, number, number] = [midX, 1.05, midZ + 3.45];
-      const camLook: [number, number, number] = [midX, 1.05, midZ];
+      // Exact V60 FD2460+0x48 (frame 682) VIRTUA FIGHTER title overlay reveal!
+      const showTitle = cutIdx === 6 && f30 >= 682;
 
       return {
         act: 'v60_opening',
@@ -373,11 +671,12 @@ export class Vf1AttractDemoDirector {
           : null,
         pairPoses: { p1, p2 },
         camera: {
-          pos: camPos,
-          look: camLook,
+          pos: cam.pos,
+          look: cam.look,
+          fov: cam.fov,
           hardCut: camHardCut,
         },
-        sfxEvents: [],
+        sfxEvents,
         ui: {
           showTitle,
           profileName: '',

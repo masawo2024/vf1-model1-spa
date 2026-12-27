@@ -133,6 +133,8 @@ class Vf1ViewerApp {
   private playBgmEnabled = true;
   private audioUserMuted = false;
   private isPaused = false;
+  private connectedGamepadCount = 0;
+  private connectedGamepadLabel = '';
   private selectedBgmSlot = 4; // Stage 8: Akira (Dawn) — matches default 'akira' stage!
   private showTouchPad = false;
   private vpadEditMode = false;
@@ -829,7 +831,7 @@ class Vf1ViewerApp {
           </div>
 
           <div class="hud-top-right">
-            <div class="hud-build-ts" id="hud-build-ts">v123 · ${__VF1_BUILD_TIME__}</div>
+            <div class="hud-build-ts" id="hud-build-ts">v124 · ${__VF1_BUILD_TIME__}</div>
             <div class="hud-fps" id="hud-fps">-- FPS</div>
             <div id="hud-framems">CPU render: -- ms</div>
             <div id="hud-tris">Tris: -- | Calls: --</div>
@@ -1210,13 +1212,28 @@ class Vf1ViewerApp {
     });
     document.getElementById('btn-hud-pause')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      this.isPaused = !this.isPaused;
-      const pBtn = document.getElementById('btn-hud-pause');
-      if (pBtn) {
-        pBtn.textContent = this.isPaused ? '▶' : '⏸';
-        pBtn.classList.toggle('paused', this.isPaused);
-        pBtn.title = this.isPaused ? '再開' : '一時停止';
+      this.togglePauseState();
+    });
+    this.input.onPauseShortcut(() => {
+      if (!this.isPlayMode || this.attractDemo.active) return;
+      if (this.combat.phase === 'match_end') return; // rematchShortcut handles match_end
+      this.togglePauseState();
+    });
+    this.input.onGamepadAnyPress(() => {
+      if (!this.audioUserMuted) {
+        void this.audio.unlock().then((ok) => {
+          if (ok) this.startPlayBgmIfReady();
+          this.updateAudioPillUi();
+        });
       }
+      if (this.attractDemo.active) {
+        this.stopAttractDemo();
+      }
+    });
+    this.input.onGamepadChange((count, label) => {
+      this.connectedGamepadCount = count;
+      this.connectedGamepadLabel = label;
+      this.updatePlayBottomHint();
     });
     this.el<HTMLInputElement>('chk-touch-pad').addEventListener('change', (e) => {
       this.showTouchPad = (e.target as HTMLInputElement).checked;
@@ -1331,6 +1348,9 @@ class Vf1ViewerApp {
     // Fixed 60 Hz VF1 combat simulation tick driven by Model1Viewer
     this.viewer.onCombatStep(() => {
       if (!this.isPlayMode) return null;
+
+      // Always poll connected Xbox / Android / iOS gamepads for system buttons (Start=Pause/Rematch, Any=Exit Demo/Audio Unlock)
+      this.input.pollGamepadSystem();
 
       // === 1993 VF1 OPENING ATTRACT DEMO MODE ===
       if (this.attractDemo.active) {
@@ -1994,16 +2014,13 @@ class Vf1ViewerApp {
     this.el('btn-attract-demo').textContent = '■ オープニングデモ終了';
     this.el('sidebar').classList.remove('open');
 
-    // Sync Opening Demo BGM (note: slot=1 was confirmed to be Fighter Select in ROM;
-    // play slot=6/19/20 if present, otherwise keep stage BGM selectable in Sound panel!)
+    // Exact V60 0xFE0969 Opening Demo BGM command (#AE1013 -> Slot #19 Advertize / Opening)!
     if (this.playBgmEnabled) {
       const ctx = this.audio.getContext();
       if (ctx && ctx.state === 'running') {
         const attractTrack =
           this.bgm.tracks.find((t) => t.slotId === 19) ??
-          this.bgm.tracks.find((t) => t.slotId === 20) ??
           this.bgm.tracks.find((t) => t.slotId === 6) ??
-          this.bgm.tracks.find((t) => t.slotId === 1) ??
           this.bgm.tracks[0];
         if (attractTrack) {
           this.bgm.playTrack(attractTrack.slotId, ctx);
@@ -2114,13 +2131,31 @@ class Vf1ViewerApp {
     this.updateAudioPillUi();
   }
 
+  private togglePauseState(): void {
+    this.isPaused = !this.isPaused;
+    const pBtn = document.getElementById('btn-hud-pause');
+    if (pBtn) {
+      pBtn.textContent = this.isPaused ? '▶' : '⏸';
+      pBtn.classList.toggle('paused', this.isPaused);
+      pBtn.title = this.isPaused ? '再開' : '一時停止';
+    }
+  }
+
   private updatePlayBottomHint(): void {
     const bar = this.el('hud-bottom');
-    if (this.showTouchPad) {
+    if (this.showTouchPad && this.connectedGamepadCount === 0) {
       bar.style.display = 'none';
       return;
     }
     bar.style.display = 'flex';
+    if (this.connectedGamepadCount > 0) {
+      const padTag =
+        this.connectedGamepadCount >= 2
+          ? `🎮 ${this.connectedGamepadLabel} x${this.connectedGamepadCount}`
+          : `🎮 ${this.connectedGamepadLabel}`;
+      bar.textContent = `${padTag} · Stick/D-Pad: 移動 · X: P · Y/B: K · A/LB: G · RB: 投げ(P+G) · RT: P+K · LT: K+G · Start: ポーズ`;
+      return;
+    }
     bar.textContent =
       this.cpuDifficulty === 'human'
         ? '1P: WASD + J(P)/K(K)/L(G) · 投げ: J+L / U · 2P: Arrows + N/M/, · 投げ: N+, / .'

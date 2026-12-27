@@ -1034,8 +1034,8 @@ export function getFighterComboNext(
 
   if (curMove === 'p3') {
     if (press === 'k') {
-      if (key === 'sarah' && dir.up) {
-        // Authentic 1993 VF1 Sarah Combo Somersault (P-P-P-↖+K / P-P-P-↑+K)!
+      if (key === 'sarah' && (dir.up || dir.back)) {
+        // Authentic 1993 VF1 Sarah Combo Somersault (V60 B2#262 slot[0xD] P-P-P-←+K / P-P-P-↖+K)!
         return 'somersault';
       }
       if (key === 'pai' || key === 'lau' || key === 'sarah' || key === 'dural') {
@@ -1181,7 +1181,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     pk: [30, 7, 11, 0],
     ppk: [28, 7, 11, 0],
     pppk: [37, 8, 14, 0],    // B2#525 sweeps wide at f9..12 (18..24@60Hz)!
-    pppkLow: [38, 8, 15, 0], // B2#131 V60 chain (0x0175) full-body 360° low spin sweep peaks f9..14!
+    pppkLow: [38, 10, 14, 0], // B2#131 V60 chain (v373) exact ROM Pai P-P-P-↓+K low sweep!
     bp: [20, 4, 9, 0],       // B1#4 燕青裏掌
     bk: [30, 6, 11, 0],      // B1#198 高蹴腿
     dfP: [24, 5, 11, 0],     // B2#317 燕青崩拳
@@ -1203,7 +1203,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     pk: [30, 7, 11, 0],
     ppk: [30, 7, 11, 0],
     pppk: [38, 9, 15, 0],    // B2#98 peaks f11..13!
-    pppkLow: [35, 9, 14, 0], // B1#9 deep crouching 411° sweep!
+    pppkLow: [38, 10, 14, 0], // B2#131 V60 chain (v373) exact ROM Lau P-P-P-↓+K low sweep!
     bp: [25, 6, 11, 0],      // B2#229 斜上掌
     bk: [36, 10, 15, 0],     // B2#582 虎燕旋風脚 (peaks f12!)
     dfP: [25, 5, 10, 0],     // B2#230 虎砲
@@ -1233,7 +1233,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     sigPK: [28, 6, 11, 0],   // B2#411 ライトニングキック
     sigKG: [27, 8, 13, 0],   // B2#70 スピンサイドキック (peaks f10!)
     k: [24, 7, 10, 9],
-    fk: [25, 7, 11, 0],
+    fk: [35, 8, 11, 0],      // B2#213 23C[R17] Jacky Rising Knee (dur30=35, hit=8..9, kbIdx=1)!
     kk: [32, 9, 14, 0],
     pounce: [43, 19, 20, 0],   // B2#228 V60 ROM (dur30=43, hit=19..20)
     somersault: [30, 4, 12, 0],
@@ -1256,7 +1256,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     sigPK: [24, 7, 10, 0],   // B2#373 k=13 ハイステップキック (hit30=7..8, AL y=1.42m, HIGH, dmg=24)
     sigKG: [27, 10, 13, 0],  // B2#529 Cmd[36] スピンサイドキック (hit30=10..11, MID, dmg=24)
     k: [24, 6, 9, 8],
-    fk: [27, 7, 10, 8],      // B2#371 k=104 サイドキック / ミドル (hit30=7..8, AR y=1.08m, MID, dmg=10)
+    fk: [35, 8, 11, 8],      // B2#215 23C[R17] Sarah Rising Knee (dur30=35, hit=8..9, kbIdx=1)!
     kk: [21, 2, 11, 0],      // B2#632 peaks early f2..8!
     pounce: [43, 19, 20, 0],   // B2#228 V60 ROM (dur30=43, hit=19..20)
     somersault: [30, 4, 12, 0],
@@ -1332,7 +1332,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     sigPK: [30, 8, 16, 0],   // B2#4 クローム鉄山靠 (shoulder lunge!)
     sigKG: [27, 8, 13, 0],   // B2#70 クロームスピンキック
     k: [25, 7, 11, 0],
-    fk: [25, 7, 11, 0],
+    fk: [35, 8, 11, 0],      // B2#213 23C[R17] Jacky Rising Knee (dur30=35, hit=8..9, kbIdx=1)!
     lowDown: [25, 9, 13, 0],
     pounce: [65, 25, 26, 0],   // B2#197 V60 ROM (dur30=65, hit=25..26)
     somersault: [30, 4, 12, 0],

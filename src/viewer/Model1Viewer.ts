@@ -43,6 +43,7 @@ export interface PlayCameraFrame {
   customCamera?: {
     pos: [number, number, number];
     look: [number, number, number];
+    fov?: number;
     hardCut?: boolean;
   } | null;
 }
@@ -950,17 +951,26 @@ export class Model1Viewer {
           if (customCamera) {
             this.camDesiredPos.set(customCamera.pos[0], customCamera.pos[1], customCamera.pos[2]);
             this.camDesiredLook.set(customCamera.look[0], customCamera.look[1], customCamera.look[2]);
+            const targetFov = customCamera.fov ?? 42;
+            if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+              this.camera.fov = targetFov;
+              this.camera.updateProjectionMatrix();
+            }
             if (customCamera.hardCut) {
               this.camCurrentPos.copy(this.camDesiredPos);
               this.camCurrentLook.copy(this.camDesiredLook);
             } else {
-              const lr = 1 - Math.exp(-8.5 * dtSec);
-              this.camCurrentPos.lerp(this.camDesiredPos, lr);
-              this.camCurrentLook.lerp(this.camDesiredLook, lr);
+              // Exact V60 30Hz interpolated camera positions arrive every tick — follow tightly with zero lag!
+              this.camCurrentPos.copy(this.camDesiredPos);
+              this.camCurrentLook.copy(this.camDesiredLook);
             }
             this.camera.position.copy(this.camCurrentPos);
             this.camera.lookAt(this.camCurrentLook);
           } else {
+            if (Math.abs(this.camera.fov - 42) > 0.05) {
+              this.camera.fov = 42;
+              this.camera.updateProjectionMatrix();
+            }
             this.updatePlayCamera(
               p1,
               p2,
