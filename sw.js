@@ -1,5 +1,5 @@
-// Minimal installable PWA Service Worker (network-first so updates like v101 appear immediately!)
-const CACHE_NAME = 'vf1-model1-shell-v101';
+// Minimal installable PWA Service Worker (network-first so updates like v102 appear immediately!)
+const CACHE_NAME = 'vf1-model1-shell-v102';
 self.addEventListener('install', () => {
   self.skipWaiting();
 });
