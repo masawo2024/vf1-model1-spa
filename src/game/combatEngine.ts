@@ -287,6 +287,85 @@ function getRomWalkSpeeds(fighterId: string): [number, number] {
   const key = base.startsWith('akira') ? 'akira' : base;
   return V60_WALK_SPEEDS[key] ?? V60_WALK_SPEEDS.akira;
 }
+// Exact V60 0xFD2E8F -> 66[R13] per-fighter body mass (kg) used by 0xFED104..0xFED20E Coulomb friction
+const V60_FIGHTER_WEIGHT_KG: Record<string, number> = {
+  pai: 50,
+  sarah: 55,
+  lau: 65,
+  kage: 65,
+  jacky: 70,
+  akira: 75,
+  wolf: 95,
+  dural: 100,
+  jeffry: 110,
+};
+// V60 0xFED104..0xFED146: decel_30Hz = 1.0 * (9.80001/900) * weight * (1/60) m/frame30
+// Converted to m/s²: 9.80001 * weight / 60 = 0.1633335 * weight (m/s²), applied linearly per 60Hz tick!
+const V60_FRICTION_DECEL_PER_KG = (9.80001 / 60) * DT;
+
+function getV60FighterWeight(fighterId: string): number {
+  const base = fighterId.replace(/-2p$/, '');
+  const key = base.startsWith('akira') ? 'akira' : base;
+  return V60_FIGHTER_WEIGHT_KG[key] ?? 75;
+}
+
+/**
+ * Exact 1:1 port of NEC V60 0xFED190..0xFED20E linear Coulomb ground deceleration:
+ * speed = hypot(vx, vz); if (speed <= decelStep) vx = vz = 0; else scale by (1 - decelStep/speed).
+ */
+function applyV60GroundFriction(f: FighterState): void {
+  const speed = Math.hypot(f.vx, f.vz);
+  if (speed <= 1e-6) {
+    f.vx = 0;
+    f.vz = 0;
+    return;
+  }
+  const decelStep = getV60FighterWeight(f.fighterId) * V60_FRICTION_DECEL_PER_KG;
+  if (speed <= decelStep) {
+    f.vx = 0;
+    f.vz = 0;
+  } else {
+    const scale = 1 - decelStep / speed;
+    f.vx *= scale;
+    f.vz *= scale;
+  }
+}
+
+/**
+ * Exact V60 0xFE9D1B..0xFE9E68 Jump Kick tables per fighter:
+ * - short   = 0xC0[R17] (short-hop K)
+ * - high    = 0x98[R17] (high-jump neutral/close K)
+ * - highFwd = 0x24C[R17] (high-jump forward K at dist >= 3.0m, #40400000)
+ */
+const V60_JUMP_KICK_SPEC: Record<
+  string,
+  {
+    shortDmg: number;
+    shortDur30: number;
+    highDmg: number;
+    highFwdDmg: number;
+    highFwdDur30: number;
+    highFwdEndsGrounded: boolean;
+    hasHighFwd: boolean;
+  }
+> = {
+  akira:  { shortDmg: 18, shortDur30: 18, highDmg: 30, highFwdDmg: 40, highFwdDur30: 35, highFwdEndsGrounded: false, hasHighFwd: true },
+  pai:    { shortDmg: 14, shortDur30: 18, highDmg: 30, highFwdDmg: 30, highFwdDur30: 41, highFwdEndsGrounded: false, hasHighFwd: true },
+  lau:    { shortDmg: 18, shortDur30: 25, highDmg: 30, highFwdDmg: 40, highFwdDur30: 35, highFwdEndsGrounded: false, hasHighFwd: true },
+  wolf:   { shortDmg: 22, shortDur30: 18, highDmg: 36, highFwdDmg: 50, highFwdDur30: 30, highFwdEndsGrounded: true,  hasHighFwd: true },
+  jeffry: { shortDmg: 22, shortDur30: 18, highDmg: 36, highFwdDmg: 50, highFwdDur30: 30, highFwdEndsGrounded: true,  hasHighFwd: true },
+  kage:   { shortDmg: 14, shortDur30: 18, highDmg: 30, highFwdDmg: 30, highFwdDur30: 57, highFwdEndsGrounded: false, hasHighFwd: true },
+  sarah:  { shortDmg: 14, shortDur30: 18, highDmg: 30, highFwdDmg: 40, highFwdDur30: 30, highFwdEndsGrounded: false, hasHighFwd: true },
+  jacky:  { shortDmg: 18, shortDur30: 18, highDmg: 30, highFwdDmg: 40, highFwdDur30: 35, highFwdEndsGrounded: false, hasHighFwd: true },
+  dural:  { shortDmg: 18, shortDur30: 18, highDmg: 30, highFwdDmg: 30, highFwdDur30: 35, highFwdEndsGrounded: false, hasHighFwd: false },
+};
+
+function getV60JumpKickSpec(fighterId: string) {
+  const base = fighterId.replace(/-2p$/, '');
+  const key = base.startsWith('akira') ? 'akira' : base;
+  return V60_JUMP_KICK_SPEC[key] ?? V60_JUMP_KICK_SPEC.akira;
+}
+
 // Authentic 1993 VF1 chest-to-chest body pushbox separation (meters)
 // V60 fec068 (epr-16080/16081): #3F19999A = 0.60m pushbox separation diameter
 const MIN_SEPARATION = 0.60;
@@ -988,8 +1067,23 @@ export class Vf1CombatEngine {
           return;
         }
         if (inp.kPressed) {
+          // V60 0xFE9D1B..0xFE9E68 exact jump-kick dispatch:
+          // - Short hop (jumpDur60 < 36) -> 0xC0[R17] ('short')
+          // - High jump forward + dist >= 3.0m (#40400000) + 0x24C[R17] != 0 -> ('highFwd')
+          // - High jump neutral/close -> 0x98[R17] ('high')
+          const jkSpec = getV60JumpKickSpec(f.fighterId);
+          const fwdVel = f.vx * fwdX + f.vz * fwdZ;
+          const oppDist = Math.hypot(opp.x - f.x, opp.z - f.z);
+          if (f.jumpDur60 < 36) {
+            f.jumpAttackKind = 'short';
+          } else if (fwdVel > 0.5 && oppDist >= 3.0 && jkSpec.hasHighFwd) {
+            f.jumpAttackKind = 'highFwd';
+          } else {
+            f.jumpAttackKind = 'high';
+          }
           this.startAttack(f, 'jk');
         } else if (inp.pPressed) {
+          f.jumpAttackKind = f.jumpDur60 < 36 ? 'short' : 'high';
           this.startAttack(f, 'jp');
         }
       } else if (f.state === 'attack' && f.moveId) {
@@ -1021,11 +1115,7 @@ export class Vf1CombatEngine {
         ? f.pounceGravity
         : VF1_GRAVITY;
       f.vy += activeGrav * DT;
-      // Authentic VF1 airborne horizontal momentum (previously 0.968 threw away 62% of knockback in mid-air!)
-      if (f.state === 'juggle') {
-        f.vx *= 0.988;
-        f.vz *= 0.988;
-      }
+      // V60 0xFED188 (test1 #3, -36[R25]; bne FED213): ZERO horizontal air drag while airborne!
       f.x += f.vx * DT;
       f.y += f.vy * DT;
       f.z += f.vz * DT;
@@ -1071,8 +1161,15 @@ export class Vf1CombatEngine {
           f.vx = 0;
           f.vz = 0;
         } else {
-          f.state = 'idle';
+          const landedHighFwdGrounded =
+            f.state === 'attack' &&
+            f.moveId === 'jk' &&
+            f.jumpAttackKind === 'highFwd' &&
+            getV60JumpKickSpec(f.fighterId).highFwdEndsGrounded;
+          f.state = landedHighFwdGrounded ? 'getup' : 'idle';
+          if (landedHighFwdGrounded) f.getupKind = 'normal';
           f.moveId = null;
+          f.jumpAttackKind = undefined;
           f.stateFrame = 0;
           f.vx = 0;
           f.vz = 0;
@@ -1085,8 +1182,8 @@ export class Vf1CombatEngine {
     if (f.state === 'hitstun') {
       f.x += f.vx * DT;
       f.z += f.vz * DT;
-      f.vx *= 0.82;
-      f.vz *= 0.82;
+      // V60 0xFED104..0xFED20E exact per-fighter weight Coulomb deceleration
+      applyV60GroundFriction(f);
       f.stunFrames--;
       if (f.stunFrames <= 0) {
         f.state = 'idle';
@@ -1100,9 +1197,8 @@ export class Vf1CombatEngine {
     if (f.state === 'knockdown') {
       f.x += f.vx * DT;
       f.z += f.vz * DT;
-      // 0.82/frame @ 60Hz killed the slide in ~5f (only ~0.27m!). 0.92/frame lets knocked-down fighters slide naturally.
-      f.vx *= 0.92;
-      f.vz *= 0.92;
+      // V60 0xFED104..0xFED20E exact per-fighter weight Coulomb deceleration (Pai 50kg slides farther than Jeffry 110kg!)
+      applyV60GroundFriction(f);
       // Physical vertical mat bounce when hit by a down attack (preserves knockdown state & downHitTaken!)
       if (f.y > 0 || f.vy > 0) {
         f.vy += VF1_GRAVITY * DT;
@@ -1728,19 +1824,15 @@ export class Vf1CombatEngine {
     }
     if (f.y > 0 || f.vy !== 0) {
       f.vy += VF1_GRAVITY * DT;
-      // Authentic VF1 airborne horizontal momentum (previously 0.968 threw away 62% of knockback in mid-air!)
-      if (f.state === 'juggle') {
-        f.vx *= 0.988;
-        f.vz *= 0.988;
-      }
+      // V60 0xFED188: ZERO horizontal air drag while airborne!
       f.x += f.vx * DT;
       f.y += f.vy * DT;
       f.z += f.vz * DT;
       if (f.y <= 0) {
         f.y = 0;
         f.vy = 0;
-        f.vx *= 0.25;
-        f.vz *= 0.25;
+        f.vx *= 0.58;
+        f.vz *= 0.58;
         if (f.hp <= 0) {
           f.state = 'ko';
           f.stateFrame = 0;
@@ -1754,8 +1846,7 @@ export class Vf1CombatEngine {
     } else {
       f.x += f.vx * DT;
       f.z += f.vz * DT;
-      f.vx *= 0.82;
-      f.vz *= 0.82;
+      applyV60GroundFriction(f);
     }
   }
 
@@ -2273,9 +2364,20 @@ export class Vf1CombatEngine {
       romMove && romMove.hitLevel !== 'throw' && romMove.hitLevel !== 'down'
         ? romMove.hitLevel
         : spec.hitLevel;
-    const effBaseDamage = romMove
-      ? Math.max(1, Math.round(romMove.romDamage * (def.maxHp / 160)))
-      : spec.damage;
+    let rawRomDmg: number | null = romMove ? romMove.romDamage : null;
+    if (att.moveId === 'jk') {
+      const jkSpec = getV60JumpKickSpec(att.fighterId);
+      rawRomDmg =
+        att.jumpAttackKind === 'short'
+          ? jkSpec.shortDmg
+          : att.jumpAttackKind === 'highFwd'
+            ? jkSpec.highFwdDmg
+            : jkSpec.highDmg;
+    }
+    const effBaseDamage =
+      rawRomDmg !== null
+        ? Math.max(1, Math.round(rawRomDmg * (def.maxHp / 160)))
+        : spec.damage;
 
     // High attacks whiff cleanly over crouching opponents (classic VF1 ducking!)
     const defCrouching =
@@ -2454,7 +2556,8 @@ export class Vf1CombatEngine {
     if (blocked) {
       def.vx = pushDirX * spec.blockPush;
       def.vz = pushDirZ * spec.blockPush;
-      def.stunFrames = spec.blockstun;
+      // V60 0xFFB806..0xFFB80C: R6 = floor(dmg / 3) + 3 (FFC498=3 @ 30Hz -> *2 @ 60Hz)
+      def.stunFrames = (Math.floor(effBaseDamage / 3) + 3) * 2;
       this.hitstopFrames = 0;
       this.cameraShake = Math.max(this.cameraShake, 0.025);
       this.sparkQueue.push({
@@ -2468,20 +2571,21 @@ export class Vf1CombatEngine {
     }
 
     // === CLEAN HIT! ===
-    // Authentic 1993 VF1 Counter Hit: interrupting an opponent during startup or active frames
-    // (removed invented recovery-window expansion `total60 - 4`!)
+    // Authentic 1993 VF1 Counter Hit (V60 0xFFB842..0xFFB867):
+    // - Counter-Hit (defender attacking, bit 0xD): floor(dmg * 3 / 2) = 1.5x!
+    // - Anti-Air Hit (defender airborne jump, bit 3 && !bit 15): floor(dmg * 3 / 2) = 1.5x!
+    // - Juggle follow-ups (bit 15 set): 1.0x (V60 0xFFB550..0xFFBB96 has ZERO juggle decay!)
     const defCounterEnd =
       def.state === 'attack' && def.moveId
         ? getFighterMoveTiming(def.fighterId, def.moveId).activeEnd60
         : 0;
     const isCounter = def.state === 'attack' && def.moveFrame < defCounterEnd;
-    const isAirJuggle = def.y > 0.12 || def.state === 'juggle';
+    const isAirJuggle = def.state === 'juggle';
+    const isAntiAir = !isAirJuggle && (def.y > 0.12 || def.state === 'jump');
 
     let dmg = effBaseDamage;
-    if (isCounter) dmg = Math.round(dmg * 1.25);
-    if (isAirJuggle) {
-      // VF1 juggle scaling
-      dmg = Math.max(5, Math.round(dmg * Math.pow(0.82, def.juggleCount)));
+    if (isCounter || isAntiAir) {
+      dmg = Math.floor((dmg * 3) / 2);
     }
 
     def.hp = Math.max(0, def.hp - dmg);
@@ -2506,17 +2610,19 @@ export class Vf1CombatEngine {
     }
 
     // Authentic 1993 VF1 flows continuously with ZERO hitstop freeze frames!
+    // V60 0xFFB896..0xFFB8AB: dmg >= 20 (#14) triggers heavy/medium hit impact SFX & shake!
+    const isHeavyImpact = spec.sfxHeavy || isCounter || dmg >= 20;
     this.hitstopFrames = 0;
     this.cameraShake = Math.max(
       this.cameraShake,
-      spec.sfxHeavy || isCounter ? 0.085 : 0.035
+      isHeavyImpact ? 0.085 : 0.035
     );
 
     this.sparkQueue.push({
       x: _limbPos.x,
       y: _limbPos.y,
       z: _limbPos.z,
-      kind: spec.sfxHeavy || isCounter ? 'heavy' : 'hit',
+      kind: isHeavyImpact ? 'heavy' : 'hit',
     });
 
     // K.O. check! (No KO hitstop freeze — authentic ROM VF1 ~1.3-1.9m KO blowback arc!)
@@ -2537,7 +2643,7 @@ export class Vf1CombatEngine {
     }
 
     this.sfxQueue.push({
-      kind: isCounter ? 'hitCounter' : spec.sfxHeavy ? 'hitHeavy' : 'hitLight',
+      kind: isCounter ? 'hitCounter' : isHeavyImpact ? 'hitHeavy' : 'hitLight',
     });
 
     // Apply launch / juggle / sweep / grounded hitstun
@@ -2550,9 +2656,9 @@ export class Vf1CombatEngine {
     const isMidChainSarahFk = att.moveId === 'fk' && att.bufferedChain === 'kk';
     const effLaunchY = isMidChainP3 || isMidChainSarahFk ? 0 : spec.launchY;
     const effKnockback = isMidChainP3 || isMidChainSarahFk ? 1.5 : spec.knockback;
-    const shouldLaunch = effLaunchY > 0 || isAirJuggle;
+    const shouldLaunch = effLaunchY > 0 || isAirJuggle || isAntiAir;
 
-    if (spec.isSweep && !isAirJuggle) {
+    if (spec.isSweep && !isAirJuggle && !isAntiAir) {
       // Grounded low sweep knocks opponent directly into ROM B1#26 standing-to-supine fall on Y=0
       // (ZERO fake airborne float + ZERO phantom mid-air landing bounce!)
       def.state = 'knockdown';
@@ -2578,7 +2684,8 @@ export class Vf1CombatEngine {
     } else {
       def.state = 'hitstun';
       def.stateFrame = 0;
-      def.stunFrames = spec.hitstun + (isCounter ? 4 : 0);
+      // V60 0xFFB952..0xFFB95B: R6 = floor(dmg * 4 / 10) + 2 (FFC49A=2 @ 30Hz -> *2 @ 60Hz)
+      def.stunFrames = (Math.floor((dmg * 4) / 10) + 2) * 2;
       def.hitstunLow = effHitLevel === 'low';
       def.vx = pushDirX * effKnockback;
       def.vz = pushDirZ * effKnockback;

@@ -476,8 +476,8 @@ export const VF1_BANK1_MOTIONS = {
   fk: 8,            // 33f Launching Mid Rising Strike (Forward+K)
   ppk: 5,           // 25f Spinning Roundhouse Finisher (P-P-K)
   ck: 7,            // 25f Crouching Low Sweep (Down+K)
-  jp: 13,           // 20f Aerial Jump Punch
-  jk: 14,           // 15f Aerial Flying Jump Kick
+  jp: 123,          // 40f Aerial Jump Punch (V60 0xB0[R17] vid=124)
+  jk: 12,           // 35f Aerial Flying Jump Kick (V60 0x98[R17] vid=13)
   throwAtk: 36,     // 40f Shoulder Throw Execution (P+G)
   hitHigh: 54,      // 15f High/Mid Hitstun Stagger
   hitLow: 56,       // 20f Low Gut Hitstun
