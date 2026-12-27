@@ -153,6 +153,8 @@ export interface FighterState extends PoseInputState {
   pounceHitFrame60: number;
   /** True when executing V60 278[R17] high-leap pounce (vs 208[R17] short-hop pounce) */
   pounceIsHigh: boolean;
+  /** Per-pounce gravity (0 = use VF1_GRAVITY) so high-leap pounce hits exact arcade apex & landing frame */
+  pounceGravity: number;
   /** V60 639[R19] jump duration flag (0 = short hop, 0x24=36f / Kage 0x2C=44f = high jump) */
   jumpDur60: number;
   /** Remaining 60Hz frames of physical mat-bounce recoil after taking a down attack */
@@ -346,6 +348,7 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     pounceStepZ: 0,
     pounceHitFrame60: 0,
     pounceIsHigh: false,
+    pounceGravity: 0,
     jumpDur60: 0,
     downHitReactFrames: 0,
     postThrowDown: false,
@@ -1010,9 +1013,11 @@ export class Vf1CombatEngine {
         }
       }
 
-      // Apply VF1 floaty gravity + authentic Model 1 airborne horizontal damping during juggle/knockback
-      // (prevents launched fighters from flying 5-6m across the entire 8m ring like a frictionless hockey puck!)
-      f.vy += VF1_GRAVITY * DT;
+      // Apply VF1 floaty gravity (or exact high-leap pounce gravity so apex hits ~2.35m and lands on hitFrame!)
+      const activeGrav = f.state === 'attack' && f.moveId === 'pounce' && f.pounceGravity < 0
+        ? f.pounceGravity
+        : VF1_GRAVITY;
+      f.vy += activeGrav * DT;
       if (f.state === 'juggle') {
         f.vx *= 0.968;
         f.vz *= 0.968;
@@ -1054,6 +1059,7 @@ export class Vf1CombatEngine {
           }
         } else if (f.state === 'attack' && f.moveId === 'pounce') {
           // Keep pounce attack alive through its grounded landing / 2nd hit / recovery frames!
+          f.pounceGravity = 0;
           f.vx = 0;
           f.vz = 0;
         } else {
@@ -1932,15 +1938,20 @@ export class Vf1CombatEngine {
     f.pounceStepX = dx / remainingFrames;
     f.pounceStepZ = dz / remainingFrames;
     if (isHigh) {
-      // High-leap pounce (V60 278[R17]): preserve jump height and solve exact ballistic descent
-      // so the fighter lands squarely at y=0 right on timing.startup60 (NO teleport to y=0!).
+      // High-leap pounce (V60 278[R17]): solve exact parabola peaking at H = max(startY + 0.65, 2.35m)
+      // and landing squarely at y = 0 right on timing.startup60 (so high-leap is unmistakably taller than short-hop!).
       const flightTime = Math.max(DT, remainingFrames * DT);
+      const apexY = Math.max(startY + 0.65, 2.35);
+      const a = Math.sqrt(Math.max(0.01, apexY - startY));
+      const b = Math.sqrt(Math.max(0.01, apexY));
       f.y = startY;
-      f.vy = (0 - startY - 0.5 * VF1_GRAVITY * flightTime * flightTime) / flightTime;
+      f.vy = (2 * a * (a + b)) / flightTime;
+      f.pounceGravity = (-2 * (a + b) * (a + b)) / (flightTime * flightTime);
     } else {
       // Grounded short-hop pounce (V60 208[R17] -> FEE054): drive vertical arc from ROM Bank 2 rY curve.
       f.y = 0;
       f.vy = 0;
+      f.pounceGravity = 0;
     }
     f.vx = 0;
     f.vz = 0;
