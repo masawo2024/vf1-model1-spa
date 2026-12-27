@@ -1082,11 +1082,21 @@ export class Model1Viewer {
       }
     }
 
-    // Compensate for narrower viewport aspect ratios (sidebar open / portrait mobile) so both fighters stay framed
-    const aspectBoost = Math.max(1.0, 1.48 / Math.max(0.65, this.camera.aspect));
-    const camDist = Math.min(9.2, Math.max(4.1, (3.45 + dist * 0.85 + maxY * 0.6) * aspectBoost));
-    // Authentic 1993 Model 1 low-horizon broadcast camera height (matches arcade Stage 1 clouds framing!)
-    const camHeight = 1.32 + maxY * 0.36 + (dist > 3.5 ? 0.20 : 0);
+    // Exact frustum-based zoom-out so both fighters stay cleanly framed on any aspect ratio (including portrait phones!)
+    const safeAspect = Math.max(0.35, this.camera.aspect);
+    const halfFovVRad = (this.camera.fov * Math.PI) / 360;
+    const tanHalfV = Math.tan(halfFovVRad);
+    const tanHalfH = tanHalfV * safeAspect;
+    // Include generous side margin (0.95m per side) for extended limbs, jumps, and knockback
+    const fitHorizDist = (dist * 0.5 + 0.95) / Math.max(0.12, tanHalfH);
+    const fitVertDist = (1.55 + maxY * 0.65) / Math.max(0.18, tanHalfV);
+    const baseArcadeDist = 3.45 + dist * 0.85 + maxY * 0.6;
+    const camDist = Math.min(
+      22.0,
+      Math.max(4.1, Math.max(baseArcadeDist, fitHorizDist, fitVertDist))
+    );
+    // Authentic 1993 Model 1 low-horizon broadcast camera height (slightly elevated when pulled far back)
+    const camHeight = 1.32 + maxY * 0.36 + (dist > 3.5 ? 0.20 : 0) + Math.max(0, camDist - 7.5) * 0.08;
 
     let hardCut = false;
     if (phase === 'replay') {
@@ -1115,7 +1125,13 @@ export class Model1Viewer {
         (loser.state === 'ringout' ? -0.22 * t : clampedMinY < 0 ? clampedMinY * 0.45 : 0);
 
       const angle = this.replayBaseYaw + this.replayOrbitDir * 0.92 * t;
-      const rDist = Math.min(6.4, Math.max(2.85, (2.6 + dist * 0.68) * aspectBoost));
+      const rDist = Math.min(
+        14.0,
+        Math.max(
+          2.85,
+          Math.max(2.6 + dist * 0.68, (dist * 0.5 + 0.8) / Math.max(0.12, tanHalfH))
+        )
+      );
       const rHeight = Math.max(0.55, 0.86 + t * 0.52 + maxY * 0.34);
 
       this.camDesiredLook.set(focusX, focusY, focusZ);
@@ -1182,7 +1198,11 @@ export class Model1Viewer {
       this.camCurrentPos.copy(this.camDesiredPos);
       this.camCurrentLook.copy(this.camDesiredLook);
     } else {
-      const lerpRate = 1 - Math.exp(-(phase === 'replay' ? 6.0 : 7.5) * dtSec);
+      const curDist = this.camCurrentPos.distanceTo(this.camCurrentLook);
+      const wantDist = this.camDesiredPos.distanceTo(this.camDesiredLook);
+      // Track zoom-out faster than zoom-in so fighters never clip off screen edges during fast knockbacks/dashes!
+      const speed = phase === 'replay' ? 6.0 : wantDist > curDist + 0.15 ? 11.5 : 7.5;
+      const lerpRate = 1 - Math.exp(-speed * dtSec);
       this.camCurrentPos.lerp(this.camDesiredPos, lerpRate);
       this.camCurrentLook.lerp(this.camDesiredLook, lerpRate);
     }

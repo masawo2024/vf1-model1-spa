@@ -218,7 +218,8 @@ class Vf1ViewerApp {
                 <button id="btn-play-fullscreen" class="btn" style="flex:1">⛶ Fullscreen</button>
               </div>
               <div class="row" style="margin-top:6px;">
-                <button id="btn-attract-demo" class="btn secondary" style="flex:1">🎬 オープニングデモ (Attract Demo)</button>
+                <button id="btn-attract-demo" class="btn secondary" style="flex:1">🎬 オープニングデモ</button>
+                <button id="btn-app-reload" class="btn secondary" style="flex:0 0 auto" title="アプリを再読み込み（最新版を反映）">↻ リロード</button>
               </div>
 
               <label class="field">
@@ -828,7 +829,7 @@ class Vf1ViewerApp {
           </div>
 
           <div class="hud-top-right">
-            <div class="hud-build-ts" id="hud-build-ts">v98 · ${__VF1_BUILD_TIME__}</div>
+            <div class="hud-build-ts" id="hud-build-ts">v99 · ${__VF1_BUILD_TIME__}</div>
             <div class="hud-fps" id="hud-fps">-- FPS</div>
             <div id="hud-framems">CPU render: -- ms</div>
             <div id="hud-tris">Tris: -- | Calls: --</div>
@@ -960,6 +961,17 @@ class Vf1ViewerApp {
         this.updateAudioPillUi();
       });
       this.enterPlayMode(true);
+    });
+    this.el('btn-app-reload').addEventListener('click', () => {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker
+          .getRegistration()
+          .then((reg) => reg?.update().catch(() => {}))
+          .catch(() => {})
+          .finally(() => window.location.reload());
+      } else {
+        window.location.reload();
+      }
     });
     this.el('btn-hud-rematch').addEventListener('click', () => {
       void this.audio.unlock().then((ok) => {
