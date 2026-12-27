@@ -152,7 +152,7 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
         inertia: 5.0,
       },
     ],
-    handMorphBank1: { rightStart: 598, leftStart: 614, frameCount: 16 },
+    handMorphBank1: { rightStart: 0, leftStart: 32, frameCount: 32 },
     stanceHandOpen: [0.75, 0.75],
   },
   {
@@ -167,15 +167,12 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
       13: { bank: 0, obj: 134 },
     },
     headProp: {
-      // Bank 0 #210 (125p blue/gold Chinese cap) is stored at 0.1x scale in ROM!
-      // Exact vertex-verified oval fit:
-      //   X=8.6 (snug W=0.1789m), Y=12.2 (blue inner ceiling clears skullMaxY=0.2442m),
-      //   Z=12.4 at pos.z=-0.010 (Z=[-0.122..+0.102] covers BOTH forehead +0.079m and rear skull -0.103m)!
+      // Exact V60 ROM 1:1 hat: while attached, faceRig B3#67 already renders Pai's exact 1:1 ROM hat!
+      // B0#210 (0.1x scale in ROM -> exact uniform 10.0x!) is shown ONLY when knocked off (V60 0xFF8888)!
       objectId: 210,
-      pos: [0, 0.179, -0.010],
-      rot: [Math.PI - 0.04, 0, 0],
-      scale: 8.6,
-      scaleVec: [8.6, 12.2, 12.4],
+      pos: [0, 0.180, -0.005],
+      rot: [Math.PI, 0, 0],
+      scale: 10.0,
     },
     hairChains: [
       {
@@ -402,19 +399,28 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     bankIndex: 0,
     baseObjectIndex: 468,
     defaultPaletteId: 'vf1-arcade',
-    description: 'Bank 0 #468–#483 — 2P カラー衣装バリエーション',
+    description: 'Bank 0 #468–#483 + 白鉢巻(B3#202)・赤黒リストバンド — 2P カラー衣装',
     hairChains: [
       {
         attachTo: 'head',
         anchor: [0.016, 0.138, -0.106],
         basePitchX: 0.38,
         baseYawY: 0.24,
-        // 2P Akira shares #465 tail geometry; override 1P white (#ffffff) with 2P ROM accent red (#9c0000 from B0#483)!
+        // Exact V60 72[R13] B3#202 2P Akira headband is WHITE (#ffffff) matching B0#465!
         objectIds: [465, 465, 465],
-        colorOverride: 0x9c0000,
         stiffness: 13,
         damping: 1.75,
         inertia: 5.4,
+      },
+      {
+        attachTo: 'head',
+        anchor: [-0.016, 0.138, -0.106],
+        basePitchX: 0.3,
+        baseYawY: -0.24,
+        objectIds: [465, 465, 465],
+        stiffness: 14,
+        damping: 1.85,
+        inertia: 5.2,
       },
       {
         attachTo: 'pelvis',
@@ -426,6 +432,16 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
         damping: 1.85,
         inertia: 5.2,
       },
+      {
+        attachTo: 'pelvis',
+        anchor: [-0.03, -0.018, 0.116],
+        basePitchX: -0.1,
+        baseYawY: -0.18,
+        objectIds: [466, 467],
+        stiffness: 15,
+        damping: 1.9,
+        inertia: 5.0,
+      },
     ],
     handMorphBank1: { rightStart: 0, leftStart: 32, frameCount: 32 },
     stanceHandOpen: [0.75, 0.75],
@@ -436,7 +452,7 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     bankIndex: 0,
     baseObjectIndex: 365,
     defaultPaletteId: 'vf1-arcade',
-    description: 'Bank 0 #365–#382 — 2P ピンク＆イエロー衣装 + 2P帽子(#368) + 髪飾り房',
+    description: 'Bank 0 #365–#382 — 2P ピンク＆イエロー衣装 + 2P帽子(B3#182 / #368) + 髪飾り房',
     // Bank 0 2P Pai has real 2P hat (#368, 1.0x scale) and bare 2P head (#378, 0.1x scale -> auto 10x in buildMeshHolder!)
     partFallback: {
       3: { bank: 0, obj: 369 },
@@ -454,12 +470,12 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
       15: { bank: 0, obj: 382 },
     },
     headProp: {
-      // Bank 0 #368 is Pai's real 2P-colored Chinese cap stored at full 1.0x scale in ROM!
-      // Matched to 1993 arcade portrait proportion (scale 1.15 -> W=0.207m) & snug forehead hairline!
+      // Exact V60 ROM 1:1 hat: while attached, faceRig B3#182 already renders 2P Pai's exact 1:1 ROM hat!
+      // B0#368 (exact 1.0x scale in ROM!) is shown ONLY when knocked off (V60 0xFF8888)!
       objectId: 368,
-      pos: [0, 0.162, 0.018],
-      rot: [Math.PI - 0.08, 0, 0],
-      scale: 1.15,
+      pos: [0, 0.180, -0.005],
+      rot: [Math.PI, 0, 0],
+      scale: 1.0,
     },
     hairChains: [
       {
@@ -587,7 +603,7 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     bankIndex: 0,
     baseObjectIndex: 334,
     defaultPaletteId: 'vf1-arcade',
-    description: 'Bank 0 #334–#364 — 2P 赤頭巾(#347:#ce0000)・漆黒忍装束 + 着脱額当て(#337) + 黒垂れ(#353–#363)',
+    description: 'Bank 0 #334–#364 + 黒頭巾(B3#125)・漆黒忍装束 + 着脱額当て(#337) + 黒垂れ(#353–#363)',
     // Bank 0 2P Kage has inserted headband (#337) and bare head (#347)!
     partFallback: {
       3: { bank: 0, obj: 338 },
@@ -1221,6 +1237,23 @@ export function buildFighterRig(
   // Decoded Head (+5) already has +X=FACE, +Y=LEFT, +Z=UP = EXACT native Model 1 Head frame!
   attachPart(head, 5, 0, 0, 0, 0, 0, 0);
   const staticHeadHolder = (head.children[head.children.length - 1] as THREE.Group) ?? null;
+  // For kage-2p, re-tint legacy Bank 0 #347 red hood polys (#ce0000) to true 2P black (#191919 from B3#125)
+  // so even if his headband is knocked off and bare staticHead shows, his hood stays authentically BLACK!
+  if (def.id === 'kage-2p' && staticHeadHolder) {
+    staticHeadHolder.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.geometry) {
+        const col = obj.geometry.getAttribute('color') as THREE.BufferAttribute | undefined;
+        if (col) {
+          for (let i = 0; i < col.count; i++) {
+            if (col.getX(i) > 0.65 && col.getY(i) < 0.15 && col.getZ(i) < 0.15) {
+              col.setXYZ(i, 0.10, 0.10, 0.10);
+            }
+          }
+          col.needsUpdate = true;
+        }
+      }
+    });
+  }
   const v60FaceDef = parseV60FaceDef(romSet, catalog, def.id);
   const faceRig = v60FaceDef
     ? createV60FaceRigState(v60FaceDef, staticHeadHolder, head, (bIdx, meta) =>
@@ -1234,7 +1267,9 @@ export function buildFighterRig(
   headHairAnchor.rotation.copy(eHairBasis);
   head.add(headHairAnchor);
 
-  // Attach rigid ROM headwear if defined (e.g. Pai Chan's Bank 0 #210 blue Chinese cap!)
+  // Attach rigid ROM headwear if defined (e.g. Pai Chan's cap #210/#368, Kage's headband #107/#337)
+  // When faceRig is active, Pai's 1:1 ROM hat (B3#67/#182) and Kage's metal headband (B3#55/#125)
+  // are ALREADY built directly into facePart0 — keep headProp hidden until knocked off (V60 0xFF8888)!
   let headProp: HeadPropState | null = null;
   if (def.headProp) {
     const propMeta = catalog.byBank[0]?.[def.headProp.objectId];
@@ -1253,6 +1288,9 @@ export function buildFighterRig(
       );
       const sVec = def.headProp.scaleVec ?? [def.headProp.scale, def.headProp.scale, def.headProp.scale];
       holder.scale.set(sVec[0], sVec[1], sVec[2]);
+      if (faceRig) {
+        holder.visible = false;
+      }
       headHairAnchor.add(holder);
       headProp = {
         mesh: holder,
@@ -1560,7 +1598,7 @@ export function updateRigFacialExpression(
   dtSec: number
 ): void {
   if (!rig.faceRig) return;
-  stepV60FaceRig(rig.faceRig, state, stateFrame, victoryVariant, dtSec);
+  stepV60FaceRig(rig.faceRig, state, stateFrame, victoryVariant, dtSec, !!rig.headProp?.detached);
 }
 
 const _tmpHeadQuat = new THREE.Quaternion();
@@ -1591,7 +1629,8 @@ export function knockOffHeadProp(
   hp.mesh.getWorldQuaternion(_tmpPropQuat);
   hp.mesh.getWorldScale(_tmpPropScale);
 
-  // Detach from headHairAnchor into arena world space cleanly
+  // Detach from headHairAnchor into arena world space cleanly & reveal flying headwear mesh!
+  hp.mesh.visible = true;
   worldContainer.add(hp.mesh);
   hp.mesh.position.copy(hp.worldPos);
   hp.mesh.quaternion.copy(_tmpPropQuat);
@@ -1605,6 +1644,10 @@ export function knockOffHeadProp(
   );
   hp.detached = true;
   hp.settled = false;
+  // V60 0xFF8888: Swap head to bare head immediately upon hat/headband knock-off!
+  if (rig.faceRig) {
+    stepV60FaceRig(rig.faceRig, 'knockdown', 0, 0, 0, true);
+  }
 
   // Hide headband tails attached to the fallen headwear (e.g. Kage's #110-#120 headband tails)
   for (const hl of rig.hairLinks) {
@@ -1624,10 +1667,14 @@ export function resetHeadProp(rig: FighterRig): void {
   hp.mesh.position.copy(hp.restPos);
   hp.mesh.rotation.copy(hp.restRot);
   hp.mesh.scale.copy(hp.restScaleVec);
+  hp.mesh.visible = !rig.faceRig;
   hp.detached = false;
   hp.settled = false;
   hp.worldVel.set(0, 0, 0);
   hp.angVel.set(0, 0, 0);
+  if (rig.faceRig) {
+    stepV60FaceRig(rig.faceRig, 'idle', 0, 0, 0, false);
+  }
 
   for (const hl of rig.hairLinks) {
     if (hl.detachWithHeadProp && hl.linkIndex === 0) {

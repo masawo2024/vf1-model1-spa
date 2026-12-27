@@ -211,10 +211,16 @@ export function createV60FaceRigState(
 ): V60FaceRigState {
   const faceRoot = new THREE.Group();
   faceRoot.name = 'v60-face-rig';
-  faceRoot.visible = false;
+  // V60 0xFF06FF renders the 9-part ROM head (Bank 2/3) CONTINUOUSLY from frame 0!
+  // This ensures exact 2P colors (Kage-2P black hood B3#125, Akira-2P white headband B3#202,
+  // Jacky-2P blonde B3#107, Wolf-2P brown B3#137) and 1:1 Pai 1P/2P hat (B3#67 / B3#182) at all times!
+  faceRoot.visible = true;
+  if (staticHead) {
+    staticHead.visible = false;
+  }
   headJoint.add(faceRoot);
 
-  return {
+  const rig: V60FaceRigState = {
     def,
     staticHead,
     faceRoot,
@@ -227,8 +233,10 @@ export function createV60FaceRigState(
     stepAccum30: 0,
     lastModeKey: '',
     victoryHoldSec: 0,
-    isFaceActive: false,
+    isFaceActive: true,
   };
+  applyAllFaceParts(rig);
+  return rig;
 }
 
 /** Exact V60 0xF8 victory expression trigger (verified from epr-16080.4 + epr-16081.5 R17+0x1D8/0x1DC) */
@@ -298,20 +306,26 @@ export function stepV60FaceRig(
   state: string,
   stateFrame: number,
   victoryVariant: number,
-  dtSec: number
+  dtSec: number,
+  headPropDetached = false
 ): void {
+  // V60 0xFF8888: If Pai's hat or Kage's headband was knocked off, display the bare head (staticHead)!
+  if (headPropDetached) {
+    setFaceActive(rig, false);
+    return;
+  }
+
   // 1. Determine V60 0xF8 / 0xFEB65E / 0xFEACFD expression transitions
   if (state === 'victory') {
     const cue = getVictoryExpressionCue(rig.def.fighterId, victoryVariant);
     const key = `vic:${victoryVariant}`;
     if (rig.lastModeKey !== key && stateFrame < cue.triggerFrame60) {
-      // Entering victory pose before 0xF8 trigger: reset to neutral closed expression
+      // Entering victory pose before 0xF8 trigger: reset to neutral closed expression (variant 0)
       rig.lastModeKey = key;
       rig.exprCmd = 0;
       rig.exprFrame30 = 0;
       rig.victoryHoldSec = 0;
       rig.partFrameIdx.fill(0);
-      setFaceActive(rig, false);
     }
     if (stateFrame >= cue.triggerFrame60 && rig.lastModeKey !== `${key}:fired`) {
       // Fire exact V60 opcode 0xF8 (0xFEDD97): 16E5 = exprId, 16E6 = 0!
@@ -355,7 +369,7 @@ export function stepV60FaceRig(
         rig.exprFrame30 = 0;
         rig.stepAccum30 = 0;
       } else if (baseId === 0) {
-        setFaceActive(rig, false);
+        rig.partFrameIdx.fill(0);
       }
     }
   }
@@ -364,47 +378,38 @@ export function stepV60FaceRig(
   const activeId = rig.exprCmd & 0x7f;
   const done = (rig.exprCmd & 0x80) !== 0;
 
-  if (activeId === 0) {
-    setFaceActive(rig, false);
-    return;
-  }
-
-  const script = rig.def.scripts.get(activeId);
-  if (!script) {
-    rig.exprCmd = 0;
-    setFaceActive(rig, false);
-    return;
-  }
-
-  if (!done) {
-    rig.stepAccum30 += Math.max(0, Math.min(0.1, dtSec));
-    const STEP_30HZ = 1 / 30;
-    // Advance immediately on frame 0 so expression starts without 1-frame delay
-    if (rig.exprFrame30 === 0) {
-      rig.stepAccum30 = Math.max(rig.stepAccum30, STEP_30HZ);
-    }
-    while (rig.stepAccum30 >= STEP_30HZ && (rig.exprCmd & 0x80) === 0) {
-      rig.stepAccum30 -= STEP_30HZ;
-      let nextF = rig.exprFrame30 + 1;
-      if (nextF >= script.length) {
-        rig.exprCmd |= 0x80; // V60 ff06d8: set1 #7, 9[R14]
-        nextF = script.length;
+  if (activeId > 0) {
+    const script = rig.def.scripts.get(activeId);
+    if (!script) {
+      rig.exprCmd = 0;
+      rig.partFrameIdx.fill(0);
+    } else if (!done) {
+      rig.stepAccum30 += Math.max(0, Math.min(0.1, dtSec));
+      const STEP_30HZ = 1 / 30;
+      if (rig.exprFrame30 === 0) {
+        rig.stepAccum30 = Math.max(rig.stepAccum30, STEP_30HZ);
       }
-      rig.exprFrame30 = nextF;
-      const sampleIdx = Math.max(0, Math.min(script.length - 1, nextF - 1));
-      for (const tr of script.tracks) {
-        rig.partFrameIdx[tr.partIdx] = tr.frames[sampleIdx];
+      while (rig.stepAccum30 >= STEP_30HZ && (rig.exprCmd & 0x80) === 0) {
+        rig.stepAccum30 -= STEP_30HZ;
+        let nextF = rig.exprFrame30 + 1;
+        if (nextF >= script.length) {
+          rig.exprCmd |= 0x80; // V60 ff06d8: set1 #7, 9[R14]
+          nextF = script.length;
+        }
+        rig.exprFrame30 = nextF;
+        const sampleIdx = Math.max(0, Math.min(script.length - 1, nextF - 1));
+        for (const tr of script.tracks) {
+          rig.partFrameIdx[tr.partIdx] = tr.frames[sampleIdx];
+        }
       }
+    } else if ((activeId & 1) === 0) {
+      // Even (closing) script completed back to neutral -> hold neutral variant 0 on the 9-part ROM head!
+      rig.exprCmd = 0;
+      rig.partFrameIdx.fill(0);
     }
-  } else if ((activeId & 1) === 0) {
-    // Even (closing) script has completed back to neutral -> cleanly swap back to static Bank 0 head!
-    rig.exprCmd = 0;
-    rig.partFrameIdx.fill(0);
-    setFaceActive(rig, false);
-    return;
   }
 
-  // 3. Render 9-part animated face (V60 0xFF06FF)
+  // 3. Always render the 9-part ROM head (V60 0xFF06FF) so 1P/2P colors & Pai's hat stay 100% authentic!
   setFaceActive(rig, true);
   applyAllFaceParts(rig);
 }

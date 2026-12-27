@@ -63,8 +63,8 @@ export interface PoseInputState {
   pounceIsHigh?: boolean;
   pounceLandedAtFrame?: number;
   pounceHitFrame60?: number;
-  /** V60 0xFE9D1B..0xFE9E68 jump attack variant: short (0xC0), high (0x98), or highFwd (0x24C) */
-  jumpAttackKind?: 'short' | 'high' | 'highFwd';
+  /** V60 0xFE9D1B..0xFEA009 jump attack variant */
+  jumpAttackKind?: 'short' | 'shortBack' | 'highRise' | 'highFwd' | 'highBack' | 'highMid' | 'highLow';
   /** Optional direct Bank 1/2 ROM clip override (used by V60 Attract Demo exact choreography playback!) */
   directRomMotion?: {
     bank: 1 | 2;
@@ -73,8 +73,8 @@ export interface PoseInputState {
     loop?: boolean;
     useRomY?: boolean;
   };
-  /** Ring-Out exit mode: grounded forward slip (B2#590), grounded backward stumble (B1#72), or airborne fall */
-  ringoutKind?: 'fwd' | 'back' | 'air';
+  /** Ring-Out exit mode: grounded slip (B2#590/B1#72), supine overhang drop (B1#83/B1#73), or airborne fall */
+  ringoutKind?: 'fwd' | 'back' | 'downFwd' | 'downBack' | 'air';
   vx: number;
   vy: number;
   vz: number;
@@ -182,8 +182,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
   // V60 Combo Script Chains: P(B2#166) -> P-P(B2#169) / P-K(B1#99)
   akira: {
     idle: { bank: 2, id: 138 },      // k=0   (33f) Akira Bajiquan stance
-    walkFwd: { bank: 2, id: 543 },   // k=72  (13f)
-    walkBack: { bank: 2, id: 544 },  // k=155 (13f)
+    walkFwd: { bank: 2, id: 546 },   // 268[R17] (14f, dZ=+0.550m true forward walk!)
+    walkBack: { bank: 1, id: 182 },  // 154[R17] (10f, dZ=-0.564m true backward walk!)
     p1: { bank: 2, id: 166 },        // k=4   (12f) Akira Jab (P)
     p2: { bank: 2, id: 169 },        // V60 chain (15f) 八門開打 (P-P)
     p3: { bank: 2, id: 168 },        // k=5   (15f) Akira Palm
@@ -238,8 +238,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
   // V60 Combo Script Chains: P(B2#329)->PP(B2#332)->PPP(B2#336)->PPPK(B2#525)/PPP↓K(B2#131), PPK(B2#132), PK(B2#64)
   pai: {
     idle: { bank: 2, id: 128 },      // k=0   (34f) Pai Ensei-ken stance
-    walkFwd: { bank: 2, id: 482 },   // k=72  (11f)
-    walkBack: { bank: 2, id: 483 },  // k=155 (10f)
+    walkFwd: { bank: 2, id: 473 },   // 268[R17] (12f, dZ=+0.547m true forward walk!)
+    walkBack: { bank: 1, id: 182 },  // 154[R17] (10f, dZ=-0.564m true backward walk!)
     p1: { bank: 2, id: 329 },        // k=4   (15f) Pai Jab (P)
     p2: { bank: 2, id: 332 },        // V60 chain (18f) Pai P-P
     p3: { bank: 2, id: 336 },        // V60 chain (15f) Pai P-P-P
@@ -292,8 +292,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
   // V60 Combo Script Chains: P(B2#61)->PP(B2#80)->PPP(B2#81)->PPPK(B2#98)/PPP↓K(B2#131), PPK(B2#391), PK(B2#64)
   lau: {
     idle: { bank: 1, id: 217 },      // k=0   (38f) Lau Koen-ken stance
-    walkFwd: { bank: 1, id: 220 },   // k=72  (14f)
-    walkBack: { bank: 1, id: 221 },  // k=155 (14f)
+    walkFwd: { bank: 2, id: 471 },   // 268[R17] (14f, dZ=+0.550m true forward walk!)
+    walkBack: { bank: 1, id: 182 },  // 154[R17] (10f, dZ=-0.564m true backward walk!)
     p1: { bank: 2, id: 61 },         // k=4   (16f) Lau Jab (P)
     p2: { bank: 2, id: 80 },         // V60 chain (19f) Lau P-P
     p3: { bank: 2, id: 81 },         // V60 chain (20f) Lau Shajousho P-P-P!
@@ -339,8 +339,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
   // V60 Combo Script Chains: P(B2#340)->PP(B2#343)->PPP(B2#164 Heavy Finisher!), PK(B1#99)
   wolf: {
     idle: { bank: 1, id: 211 },      // k=0   (22f) Wolf Pro-Wrestling stance
-    walkFwd: { bank: 1, id: 235 },   // k=72  (16f)
-    walkBack: { bank: 1, id: 236 },  // k=155 (16f)
+    walkFwd: { bank: 2, id: 469 },   // 268[R17] (16f, dZ=+0.454m true forward walk!)
+    walkBack: { bank: 1, id: 182 },  // 154[R17] (10f, dZ=-0.564m true backward walk!)
     p1: { bank: 2, id: 340 },        // k=4   (13f) Wolf Punch (P)
     p2: { bank: 2, id: 343 },        // V60 chain (16f) Wolf P-P
     p3: { bank: 2, id: 164 },        // V60 chain (25f) Wolf P-P-P Heavy Finisher!
@@ -389,8 +389,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
   // V60 Combo Script Chains: P(B2#347)->PP(B2#350)->PPP(B2#418 Heavy Hammer!), PK(B1#99)
   jeffry: {
     idle: { bank: 1, id: 227 },      // k=0   (21f) Jeffry Pankration stance
-    walkFwd: { bank: 1, id: 230 },   // k=72  (16f)
-    walkBack: { bank: 1, id: 231 },  // k=155 (16f)
+    walkFwd: { bank: 2, id: 489 },   // 268[R17] (16f, dZ=+0.473m true forward walk!)
+    walkBack: { bank: 1, id: 229 },  // 124[R17] (16f, dZ=-0.238m true backward walk!)
     p1: { bank: 2, id: 347 },        // k=4   (13f) Jeffry Heavy Jab (P)
     p2: { bank: 2, id: 350 },        // V60 chain (16f) Jeffry P-P
     p3: { bank: 2, id: 418 },        // V60 chain (25f) Jeffry P-P-P Heavy Upper/Hammer!
@@ -439,8 +439,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
   // V60 Combo Script Chains: P(B2#318)->PP(B2#321)->PPP(B2#325)->PPPK(B1#101), PPK(B1#103), PK(B1#99)
   kage: {
     idle: { bank: 1, id: 232 },      // k=0   (32f) Kage Hagakure Ninja stance
-    walkFwd: { bank: 2, id: 490 },   // k=72  (11f)
-    walkBack: { bank: 2, id: 491 },  // k=155 (10f)
+    walkFwd: { bank: 2, id: 490 },   // 120[R17] (11f, dZ=+0.477m true forward walk!)
+    walkBack: { bank: 1, id: 182 },  // 154[R17] (10f, dZ=-0.564m true backward walk!)
     p1: { bank: 2, id: 318 },        // k=4   (11f) Kage Jab (P)
     p2: { bank: 2, id: 321 },        // V60 chain (14f) Kage P-P
     p3: { bank: 2, id: 325 },        // V60 chain (15f) Kage P-P-P
@@ -491,8 +491,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
   // V60 Combo Script Chains: P(B2#307)->PP(B2#261)->PPP(B2#262)->PPPK(B2#266)/PPP↓K(B2#538), PPK(B1#103), PK(B1#95), K-K & →K-K(B2#632)
   sarah: {
     idle: { bank: 1, id: 212 },      // k=0   (40f) Sarah Martial Arts stance
-    walkFwd: { bank: 2, id: 486 },   // k=72  (12f)
-    walkBack: { bank: 2, id: 487 },  // k=155 (12f)
+    walkFwd: { bank: 2, id: 485 },   // 268[R17] (12f, dZ=+0.547m true forward walk!)
+    walkBack: { bank: 1, id: 214 },  // 124[R17] (14f, dZ=-0.391m true backward walk!)
     p1: { bank: 2, id: 307 },        // k=4   (11f) Sarah Jab (P)
     p2: { bank: 2, id: 261 },        // V60 chain (15f) Sarah P-P
     p3: { bank: 2, id: 262 },        // V60 chain (16f) Sarah P-P-P
@@ -534,8 +534,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
   // V60 Combo Script Chains: P(B2#147)->PP(B2#150)->PPP(B2#154) / PP←P(B2#199)->K(B2#64) / PPK(B1#103), PK(B2#274), K-K(B2#225)
   jacky: {
     idle: { bank: 1, id: 212 },      // k=0   (40f) Jacky Jeet Kune Do stance
-    walkFwd: { bank: 1, id: 215 },   // k=72  (14f)
-    walkBack: { bank: 1, id: 216 },  // k=155 (14f)
+    walkFwd: { bank: 2, id: 453 },   // 268[R17] (13f, dZ=+0.547m true forward walk!)
+    walkBack: { bank: 1, id: 214 },  // 124[R17] (14f, dZ=-0.391m true backward walk!)
     p1: { bank: 2, id: 147 },        // k=4   (12f) Jacky Jab (P)
     p2: { bank: 2, id: 150 },        // V60 chain (15f) Jacky P-P
     p3: { bank: 2, id: 154 },        // V60 chain (16f) Jacky P-P-P
@@ -578,8 +578,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
   // V60 Combo Script Chains: P(B1#0)->PP(B1#59)->PPP(B1#60)->PPPK(B1#101), PPK(B1#103), PK(B1#99)
   dural: {
     idle: { bank: 1, id: 18 },       // k=0   (29f) Dural Idle stance
-    walkFwd: { bank: 1, id: 30 },    // k=72  (16f)
-    walkBack: { bank: 1, id: 31 },   // k=155 (16f)
+    walkFwd: { bank: 1, id: 30 },    // 120[R17] (16f, dZ=+0.305m)
+    walkBack: { bank: 1, id: 32 },   // 124[R17] (16f, dZ=-0.238m true backward walk!)
     p1: { bank: 1, id: 0 },          // k=4   (12f) Dural Jab (P)
     p2: { bank: 1, id: 59 },         // V60 chain (16f) Dural P-P
     p3: { bank: 1, id: 60 },         // V60 chain (16f) Dural P-P-P
@@ -694,21 +694,26 @@ function selectRomClip(
         useRomY: true,
       };
 
-    case 'walk_fwd':
+    case 'walk_fwd': {
+      const clip = getMotion(catalog, tbl.walkFwd) ?? b1.get(VF1_BANK1_MOTIONS.walkFwd);
+      // Sync animation stride rate 1:1 with actual movement speed (ROM_WALK_SCALE = 1.28) so feet never slide!
       return {
-        clip: getMotion(catalog, tbl.walkFwd) ?? b1.get(VF1_BANK1_MOTIONS.walkFwd),
-        frameFloat: f.stateFrame * 0.5,
+        clip,
+        frameFloat: f.stateFrame * 0.5 * 1.28,
         loop: true,
         useRomY: true,
       };
+    }
 
-    case 'walk_back':
+    case 'walk_back': {
+      const clip = getMotion(catalog, tbl.walkBack) ?? b1.get(VF1_BANK1_MOTIONS.walkBack);
       return {
-        clip: getMotion(catalog, tbl.walkBack) ?? b1.get(VF1_BANK1_MOTIONS.walkBack),
-        frameFloat: f.stateFrame * 0.5,
+        clip,
+        frameFloat: f.stateFrame * 0.5 * 1.15,
         loop: true,
         useRomY: true,
       };
+    }
 
     case 'dash_fwd': {
       const clip = b1.get(VF1_BANK1_MOTIONS.dashFwd);
@@ -769,7 +774,6 @@ function selectRomClip(
     case 'attack': {
       const moveId = f.moveId ?? 'p1';
       const spec = VF1_MOVES[moveId];
-      const totalSimFrames = Math.max(1, getMoveTotalFrames(spec));
       let clip: DecodedRomMotion | undefined;
 
       if (moveId === 'p1') clip = getMotion(catalog, tbl.p1);
@@ -831,23 +835,37 @@ function selectRomClip(
         }
       }
       else if (moveId === 'jk') {
-        // Exact V60 0xFE9D1B..0xFE9E68 Jump Kick clips (fixed Bank 1 0-indexed vid-1 mapping!):
-        //   short   (0xC0[R17]): Lau B2#587, Pai/Sarah/Kage B2#516, Wolf/Jeffry B2#517, Akira/Jacky/Dural B1#51 (vid=52, 18f)
-        //   highFwd (0x24C[R17]): Akira/Lau/Jacky B2#599, Wolf/Jeffry B2#144, Sarah B2#254, Pai B2#125, Kage B2#121
-        //   high    (0x98[R17]): Kage B2#481 (35f), Wolf/Jeffry B2#520 (35f), Others B1#12 (vid=13, 35f — fixed from B1#13!)
+        // Exact V60 0xFE9D1B..0xFEA009 Jump Kick clips:
+        //   short     (0xC0[R17]):  Lau B2#587, Pai/Sarah/Kage B2#516, Wolf/Jeffry B2#517, Akira/Jacky/Dural B1#51
+        //   shortBack (0x250[R17]): Sarah B2#612, Jacky B2#614, Kage B2#617 (back-jump somersault!)
+        //   highRise  (0x98[R17]):  Kage B2#481, Wolf/Jeffry B2#520, Others B1#12 (vid=13, 35f!)
+        //   highFwd   (0xA4[R17]):  Akira/Lau/Jacky/Kage B2#599, Wolf/Jeffry B2#144, Sarah B2#254, Pai B2#125
+        //   highBack  (0xA8[R17]):  Wolf/Jeffry B2#521, Others B1#15 (30f landing/descending back-kick!)
+        //   highMid   (0x9C[R17]):  B1#13 (20f)
+        //   highLow   (0xA0[R17]):  B1#14 (15f)
         const baseId = normalizeFighterBaseId(f.fighterId);
         if (f.jumpAttackKind === 'short') {
           if (baseId === 'lau') clip = catalog.bank2.get(587);
           else if (baseId === 'pai' || baseId === 'sarah' || baseId === 'kage') clip = catalog.bank2.get(516);
           else if (baseId === 'wolf' || baseId === 'jeffry') clip = catalog.bank2.get(517);
           else clip = b1.get(51);
+        } else if (f.jumpAttackKind === 'shortBack') {
+          if (baseId === 'sarah') clip = catalog.bank2.get(612);
+          else if (baseId === 'jacky') clip = catalog.bank2.get(614);
+          else if (baseId === 'kage') clip = catalog.bank2.get(617);
+          else clip = b1.get(51);
         } else if (f.jumpAttackKind === 'highFwd') {
-          if (baseId === 'akira' || baseId === 'lau' || baseId === 'jacky') clip = catalog.bank2.get(599);
+          if (baseId === 'akira' || baseId === 'lau' || baseId === 'jacky' || baseId === 'kage') clip = catalog.bank2.get(599);
           else if (baseId === 'wolf' || baseId === 'jeffry') clip = catalog.bank2.get(144);
           else if (baseId === 'sarah') clip = catalog.bank2.get(254);
           else if (baseId === 'pai') clip = catalog.bank2.get(125);
-          else if (baseId === 'kage') clip = catalog.bank2.get(121);
           else clip = b1.get(12);
+        } else if (f.jumpAttackKind === 'highBack') {
+          clip = baseId === 'wolf' || baseId === 'jeffry' ? catalog.bank2.get(521) : b1.get(15);
+        } else if (f.jumpAttackKind === 'highMid') {
+          clip = b1.get(13);
+        } else if (f.jumpAttackKind === 'highLow') {
+          clip = b1.get(14);
         } else {
           if (baseId === 'kage') clip = catalog.bank2.get(481);
           else if (baseId === 'wolf' || baseId === 'jeffry') clip = catalog.bank2.get(520);
@@ -857,18 +875,15 @@ function selectRomClip(
       }
 
       clip = clip ?? getMotion(catalog, tbl.p1) ?? b1.get(VF1_BANK1_MOTIONS.p1);
-      // Play authentic Sega AM2 attack, combo & down-attack clips smoothly at 1:1 NATIVE 30Hz (0.5 ROM frames per 60Hz tick)
-      // — ZERO mid-air clip swaps, ZERO frame snaps, ZERO slow-motion!
-      const frameFloat = clip
-        ? spec.isAir
-          ? Math.min(1, f.moveFrame / totalSimFrames) * (clip.frameCount - 1)
-          : Math.min(clip.frameCount - 1, f.moveFrame * 0.5)
-        : 0;
+      // Play ALL Sega AM2 attack, combo, jump-kick & down-attack clips at exact 1:1 NATIVE 30Hz (0.5 ROM frames/tick)!
+      // Only use useRomY on landing highBack kick when grounded (f.y <= 0.05) so feet plant naturally on the mat!
+      const isGroundedLandingKick = moveId === 'jk' && f.jumpAttackKind === 'highBack' && f.y <= 0.05;
+      const frameFloat = clip ? Math.min(clip.frameCount - 1, f.moveFrame * 0.5) : 0;
       return {
         clip,
         frameFloat,
         loop: false,
-        useRomY: !spec.isAir,
+        useRomY: !spec.isAir || isGroundedLandingKick,
       };
     }
 
@@ -1054,6 +1069,28 @@ function selectRomClip(
           allowNegativeRootY: true,
         };
       }
+      if (f.ringoutKind === 'downFwd') {
+        // V60 0xFED663 (vid=0x54 -> B1#83, 25f): supine overhang feet-first drop (rY 0.10->-0.41, rZ 0->+0.76m)
+        const clip = b1.get(83) ?? b1.get(VF1_BANK1_MOTIONS.ringout);
+        return {
+          clip,
+          frameFloat: clip ? Math.min(clip.frameCount - 1, f.stateFrame * 0.5) : 0,
+          loop: false,
+          useRomY: true,
+          allowNegativeRootY: true,
+        };
+      }
+      if (f.ringoutKind === 'downBack') {
+        // V60 0xFED680 (vid=0x4A -> B1#73, 26f): supine overhang head-first drop (rY 0.10->-0.39, rZ 0->-0.76m)
+        const clip = b1.get(73) ?? b1.get(VF1_BANK1_MOTIONS.ringout);
+        return {
+          clip,
+          frameFloat: clip ? Math.min(clip.frameCount - 1, f.stateFrame * 0.5) : 0,
+          loop: false,
+          useRomY: true,
+          allowNegativeRootY: true,
+        };
+      }
       if (f.y <= -0.46) {
         const kdClip = b1.get(116) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
         return {
@@ -1223,7 +1260,11 @@ export function applyCombatRigPose(
   }
   const isSyncThrow = f.state === 'throw_exec' || f.state === 'thrown';
   const isGroundedRingOut =
-    f.state === 'ringout' && (f.ringoutKind === 'fwd' || f.ringoutKind === 'back');
+    f.state === 'ringout' &&
+    (f.ringoutKind === 'fwd' ||
+      f.ringoutKind === 'back' ||
+      f.ringoutKind === 'downFwd' ||
+      f.ringoutKind === 'downBack');
   const isAtomicThrowHandoff =
     (f.state === 'knockdown' || f.state === 'ko') &&
     (!!f.postThrowDown || !!f.airLandBounce) &&

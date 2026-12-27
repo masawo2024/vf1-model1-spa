@@ -1039,11 +1039,19 @@ export class Model1Viewer {
     const p1UsePelvis =
       p1.state === 'throw_exec' ||
       p1.state === 'thrown' ||
-      (p1.state === 'ringout' && (p1.ringoutKind === 'fwd' || p1.ringoutKind === 'back'));
+      (p1.state === 'ringout' &&
+        (p1.ringoutKind === 'fwd' ||
+          p1.ringoutKind === 'back' ||
+          p1.ringoutKind === 'downFwd' ||
+          p1.ringoutKind === 'downBack'));
     const p2UsePelvis =
       p2.state === 'throw_exec' ||
       p2.state === 'thrown' ||
-      (p2.state === 'ringout' && (p2.ringoutKind === 'fwd' || p2.ringoutKind === 'back'));
+      (p2.state === 'ringout' &&
+        (p2.ringoutKind === 'fwd' ||
+          p2.ringoutKind === 'back' ||
+          p2.ringoutKind === 'downFwd' ||
+          p2.ringoutKind === 'downBack'));
     if ((p1UsePelvis || p2UsePelvis) && this.p1Rig && this.p2Rig) {
       if (p1UsePelvis) {
         this.p1Rig.root.updateMatrixWorld(true);
@@ -1166,13 +1174,15 @@ export class Model1Viewer {
         } else {
           this.victoryCamTime += dtSec;
         }
-        // Smooth gentle front-hemisphere sweep across the winner's facing direction (facingYaw - 0.42 -> +0.46 rad)
+        // Authentic 1993 Model 1 VF1 Victory Pose Hero Close-Up Camera:
+        // Tight front-3/4 bust/face framing (~1.38..1.65m, looking at upper chest/face Y=1.34m)
+        // so the fighter's animated mouth & facial expression fill the screen just like the arcade cabinet!
         const sweepT = Math.min(1, this.victoryCamTime / 3.4);
         const smoothT = sweepT * sweepT * (3 - 2 * sweepT);
-        const camYaw = victoryWinner.facingYaw - 0.42 + smoothT * 0.88;
-        const closeDist = (1.78 + smoothT * 0.24) * Math.max(1.0, 1.25 / Math.max(0.65, this.camera.aspect));
-        const camH = 1.16 + smoothT * 0.14;
-        this.camDesiredLook.set(victoryWinner.x, 1.18, victoryWinner.z);
+        const camYaw = victoryWinner.facingYaw - 0.34 + smoothT * 0.68;
+        const closeDist = (1.38 + smoothT * 0.24) * Math.max(1.0, 1.18 / Math.max(0.65, this.camera.aspect));
+        const camH = 1.32 + smoothT * 0.10;
+        this.camDesiredLook.set(victoryWinner.x, 1.34, victoryWinner.z);
         this.camDesiredPos.set(
           victoryWinner.x + Math.sin(camYaw) * closeDist,
           camH,

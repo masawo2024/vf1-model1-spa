@@ -240,7 +240,8 @@ interface ReplayFighterSnap {
   postThrowDown: boolean;
   airLandBounce: boolean;
   getupKind?: GetupKind;
-  ringoutKind?: 'fwd' | 'back' | 'air';
+  ringoutKind?: 'fwd' | 'back' | 'downFwd' | 'downBack' | 'air';
+  jumpAttackKind?: 'short' | 'shortBack' | 'highRise' | 'highFwd' | 'highBack' | 'highMid' | 'highLow';
   throwAttackerId?: string;
   activeThrowSlot?: ThrowSlotId;
   victoryVariant: 0 | 1 | 2;
@@ -251,6 +252,7 @@ interface ReplayFrame {
   p1: ReplayFighterSnap;
   p2: ReplayFighterSnap;
   cameraShake: number;
+  sfx: CombatSfxEvent[];
 }
 
 export interface CombatRenderFrame {
@@ -266,19 +268,20 @@ export interface CombatRenderFrame {
 const DT = 1 / 60;
 const VF1_GRAVITY = -14.8; // Iconic VF1 floaty jump & juggle arc!
 const VF1_JUMP_VY = 7.5;
-// Exact V60 ROM-measured walk speed ratios (|rootZDelta| / frames * 30Hz), scaled to arcade arena units (x2.2):
-// Kage fastest (1.30), Pai (1.22), Sarah (1.21), Akira/Lau/Jacky (1.05), Jeffry (0.69), Wolf (0.61), Dural (0.57)
-const ROM_WALK_SCALE = 2.2;
+// Exact V60 ROM-measured walk speed ratios (|rootZDelta| / frames * 30Hz):
+// Previously scaled by 2.2x while playing walk clips at 1.0x -> caused ice-skating/shuffling (摺り足)!
+// Matched 1:1 to V60 120/268/150/154[R17] continuous walk strides (1.28x synchronized with combatPose playback rate!).
+const ROM_WALK_SCALE = 1.28;
 const V60_WALK_SPEEDS: Record<string, [number, number]> = {
-  akira:  [1.05 * ROM_WALK_SCALE, 0.87 * ROM_WALK_SCALE],
-  pai:    [1.22 * ROM_WALK_SCALE, 1.01 * ROM_WALK_SCALE],
-  lau:    [1.05 * ROM_WALK_SCALE, 0.87 * ROM_WALK_SCALE],
-  wolf:   [0.61 * ROM_WALK_SCALE, 0.60 * ROM_WALK_SCALE],
-  jeffry: [0.69 * ROM_WALK_SCALE, 0.69 * ROM_WALK_SCALE],
-  kage:   [1.30 * ROM_WALK_SCALE, 1.08 * ROM_WALK_SCALE],
-  sarah:  [1.21 * ROM_WALK_SCALE, 1.00 * ROM_WALK_SCALE],
-  jacky:  [1.05 * ROM_WALK_SCALE, 0.87 * ROM_WALK_SCALE],
-  dural:  [0.57 * ROM_WALK_SCALE, 0.67 * ROM_WALK_SCALE],
+  akira:  [1.18 * ROM_WALK_SCALE, 0.96 * ROM_WALK_SCALE],
+  pai:    [1.37 * ROM_WALK_SCALE, 1.12 * ROM_WALK_SCALE],
+  lau:    [1.18 * ROM_WALK_SCALE, 0.96 * ROM_WALK_SCALE],
+  wolf:   [0.85 * ROM_WALK_SCALE, 0.78 * ROM_WALK_SCALE],
+  jeffry: [0.89 * ROM_WALK_SCALE, 0.80 * ROM_WALK_SCALE],
+  kage:   [1.30 * ROM_WALK_SCALE, 1.10 * ROM_WALK_SCALE],
+  sarah:  [1.37 * ROM_WALK_SCALE, 1.10 * ROM_WALK_SCALE],
+  jacky:  [1.26 * ROM_WALK_SCALE, 1.02 * ROM_WALK_SCALE],
+  dural:  [0.78 * ROM_WALK_SCALE, 0.76 * ROM_WALK_SCALE],
 };
 const DASH_FWD_SPEED = 4.2;
 const BACKSTEP_SPEED = 3.6;
@@ -332,32 +335,36 @@ function applyV60GroundFriction(f: FighterState): void {
 }
 
 /**
- * Exact V60 0xFE9D1B..0xFE9E68 Jump Kick tables per fighter:
- * - short   = 0xC0[R17] (short-hop K)
- * - high    = 0x98[R17] (high-jump neutral/close K)
- * - highFwd = 0x24C[R17] (high-jump forward K at dist >= 3.0m, #40400000)
+ * Exact V60 0xFE9D1B..0xFEA009 Jump Kick tables per fighter:
+ * - short     = 0xC0[R17] (short-hop K)
+ * - shortBack = 0x250[R17] (short-hop back-jump K / somersault: Sarah B2#612, Jacky B2#614, Kage B2#617)
+ * - highRise  = 0x98[R17] (high-jump rising K)
+ * - highFwd   = 0xA4[R17] / 0x24C[R17] (high-jump forward/descending K)
+ * - highBack  = 0xA8[R17] (high-jump descending ←+K landing back-kick: B1#15, Wolf/Jeffry B2#521)
  */
 const V60_JUMP_KICK_SPEC: Record<
   string,
   {
     shortDmg: number;
-    shortDur30: number;
+    shortBackDmg: number;
+    hasShortBack: boolean;
     highDmg: number;
     highFwdDmg: number;
-    highFwdDur30: number;
+    highBackDmg: number;
     highFwdEndsGrounded: boolean;
     hasHighFwd: boolean;
+    hasUpKCmd36: boolean;
   }
 > = {
-  akira:  { shortDmg: 18, shortDur30: 18, highDmg: 30, highFwdDmg: 40, highFwdDur30: 35, highFwdEndsGrounded: false, hasHighFwd: true },
-  pai:    { shortDmg: 14, shortDur30: 18, highDmg: 30, highFwdDmg: 30, highFwdDur30: 41, highFwdEndsGrounded: false, hasHighFwd: true },
-  lau:    { shortDmg: 18, shortDur30: 25, highDmg: 30, highFwdDmg: 40, highFwdDur30: 35, highFwdEndsGrounded: false, hasHighFwd: true },
-  wolf:   { shortDmg: 22, shortDur30: 18, highDmg: 36, highFwdDmg: 50, highFwdDur30: 30, highFwdEndsGrounded: true,  hasHighFwd: true },
-  jeffry: { shortDmg: 22, shortDur30: 18, highDmg: 36, highFwdDmg: 50, highFwdDur30: 30, highFwdEndsGrounded: true,  hasHighFwd: true },
-  kage:   { shortDmg: 14, shortDur30: 18, highDmg: 30, highFwdDmg: 30, highFwdDur30: 57, highFwdEndsGrounded: false, hasHighFwd: true },
-  sarah:  { shortDmg: 14, shortDur30: 18, highDmg: 30, highFwdDmg: 40, highFwdDur30: 30, highFwdEndsGrounded: false, hasHighFwd: true },
-  jacky:  { shortDmg: 18, shortDur30: 18, highDmg: 30, highFwdDmg: 40, highFwdDur30: 35, highFwdEndsGrounded: false, hasHighFwd: true },
-  dural:  { shortDmg: 18, shortDur30: 18, highDmg: 30, highFwdDmg: 30, highFwdDur30: 35, highFwdEndsGrounded: false, hasHighFwd: false },
+  akira:  { shortDmg: 18, shortBackDmg: 18, hasShortBack: false, highDmg: 30, highFwdDmg: 40, highBackDmg: 40, highFwdEndsGrounded: false, hasHighFwd: true,  hasUpKCmd36: false },
+  pai:    { shortDmg: 14, shortBackDmg: 14, hasShortBack: false, highDmg: 30, highFwdDmg: 30, highBackDmg: 40, highFwdEndsGrounded: false, hasHighFwd: true,  hasUpKCmd36: false },
+  lau:    { shortDmg: 18, shortBackDmg: 18, hasShortBack: false, highDmg: 30, highFwdDmg: 40, highBackDmg: 40, highFwdEndsGrounded: false, hasHighFwd: true,  hasUpKCmd36: false },
+  wolf:   { shortDmg: 22, shortBackDmg: 22, hasShortBack: false, highDmg: 36, highFwdDmg: 50, highBackDmg: 48, highFwdEndsGrounded: true,  hasHighFwd: true,  hasUpKCmd36: false },
+  jeffry: { shortDmg: 22, shortBackDmg: 22, hasShortBack: false, highDmg: 36, highFwdDmg: 50, highBackDmg: 48, highFwdEndsGrounded: true,  hasHighFwd: true,  hasUpKCmd36: true  },
+  kage:   { shortDmg: 14, shortBackDmg: 50, hasShortBack: true,  highDmg: 30, highFwdDmg: 40, highBackDmg: 40, highFwdEndsGrounded: false, hasHighFwd: true,  hasUpKCmd36: false },
+  sarah:  { shortDmg: 14, shortBackDmg: 50, hasShortBack: true,  highDmg: 30, highFwdDmg: 40, highBackDmg: 40, highFwdEndsGrounded: false, hasHighFwd: true,  hasUpKCmd36: true  },
+  jacky:  { shortDmg: 18, shortBackDmg: 50, hasShortBack: true,  highDmg: 30, highFwdDmg: 40, highBackDmg: 40, highFwdEndsGrounded: false, hasHighFwd: true,  hasUpKCmd36: true  },
+  dural:  { shortDmg: 18, shortBackDmg: 18, hasShortBack: false, highDmg: 30, highFwdDmg: 30, highBackDmg: 40, highFwdEndsGrounded: false, hasHighFwd: false, hasUpKCmd36: true  },
 };
 
 function getV60JumpKickSpec(fighterId: string) {
@@ -497,6 +504,8 @@ export class Vf1CombatEngine {
   // Rolling directional input history (frames remaining) for ←→+P+G & Wolf's ←↙↓↘→+P Giant Swing!
   private recentBackFrames: [number, number] = [0, 0];
   private recentDownFrames: [number, number] = [0, 0];
+  private frameSfxStartIdx = 0;
+  private pendingLandingBackKick: [boolean, boolean] = [false, false];
 
   public sfxQueue: CombatSfxEvent[] = [];
   public sparkQueue: HitSparkEvent[] = [];
@@ -676,6 +685,7 @@ export class Vf1CombatEngine {
     p1Rig: FighterRig | null,
     p2Rig: FighterRig | null
   ): void {
+    this.frameSfxStartIdx = this.sfxQueue.length;
     // Decay camera shake and damage trail bars every frame
     this.cameraShake *= 0.84;
     if (this.cameraShake < 0.002) this.cameraShake = 0;
@@ -762,33 +772,73 @@ export class Vf1CombatEngine {
         return;
       }
 
+      // Emit recorded combat audio events (whoosh, hits, slams, mat thuds, KO) on every replay tick!
+      if (this.replaySubTick < this.replayClip.length) {
+        const recSfx = this.replayClip[this.replaySubTick].sfx;
+        if (recSfx && recSfx.length > 0) {
+          for (let i = 0; i < recSfx.length; i++) {
+            this.sfxQueue.push(recSfx[i]);
+          }
+        }
+      }
+
       this.replaySubTick++;
       return;
     }
 
     if (this.phase === 'round_end') {
-      // Keep physics AND active attacker/throw animations running smoothly so the winner NEVER freezes mid-strike on Ring Out / KO!
+      // V60 0xFE975C: Only the KO'd fighter (bit 0x1B) loses control!
+      // During the post-KO window before Replay/Victory starts, the WINNER can still walk, jump,
+      // and land authentic arcade post-KO follow-up attacks / pounces (追い討ち)!
       if (this.activeThrow) {
         this.stepActiveThrow();
+      } else if (
+        this.roundEndCause === 'ko' &&
+        !this.roundVictoryTriggered &&
+        !this.replayDone &&
+        this.roundWinnerSlot !== -1
+      ) {
+        const winner = this.roundWinnerSlot === 0 ? this.p1 : this.p2;
+        const loser = this.roundWinnerSlot === 0 ? this.p2 : this.p1;
+        const winnerRig = this.roundWinnerSlot === 0 ? p1Rig : p2Rig;
+        const loserRig = this.roundWinnerSlot === 0 ? p2Rig : p1Rig;
+        const winnerInp =
+          this.roundWinnerSlot === 0
+            ? p1Input
+            : this.difficulty === 'human' && p2HumanInput
+              ? p2HumanInput
+              : createEmptyInput();
+        this.updateFacing(winner, loser);
+        this.stepFighter(winner, loser, winnerInp);
+        this.stepFighterPhysicsOnly(loser);
+        this.resolveBodyCollision();
+        this.checkAttackHit(winner, loser, winnerRig, loserRig);
       } else {
         this.stepFighterPhysicsOnly(this.p1);
         this.stepFighterPhysicsOnly(this.p2);
       }
 
-      // Record the first 52 frames of K.O. / Ring-Out tumble so Instant Replay shows the full finishing drop!
-      if (!this.replayDone && this.roundEndCause !== 'timeover' && this.phaseFrame <= 52) {
+      // Record post-KO / Ring-Out frames (including any post-KO follow-up hit!) into Instant Replay!
+      if (!this.replayDone && this.roundEndCause !== 'timeover' && this.phaseFrame <= 80) {
         this.recordReplayFrame();
       }
 
-      // Authentic 1993 Sega Model 1 Post-Round Instant Replay cut (~1.25s after K.O. / Ring Out)
+      // Authentic 1993 Sega Model 1 Post-Round Instant Replay cut (~1.4s after K.O. / Ring Out,
+      // waiting briefly if winner is currently mid-pounce/mid-attack so the post-KO hit lands cleanly!)
+      const winnerBusy =
+        this.roundEndCause === 'ko' &&
+        this.roundWinnerSlot !== -1 &&
+        ((this.roundWinnerSlot === 0 ? this.p1 : this.p2).state === 'attack' ||
+          (this.roundWinnerSlot === 0 ? this.p1 : this.p2).state === 'jump');
+      const replayCutFrame = winnerBusy ? 128 : 90;
       if (
         !this.replayDone &&
         this.replayEnabled &&
         !this.autoTestLongDown &&
         this.roundEndCause !== 'timeover' &&
-        this.phaseFrame >= 76
+        this.phaseFrame >= replayCutFrame
       ) {
-        const clipLen = Math.min(114, this.replayRing.length);
+        const clipLen = Math.min(130, this.replayRing.length);
         if (clipLen >= 16) {
           this.replayClip = this.replayRing.slice(this.replayRing.length - clipLen);
           this.replaySubTick = 0;
@@ -1008,7 +1058,7 @@ export class Vf1CombatEngine {
    * until the fighter finishes rising / rolling away (0xfee1b6: and.w #4170, -36[R25]).
    */
   private isOpponentDownTargetable(opp: FighterState, juggleMaxY = 0.45): boolean {
-    if (opp.state === 'knockdown') return true;
+    if (opp.state === 'knockdown' || opp.state === 'ko') return true;
     if (opp.state === 'getup') {
       const gk = opp.getupKind ?? 'normal';
       if (gk === 'normal') return opp.stateFrame < 40;
@@ -1066,24 +1116,40 @@ export class Vf1CombatEngine {
           this.startPounceAttack(f, opp, highLeapY);
           return;
         }
-        if (inp.kPressed) {
-          // V60 0xFE9D1B..0xFE9E68 exact jump-kick dispatch:
-          // - Short hop (jumpDur60 < 36) -> 0xC0[R17] ('short')
-          // - High jump forward + dist >= 3.0m (#40400000) + 0x24C[R17] != 0 -> ('highFwd')
-          // - High jump neutral/close -> 0x98[R17] ('high')
+        // V60 0xFE9F80..0xFE9FB0: Holding ←+K while descending from a High Jump queues landing back-kick (0xA8[R17] = B1#15 / B2#521)!
+        if (f.jumpDur60 >= 36 && f.vy <= 0 && inp.back && inp.k) {
+          this.pendingLandingBackKick[sIdx] = true;
+        }
+        if (inp.kPressed || (f.jumpDur60 >= 36 && f.vy <= 0 && inp.back && inp.k && f.y <= 0.72)) {
+          // V60 0xFE9D1B..0xFEA009 exact jump-kick dispatch:
+          // - Short hop (jumpDur60 < 36):
+          //     back-jump (Sarah/Jacky/Kage) -> 0x250[R17] ('shortBack', somersault!)
+          //     neutral/forward              -> 0xC0[R17]  ('short')
+          // - High jump (jumpDur60 >= 36):
+          //     rising (vy > 0)              -> 0x98[R17]  ('highRise', B1#12 / B2#481 / B2#520)
+          //     descending + ← (back)        -> 0xA8[R17]  ('highBack', B1#15 / B2#521 landing back-kick!)
+          //     descending + → (forward)     -> 0xA4[R17]  ('highFwd', Sarah B2#254 / B2#599 / Wolf B2#144 / etc.)
+          //     descending neutral high/low  -> 0x9C/0xA0  ('highMid' B1#13 / 'highLow' B1#14)
           const jkSpec = getV60JumpKickSpec(f.fighterId);
           const fwdVel = f.vx * fwdX + f.vz * fwdZ;
           const oppDist = Math.hypot(opp.x - f.x, opp.z - f.z);
           if (f.jumpDur60 < 36) {
-            f.jumpAttackKind = 'short';
-          } else if (fwdVel > 0.5 && oppDist >= 3.0 && jkSpec.hasHighFwd) {
+            f.jumpAttackKind = fwdVel < -0.5 && jkSpec.hasShortBack ? 'shortBack' : 'short';
+          } else if (f.vy > 0) {
+            // V60 0xFE9E32..0xFE9E68: forward jump at >= 3.0m (#40400000) dispatches 0x24C[R17] ('highFwd')!
+            f.jumpAttackKind =
+              fwdVel > 0.5 && oppDist >= 3.0 && jkSpec.hasHighFwd ? 'highFwd' : 'highRise';
+          } else if (inp.back) {
+            f.jumpAttackKind = 'highBack';
+            this.pendingLandingBackKick[sIdx] = false;
+          } else if (inp.forward && jkSpec.hasHighFwd) {
             f.jumpAttackKind = 'highFwd';
           } else {
-            f.jumpAttackKind = 'high';
+            f.jumpAttackKind = f.y > 0.65 ? 'highMid' : 'highLow';
           }
           this.startAttack(f, 'jk');
         } else if (inp.pPressed) {
-          f.jumpAttackKind = f.jumpDur60 < 36 ? 'short' : 'high';
+          f.jumpAttackKind = f.jumpDur60 < 36 ? 'short' : 'highRise';
           this.startAttack(f, 'jp');
         }
       } else if (f.state === 'attack' && f.moveId) {
@@ -1123,9 +1189,9 @@ export class Vf1CombatEngine {
       const isOutsideNow =
         this.ringOutEnabled &&
         (Math.abs(f.x) > this.ringHalfExtent || Math.abs(f.z) > this.ringHalfExtent);
-      // V60 0xfed710 / 0xff0d59: outside ringHalfExtent, floor height drops to OUTER_GROUND_Y (-0.50m)!
-      // NEVER clamp an airborne ring-out victim to y=0 (ring surface height)!
-      const floorY = isOutsideNow && f.state === 'juggle' ? OUTER_GROUND_Y : 0;
+      // V60 0xfed6a9..0xfed7a1 / 0xff0d59: outside ringHalfExtent, floor height drops to OUTER_GROUND_Y (-0.50m)
+      // for ALL airborne states (juggle, jump, AND self-attack / pounce ring-outs — NEVER clamp to y=0!)
+      const floorY = isOutsideNow ? OUTER_GROUND_Y : 0;
 
       if (f.y <= floorY && f.vy <= 0) {
         f.y = floorY;
@@ -1160,7 +1226,19 @@ export class Vf1CombatEngine {
           f.pounceGravity = 0;
           f.vx = 0;
           f.vz = 0;
+        } else if (f.state === 'jump' && this.pendingLandingBackKick[sIdx]) {
+          // V60 0xFE9F80..0xFE9FB0: Trigger queued landing back-kick (0xA8[R17] = B1#15 / B2#521) immediately on touchdown!
+          this.pendingLandingBackKick[sIdx] = false;
+          f.jumpAttackKind = 'highBack';
+          f.vx = 0;
+          f.vz = 0;
+          this.startAttack(f, 'jk');
+        } else if (f.state === 'attack' && f.moveId === 'jk' && f.jumpAttackKind === 'highBack' && f.moveFrame < 44) {
+          // Keep landing back-kick (B1#15 / B2#521) animating smoothly on the mat after touchdown!
+          f.vx = 0;
+          f.vz = 0;
         } else {
+          this.pendingLandingBackKick[sIdx] = false;
           const landedHighFwdGrounded =
             f.state === 'attack' &&
             f.moveId === 'jk' &&
@@ -1567,20 +1645,30 @@ export class Vf1CombatEngine {
     }
 
     // === FREE NEUTRAL / WALK / CROUCH / GUARD STATES ===
-    // 0. Authentic 1993 VF1 NEC V60 ROM Throw Handler (epr-16080+81 @ 0x2ab5d..0x2abf0, range 1.15m):
+    // 0. Authentic 1993 VF1 NEC V60 ROM Throw Handler (0xFE934C..0xFE93C5):
     //    - If opponent is within throw range & standing/grounded -> launch synchronized 0x11 ROM throw immediately!
-    //    - If out of range / crouching / airborne (or Akira neutral P+G where Cmd[39] = 0xFFFF):
-    //      VF1 ROM has NO separate throw-whiff animation — falls straight through to normal Standing Punch (P)!
+    //    - If out of range / crouching / airborne (or Akira neutral P+G):
+    //      V60 explicitly guards EVERY punch branch with `test1 #2, -6A[R25]; bne skip` (G pressed -> NO punch!).
+    //      So failed P+G NEVER emits a Punch animation — it holds Guard if G is held, or stays neutral!
+    const pgAttempt =
+      inp.throwPressed || (inp.pPressed && inp.g) || (inp.gPressed && inp.p);
     const throwMove = this.resolveThrowMove(f.fighterId, f.slot, inp, false);
     if (throwMove) {
       if (this.canThrowOpponent(f, opp)) {
         this.startSynchronizedThrow(f, opp, throwMove);
         return;
       }
-      // Out of throw range / unthrowable: authentic 1993 VF1 falls through to normal P strike!
-      if (inp.forward) this.startAttack(f, 'fp');
-      else if (inp.back) this.startAttack(f, 'bp');
-      else this.startAttack(f, 'p1');
+      // Out of range / unthrowable: authentic V60 0xFE939D does NOT punch!
+      f.vx = 0;
+      f.vz = 0;
+      f.state = inp.g ? (inp.down ? 'guard_low' : 'guard_high') : 'idle';
+      return;
+    }
+    if (pgAttempt) {
+      // Akira neutral P+G (Cmd[39]=0xFFFF): authentic V60 emits NO punch!
+      f.vx = 0;
+      f.vz = 0;
+      f.state = inp.g ? (inp.down ? 'guard_low' : 'guard_high') : 'idle';
       return;
     }
 
@@ -1646,6 +1734,10 @@ export class Vf1CombatEngine {
 
     if (inp.kPressed) {
       if (inp.up && inp.back && hasFighterSomersault(f.fighterId)) this.startAttack(f, 'somersault');
+      else if (inp.up && !inp.forward && !inp.back && getV60JumpKickSpec(f.fighterId).hasUpKCmd36) {
+        // Authentic V60 0xFE95DC..0xFE9621 Cmd[36] (↑+K): Sarah B2#529, Jacky/Dural B2#70, Jeffry B2#541!
+        this.startAttack(f, 'sigKG');
+      }
       else if (inp.down && inp.forward) this.startAttack(f, 'dfK');
       else if (inp.down) this.startAttack(f, 'ck');
       else if (inp.forward) this.startAttack(f, 'fk');
@@ -1773,9 +1865,14 @@ export class Vf1CombatEngine {
     }
 
     if (f.state === 'ringout') {
-      // Grounded Ring-Out uses authentic ROM B2#590 (rZ:+1.92m, rY:+0.99->-0.41m) or B1#72 (rZ:-1.50m, rY:+0.96->-0.40m)
-      // with applyRootXZ=true so the ROM animation itself steps completely past the ±4.00m stone pedestal onto the outer ground!
-      if (f.ringoutKind === 'fwd' || f.ringoutKind === 'back') {
+      // Grounded Ring-Out uses authentic ROM B2#590 (fwd), B1#72 (back), B1#83 (downFwd), or B1#73 (downBack)
+      // with applyRootXZ=true so the ROM animation itself tips/steps completely past the ±4.00m pedestal onto -0.50m!
+      if (
+        f.ringoutKind === 'fwd' ||
+        f.ringoutKind === 'back' ||
+        f.ringoutKind === 'downFwd' ||
+        f.ringoutKind === 'downBack'
+      ) {
         f.vx = 0;
         f.vz = 0;
         f.y = 0;
@@ -1828,8 +1925,12 @@ export class Vf1CombatEngine {
       f.x += f.vx * DT;
       f.y += f.vy * DT;
       f.z += f.vz * DT;
-      if (f.y <= 0) {
-        f.y = 0;
+      const isOutsideNow =
+        this.ringOutEnabled &&
+        (Math.abs(f.x) > this.ringHalfExtent || Math.abs(f.z) > this.ringHalfExtent);
+      const floorY = isOutsideNow ? OUTER_GROUND_Y : 0;
+      if (f.y <= floorY) {
+        f.y = floorY;
         f.vy = 0;
         f.vx *= 0.58;
         f.vz *= 0.58;
@@ -2150,29 +2251,51 @@ export class Vf1CombatEngine {
       [this.p1, this.p2],
       [this.p2, this.p1],
     ] as const) {
-      if (Math.abs(loser.x) > lim || Math.abs(loser.z) > lim) {
+      const isDowned = loser.state === 'knockdown' || loser.state === 'ko';
+      // V60 0xFED61F..0xFED7D2: lying/overhanging fighter tips off slightly earlier (0.14m inside edge)
+      // so the upper body never levitates horizontally over the 50cm drop!
+      const effLim = isDowned ? lim - 0.14 : lim;
+      if (Math.abs(loser.x) > effLim || Math.abs(loser.z) > effLim) {
         const wasAirborneOrAttack =
-          loser.y > 0.08 || loser.vy > 0.5 || loser.state === 'attack' || loser.state === 'juggle';
+          !isDowned &&
+          (loser.y > 0.08 || loser.vy > 0.5 || loser.state === 'attack' || loser.state === 'juggle' || loser.state === 'jump');
         loser.state = 'ringout';
         loser.stateFrame = 0;
         // Authentic 1993 VF1 Ring Out: ZERO HP damage, ZERO strike sound, ZERO phantom uppercut launch!
-        // Determine whether grounded fighter stepped off FORWARD (B2#590) or BACKWARD (B1#72) relative to facingYaw!
-        const outX = Math.abs(loser.x) > lim ? Math.sign(loser.x) : Math.sign(loser.vx);
-        const outZ = Math.abs(loser.z) > lim ? Math.sign(loser.z) : Math.sign(loser.vz);
+        const edgeOutX = Math.abs(loser.x) >= Math.abs(loser.z) ? Math.sign(loser.x) : 0;
+        const edgeOutZ = Math.abs(loser.z) > Math.abs(loser.x) ? Math.sign(loser.z) : 0;
+        const outX = Math.abs(loser.x) > effLim ? Math.sign(loser.x) : Math.sign(loser.vx);
+        const outZ = Math.abs(loser.z) > effLim ? Math.sign(loser.z) : Math.sign(loser.vz);
         const fwdDot = outX * Math.sin(loser.facingYaw) + outZ * Math.cos(loser.facingYaw);
         if (wasAirborneOrAttack) {
           loser.ringoutKind = 'air';
-          // Push decisively past the ring edge so gravity drops the fighter onto OUTER_GROUND_Y (-0.50m)!
-          const sx = Math.abs(loser.x) > lim ? Math.sign(loser.x) : 0;
-          const sz = Math.abs(loser.z) > lim ? Math.sign(loser.z) : 0;
-          loser.vx = sx !== 0 ? sx * Math.max(3.6, Math.abs(loser.vx)) : loser.vx * 0.7;
-          loser.vz = sz !== 0 ? sz * Math.max(3.6, Math.abs(loser.vz)) : loser.vz * 0.7;
+          // Push decisively past the ring pedestal edge so gravity drops the fighter onto OUTER_GROUND_Y (-0.50m)
+          // — even when a player attacks/lunges out at y=0!
+          const sx = edgeOutX;
+          const sz = edgeOutZ;
+          if (sx !== 0 && Math.abs(loser.x) < lim + 0.45) loser.x = sx * (lim + 0.45);
+          if (sz !== 0 && Math.abs(loser.z) < lim + 0.45) loser.z = sz * (lim + 0.45);
+          loser.vx = sx !== 0 ? sx * Math.max(3.4, Math.abs(loser.vx)) : loser.vx * 0.7;
+          loser.vz = sz !== 0 ? sz * Math.max(3.4, Math.abs(loser.vz)) : loser.vz * 0.7;
+          if (loser.y >= -0.02 && loser.vy >= 0) {
+            loser.vy = Math.min(loser.vy, 1.2);
+          }
+        } else if (isDowned) {
+          // V60 0xFED663 / 0xFED680: Dedicated supine overhang-drop Bank 1 clips!
+          // B1#83 (downFwd: rY 0.10->-0.41, rZ +0.76m) / B1#73 (downBack: rY 0.10->-0.39, rZ -0.76m)
+          loser.ringoutKind = fwdDot >= 0 ? 'downFwd' : 'downBack';
+          const outwardYaw = Math.atan2(edgeOutX, edgeOutZ);
+          loser.facingYaw = loser.ringoutKind === 'downFwd' ? outwardYaw : outwardYaw + Math.PI;
+          if (edgeOutX !== 0) loser.x = edgeOutX * (lim - 0.02);
+          if (edgeOutZ !== 0) loser.z = edgeOutZ * (lim - 0.02);
+          loser.vx = 0;
+          loser.vz = 0;
+          loser.y = 0;
+          loser.vy = 0;
         } else {
           loser.ringoutKind = fwdDot >= 0 ? 'fwd' : 'back';
           // Align facingYaw strictly with the crossed edge normal so ROM B2#590 (+1.92m) or B1#72 (-1.50m)
-          // steps completely past the ±4.00m raised stone pedestal onto the outer arena floor (x/z ≈ ±5.3..5.6m)!
-          const edgeOutX = Math.abs(loser.x) >= Math.abs(loser.z) ? Math.sign(loser.x) : 0;
-          const edgeOutZ = Math.abs(loser.z) > Math.abs(loser.x) ? Math.sign(loser.z) : 0;
+          // steps completely past the ±4.00m raised stone pedestal onto the outer arena floor!
           const outwardYaw = Math.atan2(edgeOutX, edgeOutZ);
           loser.facingYaw = loser.ringoutKind === 'fwd' ? outwardYaw : outwardYaw + Math.PI;
           loser.vx = 0;
@@ -2204,7 +2327,9 @@ export class Vf1CombatEngine {
     defRig: FighterRig | null
   ): void {
     if (att.state !== 'attack' || !att.moveId || att.moveHasHit) return;
-    if (def.invulnFrames > 0 || def.state === 'ko' || def.state === 'ringout') {
+    // Allow authentic VF1 post-KO follow-up hits against a KO'd opponent during round_end!
+    const isPostKoFollowUp = this.phase === 'round_end' && this.roundEndCause === 'ko' && def.state === 'ko';
+    if (def.invulnFrames > 0 || def.state === 'ringout' || (def.state === 'ko' && !isPostKoFollowUp)) {
       return;
     }
 
@@ -2212,36 +2337,39 @@ export class Vf1CombatEngine {
     const timing = getFighterMoveTiming(att.fighterId, att.moveId);
     const hitStart =
       spec.isPounce && att.pounceIsHigh && att.pounceHitFrame60 > 0
-        ? Math.max(timing.startup60, att.pounceHitFrame60 - 6)
+        ? Math.max(timing.startup60, att.pounceHitFrame60 - 1)
         : timing.startup60;
     const activeEnd =
       spec.isPounce && att.pounceIsHigh && att.pounceHitFrame60 > 0
-        ? Math.max(timing.activeEnd60, att.pounceHitFrame60 + 14)
+        ? Math.max(timing.activeEnd60, att.pounceHitFrame60 + 8)
         : spec.isPounce
-          ? Math.max(timing.activeEnd60, timing.startup60 + 12)
+          ? Math.max(timing.activeEnd60, timing.startup60 + 8)
           : timing.activeEnd60;
     if (att.moveFrame < hitStart || att.moveFrame >= activeEnd) {
       return;
     }
 
-    // Handle VF1 Down Attacks (Pounce / Ground Strike):
-    // Once a pounce is committed/airborne, connect cleanly on landing as long as the opponent
-    // is still in knockdown, rising normal/kick getup (before standing idle!), or early roll wakeup!
+    // Handle VF1 Down Attacks (Pounce / Ground Strike — including post-KO follow-up pounces!):
     const isLandingDownHit =
       spec.hitsDowned &&
       (def.state === 'knockdown' ||
+        isPostKoFollowUp ||
         (spec.isPounce && def.state === 'getup') ||
         (def.state === 'getup' && (def.getupKind ?? 'normal') === 'normal' && def.stateFrame < 40) ||
         (def.state === 'juggle' && def.y < 0.35));
     if (isLandingDownHit) {
       if (!spec.hitsDowned) return;
+      // On high-leap pounce, attacker MUST actually be descending close to the opponent's body (not 1m up in the air!)
+      if (spec.isPounce && att.pounceIsHigh && att.y > 0.38) return;
       const isAkira2Hit =
         att.fighterId.startsWith('akira') &&
         (att.moveId === 'lowDown' || att.moveId === 'pounce');
       const maxDownHits = isAkira2Hit ? 2 : 1;
       if (att.moveHitCount >= maxDownHits) return;
-      if (!isAkira2Hit && def.downHitTaken) return;
-      if (isAkira2Hit && att.moveHitCount === 0 && def.downHitTaken) return;
+      if (!isPostKoFollowUp) {
+        if (!isAkira2Hit && def.downHitTaken) return;
+        if (isAkira2Hit && att.moveHitCount === 0 && def.downHitTaken) return;
+      }
 
       // For Akira's 2-hit down attacks, fire Hit 1 on landing / downward strike and Hit 2 on follow-up strike!
       if (isAkira2Hit) {
@@ -2251,17 +2379,47 @@ export class Vf1CombatEngine {
         if (att.moveHitCount === 1 && att.moveFrame < hit2Frame) return;
       }
 
-      const downRomReach = getV60RomMoveData(att.fighterId, att.moveId);
-      const distDown = Math.hypot(def.x - att.x, def.z - att.z);
-      // V60 script header b[16..19] abs(float32) reach + supine torso radius (~0.65m)
-      const maxDownReach = downRomReach && downRomReach.romReachM > 0
-        ? downRomReach.romReachM + (spec.isPounce ? 0.65 : 0.55)
-        : spec.isPounce ? 1.85 : 1.50;
-      if (distDown > maxDownReach) return;
+      // Tight 3D contact verification (eliminates phantom down-attack hits from 1.75m away or behind!):
+      let downConnected = false;
+      if (attRig && defRig) {
+        defRig.joints.torso.getWorldPosition(_hurtTorso);
+        defRig.joints.pelvis.getWorldPosition(_hurtPelvis);
+        defRig.joints.head.getWorldPosition(_hurtHead);
+        const attPart = spec.isPounce ? attRig.joints.pelvis : attRig.joints.wristR;
+        attPart.getWorldPosition(_capTip);
+        const attPart2 = spec.isPounce ? attRig.joints.torso : attRig.joints.wristL;
+        attPart2.getWorldPosition(_capBase);
+        const dMin = Math.min(
+          _capTip.distanceTo(_hurtTorso),
+          _capTip.distanceTo(_hurtPelvis),
+          _capTip.distanceTo(_hurtHead),
+          _capBase.distanceTo(_hurtTorso),
+          _capBase.distanceTo(_hurtPelvis)
+        );
+        const max3d = spec.isPounce ? 0.85 : 0.72;
+        if (dMin <= max3d) {
+          downConnected = true;
+          _limbPos.copy(_capTip);
+        }
+      } else {
+        const ddx = def.x - att.x;
+        const ddz = def.z - att.z;
+        const distDown = Math.hypot(ddx, ddz);
+        const fwdDot =
+          distDown > 0.01
+            ? (ddx * Math.sin(att.facingYaw) + ddz * Math.cos(att.facingYaw)) / distDown
+            : 1;
+        const maxDownReach = spec.isPounce ? 0.92 : 0.96;
+        if (distDown <= maxDownReach && (distDown < 0.45 || fwdDot >= 0.15)) {
+          downConnected = true;
+          _limbPos.set(def.x, 0.25, def.z);
+        }
+      }
+      if (!downConnected) return;
 
       // Transition just-landing juggle OR interrupted getup cleanly back to grounded knockdown
-      // so the victim plays the full authentic VF1 supine down-hit reaction (B1#116 + B1#117) instead of standing up!
-      if (def.state === 'juggle' || def.state === 'getup') {
+      // (preserve 'ko' state during post-KO follow-up!)
+      if (!isPostKoFollowUp && (def.state === 'juggle' || def.state === 'getup')) {
         def.state = 'knockdown';
         def.stateFrame = 18;
         def.getupKind = 'normal';
@@ -2277,18 +2435,17 @@ export class Vf1CombatEngine {
       att.moveHitCount++;
       if (att.moveHitCount >= maxDownHits) {
         att.moveHasHit = true;
-      } else if (isAkira2Hit) {
+      } else if (isAkira2Hit && !isPostKoFollowUp) {
         // Keep downed opponent pinned on the ring floor so Akira's 2nd follow-up ground punch connects cleanly!
         const kdDuration =
           this.autoTestLongDown && def.slot === 1 ? 240 : def.postThrowDown ? 42 : 56;
         def.stateFrame = Math.min(def.stateFrame, kdDuration - 22);
       }
-      def.downHitTaken = true;
-      // Authentic 1993 VF1 ROM supine down-hit reaction:
-      // Extend knocked-down recovery so victim stays flat through full ROM B1#116 (5f) + B1#117 (30f@30Hz = 60f@60Hz)!
-      // (Setting airLandBounce = true below makes kdDuration = 76, so capping stateFrame at 18 guarantees 58f recovery!)
-      const kdCap = this.autoTestLongDown && def.slot === 1 ? 240 - 58 : 76 - 58;
-      def.stateFrame = Math.min(def.stateFrame, kdCap);
+      if (!isPostKoFollowUp) {
+        def.downHitTaken = true;
+        const kdCap = this.autoTestLongDown && def.slot === 1 ? 240 - 58 : 76 - 58;
+        def.stateFrame = Math.min(def.stateFrame, kdCap);
+      }
       const pdx = def.x - att.x;
       const pdz = def.z - att.z;
       const pLen = Math.hypot(pdx, pdz);
@@ -2301,6 +2458,7 @@ export class Vf1CombatEngine {
       def.downHitReactFrames = 26;
       def.airLandBounce = true;
       def.postThrowDown = false;
+      this.sparkQueue.push({ x: def.x, y: 0.25, z: def.z, kind: 'heavy' });
       const pounceTbl = spec.isPounce ? Vf1CombatEngine.V60_POUNCE_208_278[att.fighterId] : undefined;
       const downRom = getV60RomMoveData(att.fighterId, att.moveId);
       const rawDownDmg = pounceTbl
@@ -2316,7 +2474,9 @@ export class Vf1CombatEngine {
           ? Math.round(downBaseDmg * 0.55)
           : Math.max(6, downBaseDmg - Math.round(downBaseDmg * 0.55) + 4)
         : downBaseDmg;
-      def.hp = Math.max(0, def.hp - hitDmg);
+      if (!isPostKoFollowUp) {
+        def.hp = Math.max(0, def.hp - hitDmg);
+      }
       att.comboCount++;
       att.comboTimer = 55;
       const calloutTxt = isAkira2Hit && att.moveHitCount === 2 ? '2 HIT DOWN ATTACK!' : 'DOWN ATTACK!';
@@ -2329,7 +2489,7 @@ export class Vf1CombatEngine {
       }
       this.hitstopFrames = 0;
       this.cameraShake = 0.12;
-      if (def.hp <= 0) {
+      if (!isPostKoFollowUp && def.hp <= 0) {
         this.triggerKo(att, def);
       } else {
         this.sfxQueue.push({ kind: 'hitHeavy' });
@@ -2370,9 +2530,15 @@ export class Vf1CombatEngine {
       rawRomDmg =
         att.jumpAttackKind === 'short'
           ? jkSpec.shortDmg
-          : att.jumpAttackKind === 'highFwd'
-            ? jkSpec.highFwdDmg
-            : jkSpec.highDmg;
+          : att.jumpAttackKind === 'shortBack'
+            ? jkSpec.shortBackDmg
+            : att.jumpAttackKind === 'highFwd'
+              ? jkSpec.highFwdDmg
+              : att.jumpAttackKind === 'highBack'
+                ? jkSpec.highBackDmg
+                : att.jumpAttackKind === 'highMid' || att.jumpAttackKind === 'highLow'
+                  ? 30
+                  : jkSpec.highDmg;
     }
     const effBaseDamage =
       rawRomDmg !== null
@@ -2625,7 +2791,16 @@ export class Vf1CombatEngine {
       kind: isHeavyImpact ? 'heavy' : 'hit',
     });
 
-    // K.O. check! (No KO hitstop freeze — authentic ROM VF1 ~1.3-1.9m KO blowback arc!)
+    // K.O. check! (During post-KO follow-up, pop the KO'd body up without double-triggering KO/wins!)
+    if (isPostKoFollowUp) {
+      def.state = 'juggle';
+      def.stateFrame = 0;
+      def.vx = pushDirX * Math.min(3.0, Math.max(1.4, spec.knockback * 0.7));
+      def.vz = pushDirZ * Math.min(3.0, Math.max(1.4, spec.knockback * 0.7));
+      def.vy = Math.min(4.2, Math.max(2.6, spec.launchY || 3.0));
+      this.sfxQueue.push({ kind: isHeavyImpact ? 'hitHeavy' : 'hitLight' });
+      return;
+    }
     if (def.hp <= 0) {
       this.hitstopFrames = 0;
       def.state = 'juggle';
@@ -3197,6 +3372,7 @@ export class Vf1CombatEngine {
       airLandBounce: f.airLandBounce,
       getupKind: f.getupKind,
       ringoutKind: f.ringoutKind,
+      jumpAttackKind: f.jumpAttackKind,
       throwAttackerId: f.throwAttackerId,
       activeThrowSlot: f.activeThrowSlot,
       victoryVariant: f.victoryVariant,
@@ -3206,10 +3382,19 @@ export class Vf1CombatEngine {
 
   private recordReplayFrame(): void {
     if (!this.replayEnabled || this.autoTestLongDown) return;
+    // Snapshot all combat SFX emitted during this simulation tick so Instant Replay plays full audio!
+    const tickSfx: CombatSfxEvent[] = [];
+    for (let i = this.frameSfxStartIdx; i < this.sfxQueue.length; i++) {
+      const ev = this.sfxQueue[i];
+      if (ev.kind !== 'roundStart' && ev.kind !== 'roundGo' && ev.kind !== 'victory') {
+        tickSfx.push({ ...ev });
+      }
+    }
     this.replayRing.push({
       p1: this.snapFighterForReplay(this.p1),
       p2: this.snapFighterForReplay(this.p2),
       cameraShake: this.cameraShake,
+      sfx: tickSfx,
     });
     if (this.replayRing.length > 180) {
       this.replayRing.shift();
@@ -3242,6 +3427,7 @@ export class Vf1CombatEngine {
     dst.airLandBounce = a.airLandBounce;
     dst.getupKind = a.getupKind ?? 'normal';
     dst.ringoutKind = a.ringoutKind;
+    dst.jumpAttackKind = a.jumpAttackKind;
     dst.throwAttackerId = a.throwAttackerId;
     dst.activeThrowSlot = a.activeThrowSlot;
     dst.victoryVariant = a.victoryVariant;
