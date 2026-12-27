@@ -10,6 +10,20 @@
   --ok: #34d399;
   --font-mono: 'JetBrains Mono', 'Cascadia Code', Consolas, monospace;
   --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans JP', sans-serif;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --hud-top-base: calc(8px + var(--safe-top));
+}
+
+@media (display-mode: fullscreen), (display-mode: standalone) {
+  :root {
+    --hud-top-base: max(36px, calc(8px + var(--safe-top)));
+  }
+}
+
+.layout.fullscreen-play {
+  --hud-top-base: max(36px, calc(8px + var(--safe-top)));
 }
 
 * {
@@ -419,8 +433,8 @@ input[type='range'] {
 
 .hud-top-right {
   position: absolute;
-  top: 12px;
-  right: 12px;
+  top: calc(var(--hud-top-base) + 4px);
+  right: calc(12px + var(--safe-right));
   background: rgba(9, 13, 24, 0.82);
   border: 1px solid var(--panel-border);
   backdrop-filter: blur(8px);
@@ -446,8 +460,8 @@ input[type='range'] {
 
 .hud-pause-pill {
   position: absolute;
-  top: 78px;
-  left: 60px;
+  top: calc(var(--hud-top-base) + 70px);
+  left: calc(60px + var(--safe-left));
   z-index: 40;
   background: rgba(9, 13, 24, 0.85);
   border: 1px solid var(--panel-border);
@@ -461,12 +475,12 @@ input[type='range'] {
 }
 
 .layout.fullscreen-play .hud-pause-pill {
-  left: 184px;
+  left: calc(184px + var(--safe-left));
 }
 
 .viewport-wrap:not(.playing) .hud-pause-pill {
-  top: 12px;
-  left: 60px;
+  top: calc(var(--hud-top-base) + 4px);
+  left: calc(60px + var(--safe-left));
 }
 
 .hud-pause-pill.paused {
@@ -605,8 +619,8 @@ input[type='range'] {
 .btn-exit-fs {
   display: none;
   position: absolute;
-  top: 78px;
-  left: 14px;
+  top: calc(var(--hud-top-base) + 70px);
+  left: calc(14px + var(--safe-left));
   z-index: 32;
   background: rgba(9, 13, 24, 0.85);
   border: 1px solid rgba(56, 189, 248, 0.45);
@@ -620,8 +634,8 @@ input[type='range'] {
 
 .audio-pill {
   position: absolute;
-  top: 78px;
-  left: 14px;
+  top: calc(var(--hud-top-base) + 70px);
+  left: calc(14px + var(--safe-left));
   z-index: 28;
   font-family: var(--font-mono);
   font-size: 11px;
@@ -634,12 +648,12 @@ input[type='range'] {
 }
 
 .layout.fullscreen-play .audio-pill {
-  left: 136px;
+  left: calc(136px + var(--safe-left));
 }
 
 .viewport-wrap:not(.playing) .audio-pill {
-  top: 12px;
-  left: 14px;
+  top: calc(var(--hud-top-base) + 4px);
+  left: calc(14px + var(--safe-left));
 }
 
 .audio-pill.locked {
@@ -665,8 +679,8 @@ input[type='range'] {
 }
 
 .viewport-wrap.playing .hud-top-right {
-  top: 78px;
-  right: 14px;
+  top: calc(var(--hud-top-base) + 70px);
+  right: calc(14px + var(--safe-right));
   min-width: 152px;
   padding: 5px 9px;
   font-size: 10px;
@@ -695,9 +709,9 @@ input[type='range'] {
 
 .vf-topbar {
   position: absolute;
-  top: 8px;
-  left: 14px;
-  right: 14px;
+  top: var(--hud-top-base);
+  left: calc(14px + var(--safe-left));
+  right: calc(14px + var(--safe-right));
   display: grid;
   grid-template-columns: 1fr 108px 1fr;
   align-items: start;
@@ -1220,8 +1234,8 @@ input[type='range'] {
 .vpad-quick-edit-pill {
   display: none;
   position: absolute;
-  top: 168px;
-  right: 14px;
+  top: calc(var(--hud-top-base) + 160px);
+  right: calc(14px + var(--safe-right));
   z-index: 33;
   background: rgba(15, 23, 42, 0.86);
   border: 1px solid rgba(56, 189, 248, 0.55);
@@ -1856,9 +1870,9 @@ input[type='range'] {
   .vf-topbar {
     grid-template-columns: 1fr 84px 1fr;
     gap: 5px;
-    left: 6px;
-    right: 6px;
-    top: 6px;
+    left: calc(6px + var(--safe-left));
+    right: calc(6px + var(--safe-right));
+    top: var(--hud-top-base);
   }
 
   .vf-side {
@@ -1909,25 +1923,25 @@ input[type='range'] {
   }
 
   .vf-replay-badge {
-    top: 66px;
+    top: calc(var(--hud-top-base) + 60px);
     font-size: 12px;
     padding: 3px 10px;
   }
 
   .viewport-wrap.playing .hud-top-right {
-    top: 66px;
-    right: 8px;
+    top: calc(var(--hud-top-base) + 60px);
+    right: calc(8px + var(--safe-right));
     min-width: 128px;
   }
 
   .viewport-wrap.playing .mobile-toggle {
-    top: 66px;
-    left: 8px;
+    top: calc(var(--hud-top-base) + 60px);
+    left: calc(8px + var(--safe-left));
   }
 
   .vpad-quick-edit-pill {
-    top: 158px;
-    right: 8px;
+    top: calc(var(--hud-top-base) + 152px);
+    right: calc(8px + var(--safe-right));
   }
 
   .astro-stick-base {
