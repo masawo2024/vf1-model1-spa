@@ -17,6 +17,7 @@ import { getMoveTotalFrames, VF1_MOVES, type AttackLimb, type MoveId } from './m
 
 export type FighterActionState =
   | 'idle'
+  | 'char_select'
   | 'walk_fwd'
   | 'walk_back'
   | 'dash_fwd'
@@ -746,6 +747,7 @@ export function selectRomClip(
 
   switch (f.state) {
     case 'idle':
+    case 'char_select':
       return {
         clip: getMotion(catalog, tbl.idle) ?? b1.get(VF1_BANK1_MOTIONS.idle),
         frameFloat: f.stateFrame * 0.5,
@@ -1237,6 +1239,7 @@ function computeCombatHandOpenness(
 
   switch (f.state) {
     case 'idle':
+    case 'char_select':
     case 'walk_fwd':
     case 'walk_back': {
       const v = Math.max(0.05, Math.min(1, stanceBase + (breath - 0.5) * 0.3));
@@ -1317,6 +1320,37 @@ export function applyCombatRigPose(
   dtSec = 1 / 60
 ): void {
   if (!motionCatalog || motionCatalog.bank1.size === 0) return;
+
+  if (f.state === 'char_select') {
+    // Clean upright Character Select bust pose: torso & head squarely face the 1P camera with subtle
+    // breathing/turn, and BOTH arms lowered naturally at the sides so NO fighter's hands (especially Jeffry's)
+    // can ever obscure their face!
+    const j = rig.joints;
+    const breath = Math.sin(timeSec * 2.2) * 0.012;
+    const headTurn = Math.sin(timeSec * 0.85) * 0.16;
+    rig.rootPose.position.set(0, rig.basePelvisY * 0.92 + breath, 0);
+    rig.rootPose.rotation.set(0, 0, 0);
+    j.torso.rotation.set(Math.PI * 0.5 + breath * 1.4, Math.PI * 0.5, 0, 'XZY');
+    j.head.rotation.set(-Math.PI * 0.5 + headTurn, Math.PI * 0.5, 0, 'XZY');
+    j.pelvis.rotation.set(-Math.PI * 0.5, Math.PI * 0.5, 0, 'XZY');
+    // Lower both arms naturally alongside the torso (well below chest/chin!)
+    j.shoulderL.rotation.set(0, -Math.PI * 0.90, 0.12, 'XZY');
+    j.elbowL.rotation.set(0, 0, 0.18);
+    j.wristL.rotation.set(0, 0, 0);
+    j.shoulderR.rotation.set(0, Math.PI * 0.90, 0.12, 'XZY');
+    j.elbowR.rotation.set(0, 0, 0.18);
+    j.wristR.rotation.set(0, 0, 0);
+    j.hipL.rotation.set(0, 0, 0);
+    j.kneeL.rotation.set(0, 0, 0);
+    j.hipR.rotation.set(0, 0, 0);
+    j.kneeR.rotation.set(0, 0, 0);
+    setRigHandOpenness(rig, 0.35, 0.35, 0.25);
+    updateRigFacialExpression(rig, 'idle', f.stateFrame, 0, dtSec > 0 ? dtSec : 1 / 60);
+    if (dtSec > 0) {
+      stepFighterHairPhysics(rig, dtSec);
+    }
+    return;
+  }
 
   const sel = selectRomClip(f, motionCatalog);
   const clip = sel.clip ?? motionCatalog.bank1.get(VF1_BANK1_MOTIONS.idle);

@@ -589,7 +589,7 @@ export class Vf1CombatEngine {
   public autoTestLongDown = false;
 
   public bannerTitle = 'ROUND 1';
-  public bannerSub = 'READY...';
+  public bannerSub = 'READY';
   public calloutP1 = '';
   public calloutP2 = '';
   public calloutTimerP1 = 0;
@@ -783,7 +783,7 @@ export class Vf1CombatEngine {
     this.p1.throwAttackerId = undefined;
     this.p2.throwAttackerId = undefined;
     this.bannerTitle = `ROUND ${this.roundNumber}`;
-    this.bannerSub = 'READY...';
+    this.bannerSub = 'READY';
     this.calloutP1 = '';
     this.calloutP2 = '';
     this.calloutTimerP1 = 0;
@@ -864,7 +864,7 @@ export class Vf1CombatEngine {
       // Exact V60 0xFD15CA..0xFD16C2 round-start camera fly-in runs 30f @ 30Hz (60f @ 60Hz) into GO!
       if (this.phaseFrame === 56) {
         this.bannerTitle = 'GO!';
-        this.bannerSub = 'FIGHT!';
+        this.bannerSub = '';
         this.sfxQueue.push({ kind: 'roundGo' });
       } else if (this.phaseFrame >= 76) {
         this.phase = 'fighting';
@@ -1016,8 +1016,8 @@ export class Vf1CombatEngine {
           this.phaseFrame = 0;
           const winner = this.p1.wins >= ROUNDS_TO_WIN ? this.p1 : this.p2;
           this.winnerSlot = winner.slot;
-          this.bannerTitle = `${winner.name} WINS!`;
-          this.bannerSub = 'PRESS ENTER OR REMATCH';
+          this.bannerTitle = `${winner.name} WINS`;
+          this.bannerSub = '';
           if (winner.state !== 'victory') {
             winner.state = 'victory';
             winner.stateFrame = 0;
@@ -2732,8 +2732,8 @@ export class Vf1CombatEngine {
         this.replayDone = false;
         this.phase = 'round_end';
         this.phaseFrame = 0;
-        this.bannerTitle = 'RING OUT!';
-        this.bannerSub = `${winner.name} TAKES ROUND ${this.roundNumber}`;
+        this.bannerTitle = 'RING OUT';
+        this.bannerSub = '';
         this.cameraShake = 0;
         this.sfxQueue.push({ kind: 'ringOut' });
         return;
@@ -3680,8 +3680,8 @@ export class Vf1CombatEngine {
       this.replayDone = false;
       this.phase = 'round_end';
       this.phaseFrame = 0;
-      this.bannerTitle = 'RING OUT!';
-      this.bannerSub = `${winner.name} TAKES ROUND ${this.roundNumber}`;
+      this.bannerTitle = 'RING OUT';
+      this.bannerSub = '';
       this.cameraShake = 0;
       this.sfxQueue.push({ kind: 'ringOut' });
       return;
@@ -3731,8 +3731,8 @@ export class Vf1CombatEngine {
     this.hitstopFrames = 0;
     this.cameraShake = fromThrow ? 0.04 : 0.12;
     const isExcellent = winner.hp === winner.maxHp;
-    this.bannerTitle = isExcellent ? 'EXCELLENT!' : 'K.O.!';
-    this.bannerSub = `${winner.name} TAKES ROUND ${this.roundNumber}`;
+    this.bannerTitle = isExcellent ? 'EXCELLENT' : 'K.O.';
+    this.bannerSub = '';
     this.sfxQueue.push({ kind: 'ko', isExcellent, fromThrow });
     void loser;
   }
@@ -3750,7 +3750,7 @@ export class Vf1CombatEngine {
     winner.stateFrame = 0;
     this.roundVictoryTriggered = true;
     this.bannerTitle = 'TIME OVER';
-    this.bannerSub = `${winner.name} WINS ON LIFE`;
+    this.bannerSub = '';
     this.sfxQueue.push({ kind: 'timeOver' });
     this.sfxQueue.push({
       kind: 'victory',

@@ -46,6 +46,7 @@ import { Vf1InputController } from './game/inputController';
 import { formatInputGlyphs, MoveTestController } from './game/moveTester';
 import { Vf1AttractDemoDirector } from './game/attractDemo';
 import { decodeRomTitleLogoDataUrl } from './model1/titleLogoDecoder';
+import { Vf1RomFontRenderer } from './model1/romFontRenderer';
 import {
   CHAR_SELECT_HEIGHT,
   CHAR_SELECT_WIDTH,
@@ -71,6 +72,8 @@ const VPAD_WIDGET_IDS: VPadWidgetId[] = ['stick', 'g', 'p', 'k'];
 const VPAD_LAYOUT_STORAGE_KEY = 'vf1_vpad_layout_v2';
 const QUALITY_STORAGE_KEY = 'vf1_graphics_quality_v1';
 const FULLSCREEN_ASPECT_STORAGE_KEY = 'vf1_fullscreen_aspect_v1';
+const TOUCH_PAD_STORAGE_KEY = 'vf1_show_touch_pad_v1';
+const MOVE_HUD_STORAGE_KEY = 'vf1_show_move_input_hud_v1';
 
 const ARCADE_STAGE_LADDER = ['jacky', 'jeffry', 'sarah', 'kage', 'pai', 'wolf', 'lau', 'akira', 'dural'] as const;
 const VPAD_X_MIN = 2;
@@ -134,7 +137,9 @@ class Vf1ViewerApp {
   private lastAttractUiKey = '';
   private lastAttractAct = '';
   private openingBgmPlayedThisCycle = false;
+  private waitingInitialTap = false;
   private romTitleLogoUrl: string | null = null;
+  private romFont: Vf1RomFontRenderer | null = null;
   private charSelectRenderer: Vf1RomCharSelectRenderer | null = null;
   private charSelectActive = false;
   private charSelectIdx = 0;
@@ -148,6 +153,7 @@ class Vf1ViewerApp {
   private arcadeStageIdx = 0;
   private arcadeAdvanceTimer = 0;
   private fullScreenAspect = false;
+  private showMoveAndInputHud = true;
   private showInputMonitor = true;
   private lastInputHudKey = '';
   private wasAutoTesting = false;
@@ -327,8 +333,9 @@ class Vf1ViewerApp {
               <div class="toggle-grid">
                 <label class="toggle"><input id="chk-play-sfx" type="checkbox" checked /> MultiPCM SFX</label>
                 <label class="toggle"><input id="chk-play-bgm" type="checkbox" checked /> ROM BGM</label>
-                <label class="toggle"><input id="chk-touch-pad" type="checkbox" /> Touch Pad</label>
+                <label class="toggle"><input id="chk-touch-pad" type="checkbox" /> 仮想パッド表示</label>
                 <label class="toggle"><input id="chk-play-30fps" type="checkbox" /> 30 FPS VF1</label>
+                <label class="toggle" style="grid-column: span 2;"><input id="chk-play-move-hud" type="checkbox" checked /> 技名・操作表示 (プレイ中HUD)</label>
                 <label class="toggle" style="grid-column: span 2;"><input id="chk-fullscreen-aspect" type="checkbox" /> 全画面比率表示 (OFF時は縦長画面で4:3上部表示)</label>
                 <label class="toggle" style="grid-column: span 2;"><input id="chk-spectate-mode" type="checkbox" /> 観戦モード (ランダムCPU連続バトル)</label>
               </div>
@@ -688,7 +695,7 @@ class Vf1ViewerApp {
           <div id="top-chrome-bar" class="top-chrome-bar">
             <div class="top-chrome-left">
               <div class="hud-top-right">
-                <div class="hud-build-ts" id="hud-build-ts">v127 · ${__VF1_BUILD_TIME__}</div>
+                <div class="hud-build-ts" id="hud-build-ts">v128 · ${__VF1_BUILD_TIME__}</div>
                 <div class="hud-stat-row">
                   <span class="hud-fps" id="hud-fps">-- FPS</span>
                   <span id="hud-framems">-- ms</span>
@@ -739,7 +746,6 @@ class Vf1ViewerApp {
                       <span id="hud-timer-sec" class="vf-timer-sec">30</span><span id="hud-timer-cs-wrap" class="vf-timer-cs-wrap"><span class="vf-timer-quote">"</span><span id="hud-timer-cs" class="vf-timer-cs">00</span></span>
                     </div>
                   </div>
-                  <span id="hud-round-label" class="vf-round-label">ROUND 1</span>
                 </div>
 
                 <div class="vf-side p2">
@@ -765,13 +771,17 @@ class Vf1ViewerApp {
               </div>
 
               <div id="hud-replay-badge" class="vf-replay-badge">
-                <span class="vf-replay-dot">●</span> REPLAY <span class="vf-replay-hint">P/K/G SKIP</span>
+                <canvas id="hud-replay-canvas" class="rom-font-canvas rom-font-replay"></canvas>
               </div>
 
               <div id="hud-banner" class="vf-banner">
-                <div id="hud-banner-title" class="vf-banner-title">ROUND 1</div>
-                <div id="hud-banner-sub" class="vf-banner-sub">READY...</div>
-                <button id="btn-hud-rematch" class="vf-rematch-btn">▶ REMATCH</button>
+                <canvas id="hud-banner-canvas" class="rom-font-canvas rom-font-banner"></canvas>
+                <div id="hud-banner-title" class="vf-banner-title" style="display:none;">ROUND 1</div>
+                <div id="hud-banner-sub" class="vf-banner-sub" style="display:none;"></div>
+                <div id="hud-match-end-actions" class="vf-match-end-actions">
+                  <button id="btn-hud-rematch" class="vf-rematch-btn">▶ REMATCH</button>
+                  <button id="btn-hud-exit-demo" class="vf-exit-demo-btn">⏹ 終了してデモへ</button>
+                </div>
               </div>
               <!-- 1993 VF1 Opening Attract Demo & Runtime ROM Title Logo Overlay -->
               <div id="attract-overlay" class="attract-overlay">
@@ -787,9 +797,11 @@ class Vf1ViewerApp {
                   <div id="attract-prof-style" class="attract-prof-style">BAJIQUAN / 八極拳</div>
                   <div id="attract-prof-country" class="attract-prof-country">JAPAN</div>
                 </div>
-                <div id="attract-demo-badge" class="attract-demo-badge">DEMO PLAY</div>
+                <div id="attract-demo-badge" class="attract-demo-badge">
+                  <canvas id="attract-demo-canvas" class="rom-font-canvas rom-font-demo"></canvas>
+                </div>
                 <div class="attract-footer">
-                  <span class="attract-press-start">PRESS START / TAP TO PLAY</span>
+                  <canvas id="attract-press-start-canvas" class="rom-font-canvas rom-font-press-start"></canvas>
                 </div>
               </div>
               <!-- 1:1 1993 VF1 ROM Character Select Overlay (496x384 live decoded from ROM + live 3D ROM Head!) -->
@@ -951,15 +963,33 @@ class Vf1ViewerApp {
       }
     }
 
-    // Show virtual Astro City stick & buttons by default on initial launch (user can toggle off via options)
-    this.showTouchPad = true;
-    this.el<HTMLInputElement>('chk-touch-pad').checked = true;
-    this.el('virtual-pad').classList.add('visible');
-    this.el('btn-vpad-quick-edit').classList.add('visible');
+    // Show virtual Astro City stick & buttons by default (persisted in localStorage; user can toggle OFF anytime!)
+    try {
+      const savedPad = window.localStorage.getItem(TOUCH_PAD_STORAGE_KEY);
+      this.showTouchPad = savedPad === null ? true : savedPad === '1';
+    } catch {
+      this.showTouchPad = true;
+    }
+    this.el<HTMLInputElement>('chk-touch-pad').checked = this.showTouchPad;
+    this.el('virtual-pad').classList.toggle('visible', this.showTouchPad);
+    this.el('btn-vpad-quick-edit').classList.toggle('visible', this.showTouchPad);
     this.vpadLayout = this.loadVPadLayout();
     this.applyVPadLayout();
     this.input.bindVirtualPad(this.el('virtual-pad'));
     this.bindVPadLayoutEditor();
+
+    // Load Move Name & Button/Input HUD visibility preference
+    try {
+      const savedMoveHud = window.localStorage.getItem(MOVE_HUD_STORAGE_KEY);
+      this.showMoveAndInputHud = savedMoveHud === null ? true : savedMoveHud === '1';
+    } catch {
+      this.showMoveAndInputHud = true;
+    }
+    this.showInputMonitor = this.showMoveAndInputHud;
+    this.el<HTMLInputElement>('chk-play-move-hud').checked = this.showMoveAndInputHud;
+    this.el<HTMLInputElement>('chk-input-hud').checked = this.showInputMonitor;
+    this.el('viewport-wrap').classList.toggle('hide-move-hud', !this.showMoveAndInputHud);
+    this.el('input-monitor-hud').classList.toggle('hidden', !this.showInputMonitor);
 
     // Populate palette dropdown
     const palSel = this.el<HTMLSelectElement>('palette-select');
@@ -1044,11 +1074,19 @@ class Vf1ViewerApp {
       }
     });
     this.el('btn-hud-rematch').addEventListener('click', () => {
+      if (this.isPaused) this.togglePauseState();
       void this.audio.unlock().then((ok) => {
         if (ok) this.startPlayBgmIfReady();
         this.updateAudioPillUi();
       });
       this.combat.resetMatch();
+    });
+    this.el('btn-hud-exit-demo').addEventListener('click', () => {
+      if (this.isPaused) this.togglePauseState();
+      this.arcadeModeActive = false;
+      this.spectateMode = false;
+      this.el<HTMLInputElement>('chk-spectate-mode').checked = false;
+      this.startAttractDemo(false);
     });
     this.el('btn-play-fullscreen').addEventListener('click', () => {
       void this.audio.unlock().then((ok) => {
@@ -1106,6 +1144,11 @@ class Vf1ViewerApp {
 
     window.addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+      if (this.waitingInitialTap && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        this.beginOpeningDemoAfterInitialTap();
+        return;
+      }
       if (this.attractDemo.active && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         void this.audio.unlock().then(() => this.openCharSelectFromAttract());
@@ -1124,28 +1167,40 @@ class Vf1ViewerApp {
         }
       }
     });
-    // Startup TAP TO PLAY overlay: unlocks Web Audio cleanly on first mobile tap without prematurely exiting Opening Demo!
+    // Startup TAP TO PLAY overlay: unlocks Web Audio AND starts the Opening Demo from frame 0!
     this.el('tap-to-play-overlay').addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      this.audioUserMuted = false;
-      void this.audio.unlock().then((ok) => {
-        if (ok) {
-          this.bgm.setEnabled(this.playBgmEnabled, this.audio.getContext());
-          if (this.attractDemo.active && this.lastAttractAct !== 'demo_bout' && !this.openingBgmPlayedThisCycle) {
-            this.startOpeningAttractBgm();
-          } else {
-            this.startPlayBgmIfReady();
-          }
-        }
-        this.updateAudioPillUi();
-      });
+      this.beginOpeningDemoAfterInitialTap();
+    });
+
+    // Virtual pad P/K/G buttons work cleanly to start from Opening Demo or confirm on Character Select (when NOT in layout edit mode!)
+    this.el('virtual-pad').addEventListener('pointerdown', (e) => {
+      if (this.vpadEditMode) return;
+      const btn = (e.target as HTMLElement)?.closest('[data-vbtn]');
+      if (!btn) return;
+      if (this.waitingInitialTap) {
+        this.beginOpeningDemoAfterInitialTap();
+        return;
+      }
+      if (this.attractDemo.active) {
+        void this.audio.unlock().then(() => this.openCharSelectFromAttract());
+        return;
+      }
+      if (this.charSelectActive && !this.charSelectConfirmed) {
+        this.confirmCharSelect();
+      }
     });
 
     this.el('game-screen').addEventListener('pointerdown', (e) => {
       if ((e.target as HTMLElement)?.closest('#char-select-overlay')) return;
       if (this.el('sidebar').classList.contains('open')) {
         this.setSidebarOpen(false);
+        return;
+      }
+      if (this.vpadEditMode) return;
+      if (this.waitingInitialTap) {
+        this.beginOpeningDemoAfterInitialTap();
         return;
       }
       if (this.attractDemo.active) {
@@ -1373,11 +1428,29 @@ class Vf1ViewerApp {
     });
     this.el<HTMLInputElement>('chk-touch-pad').addEventListener('change', (e) => {
       this.showTouchPad = (e.target as HTMLInputElement).checked;
+      try {
+        window.localStorage.setItem(TOUCH_PAD_STORAGE_KEY, this.showTouchPad ? '1' : '0');
+      } catch {
+        // ignore
+      }
       this.el('virtual-pad').classList.toggle('visible', this.showTouchPad);
       this.el('btn-vpad-quick-edit').classList.toggle('visible', this.showTouchPad);
       if (!this.showTouchPad && this.vpadEditMode) {
         this.setVPadEditMode(false);
       }
+      this.updatePlayBottomHint();
+    });
+    this.el<HTMLInputElement>('chk-play-move-hud').addEventListener('change', (e) => {
+      this.showMoveAndInputHud = (e.target as HTMLInputElement).checked;
+      this.showInputMonitor = this.showMoveAndInputHud;
+      try {
+        window.localStorage.setItem(MOVE_HUD_STORAGE_KEY, this.showMoveAndInputHud ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      this.el<HTMLInputElement>('chk-input-hud').checked = this.showInputMonitor;
+      this.el('viewport-wrap').classList.toggle('hide-move-hud', !this.showMoveAndInputHud);
+      this.el('input-monitor-hud').classList.toggle('hidden', !this.showInputMonitor);
       this.updatePlayBottomHint();
     });
     this.el<HTMLInputElement>('chk-play-30fps').addEventListener('change', (e) => {
@@ -1492,6 +1565,17 @@ class Vf1ViewerApp {
       if (this.charSelectActive) {
         if (!this.charSelectConfirmed) {
           this.pollCharSelectGamepad();
+          // Also allow virtual stick Left/Right to navigate Character Select when not editing pad layout!
+          if (!this.vpadEditMode && this.charSelectPadCooldown === 0) {
+            const vpIn = this.input.sampleP1(true);
+            if (vpIn.forward) {
+              this.charSelectPadCooldown = 14;
+              this.selectCharCursor((this.charSelectIdx + 1) % VF1_CHAR_SELECT_IDS.length);
+            } else if (vpIn.back) {
+              this.charSelectPadCooldown = 14;
+              this.selectCharCursor((this.charSelectIdx + VF1_CHAR_SELECT_IDS.length - 1) % VF1_CHAR_SELECT_IDS.length);
+            }
+          }
           if (this.charSelectTimerFrames > 0) {
             this.charSelectTimerFrames--;
           } else {
@@ -1508,9 +1592,8 @@ class Vf1ViewerApp {
         this.drawCharSelectRomCanvas(timerSec);
         this.syncCharSelectHeadWindowOffset();
 
-        // Keep 3D ROM Head framed inside the exact 1P window cutout (0xFD278B)
-        this.syncCharSelectHeadWindowOffset();
-        this.combat.p1.state = this.charSelectConfirmed ? 'victory' : 'idle';
+        // Upright unobstructed arms-down Character Select pose (fixes Jeffry's hand blocking face!)
+        this.combat.p1.state = this.charSelectConfirmed ? 'victory' : 'char_select';
         this.combat.p1.stateFrame++;
         const rigs = this.viewer.getRigs();
         let headX = 0;
@@ -1525,8 +1608,8 @@ class Vf1ViewerApp {
         }
         const hp = V60_CHAR_SELECT_HEAD_POSE[this.charSelectIdx] ?? V60_CHAR_SELECT_HEAD_POSE[0];
         // Frame full head (hair/headband/hat, face, chin & upper shoulders) naturally inside the 1P cutout window
-        const dist = Math.max(1.36, hp.z * 1.56);
-        const yaw = hp.yawOffset;
+        const dist = Math.max(1.32, hp.z * 1.48);
+        const yaw = hp.yawOffset * 0.85;
         return {
           p1: this.combat.p1,
           p2: this.combat.p2,
@@ -1548,6 +1631,32 @@ class Vf1ViewerApp {
 
       // === 1993 VF1 OPENING ATTRACT DEMO MODE ===
       if (this.attractDemo.active) {
+        // Hold Opening Demo cleanly at Cut 0 frame 0 until user performs the initial TAP TO PLAY!
+        if (this.waitingInitialTap) {
+          return {
+            p1: this.combat.p1,
+            p2: this.combat.p2,
+            phase: 'fighting',
+            cameraShake: 0,
+            hideP2: false,
+            customCamera: {
+              pos: [2.0, 1.0, 9.0],
+              look: [0.0, 1.0, 0.0],
+              fov: 44,
+              hardCut: true,
+            },
+          };
+        }
+        if (this.isPaused) {
+          return {
+            p1: this.combat.p1,
+            p2: this.combat.p2,
+            phase: 'fighting',
+            cameraShake: 0,
+            hideP2: false,
+            customCamera: null,
+          };
+        }
         const af = this.attractDemo.step();
         if (!af) return null;
         this.lastAttractAct = af.act;
@@ -1635,19 +1744,17 @@ class Vf1ViewerApp {
       }
 
       // === 1993 VF1 ARCADE MODE STAGE PROGRESSION ===
+      // Stages 1..8 auto-advance on victory; on Stage 9 (Dural) clear OR any defeat (GAME OVER),
+      // stop and let the user choose between REMATCH or returning to Opening Demo!
       if (this.arcadeModeActive && this.combat.phase === 'match_end') {
-        if (this.combat.p1.wins >= this.combat.p2.wins) {
+        if (
+          this.combat.p1.wins >= this.combat.p2.wins &&
+          this.arcadeStageIdx < ARCADE_STAGE_LADDER.length - 1
+        ) {
           this.arcadeAdvanceTimer++;
-          const waitFrames = this.arcadeStageIdx >= ARCADE_STAGE_LADDER.length - 1 ? 280 : 200;
-          if (this.arcadeAdvanceTimer >= waitFrames) {
+          if (this.arcadeAdvanceTimer >= 200) {
             this.arcadeAdvanceTimer = 0;
-            if (this.arcadeStageIdx < ARCADE_STAGE_LADDER.length - 1) {
-              this.startArcadeStage(this.arcadeStageIdx + 1);
-            } else {
-              // Cleared all 8 stages + Dural! Return to Opening Attract Demo
-              this.arcadeModeActive = false;
-              this.startAttractDemo();
-            }
+            this.startArcadeStage(this.arcadeStageIdx + 1);
           }
         }
       } else {
@@ -2129,11 +2236,29 @@ class Vf1ViewerApp {
       bankSel.appendChild(opt);
     }
 
-    // Decode authentic 496x384 1993 VF1 Title Logo & Character Select 2D Tilegen at runtime from loaded ROM!
+    // Decode authentic 496x384 1993 VF1 Title Logo, Character Select, & 16x24 Bitmap Fonts at runtime from loaded ROM!
     this.romTitleLogoUrl = decodeRomTitleLogoDataUrl(romSet);
     const logoImg = document.getElementById('attract-rom-logo-img') as HTMLImageElement | null;
     if (logoImg && this.romTitleLogoUrl) {
       logoImg.src = this.romTitleLogoUrl;
+    }
+    this.romFont = Vf1RomFontRenderer.create(romSet);
+    if (this.romFont) {
+      this.romFont.drawToCanvas(
+        this.el<HTMLCanvasElement>('attract-press-start-canvas'),
+        ['PRESS START'],
+        'yellow'
+      );
+      this.romFont.drawToCanvas(
+        this.el<HTMLCanvasElement>('attract-demo-canvas'),
+        ['DEMO PLAY'],
+        'yellow'
+      );
+      this.romFont.drawToCanvas(
+        this.el<HTMLCanvasElement>('hud-replay-canvas'),
+        ['REPLAY'],
+        'yellow'
+      );
     }
     this.charSelectRenderer = Vf1RomCharSelectRenderer.create(romSet);
 
@@ -2142,17 +2267,35 @@ class Vf1ViewerApp {
     this.rebuildPcmList();
     this.previewSelectedSample(false);
 
-    // Authentic 1993 Arcade Cabinet Boot: launch directly into Opening Attract Demo!
+    // Authentic 1993 Arcade Cabinet Boot: wait for initial TAP TO PLAY when audio is locked, then start Opening Demo!
     this.applyViewportAspectLayout();
-    this.startAttractDemo();
+    this.startAttractDemo(true);
   }
 
-  private shortFighterName(defName: string): string {
-    return defName
+  /**
+   * Exact 1993 VF1 V60 ROM short fighter name under HP bar (0xFD25AC..0xFD25EB):
+   * FIRST NAME ONLY — NEVER full name or 2P suffix!
+   */
+  private shortFighterName(idOrName: string): string {
+    const base = idOrName.toLowerCase().replace(/-2p$/, '');
+    const V60_SHORT: Record<string, string> = {
+      akira: 'AKIRA',
+      pai: 'PAI',
+      lau: 'LAU',
+      wolf: 'WOLF',
+      jeffry: 'JEFFRY',
+      kage: 'KAGE',
+      sarah: 'SARAH',
+      jacky: 'JACKY',
+      dural: 'DURAL',
+    };
+    if (V60_SHORT[base]) return V60_SHORT[base];
+    const firstWord = idOrName
       .replace(/^\[[^\]]+\]\s*/, '')
       .replace(/\s*\([^)]*\)/g, '')
       .trim()
-      .toUpperCase();
+      .split(/\s+/)[0];
+    return (firstWord || 'AKIRA').toUpperCase();
   }
 
   private enterPlayMode(resetMatch: boolean): void {
@@ -2203,8 +2346,8 @@ class Vf1ViewerApp {
     this.combat.setDifficulty(this.cpuDifficulty);
     if (resetMatch) {
       this.combat.resetMatch(
-        this.shortFighterName(p1Def.name),
-        this.shortFighterName(p2Def.name),
+        this.shortFighterName(p1Def.id),
+        this.shortFighterName(p2Def.id),
         p1Def.id,
         p2Def.id
       );
@@ -2309,8 +2452,32 @@ class Vf1ViewerApp {
     }
   }
 
-  private startAttractDemo(): void {
+  private beginOpeningDemoAfterInitialTap(): void {
+    this.audioUserMuted = false;
+    const wasWaiting = this.waitingInitialTap;
+    this.waitingInitialTap = false;
+    void this.audio.unlock().then((ok) => {
+      if (ok) {
+        this.bgm.setEnabled(this.playBgmEnabled, this.audio.getContext());
+        if (wasWaiting && this.attractDemo.active) {
+          this.attractDemo.start();
+          this.lastAttractUiKey = '';
+          this.lastAttractAct = 'v60_opening';
+          this.openingBgmPlayedThisCycle = false;
+          this.startOpeningAttractBgm();
+        } else if (this.attractDemo.active && this.lastAttractAct !== 'demo_bout' && !this.openingBgmPlayedThisCycle) {
+          this.startOpeningAttractBgm();
+        } else {
+          this.startPlayBgmIfReady();
+        }
+      }
+      this.updateAudioPillUi();
+    });
+  }
+
+  private startAttractDemo(waitForTapIfLocked = false): void {
     if (!this.romSet || !this.catalog) return;
+    if (this.isPaused) this.togglePauseState();
     this.charSelectActive = false;
     this.charSelectConfirmed = false;
     this.arcadeModeActive = false;
@@ -2326,6 +2493,7 @@ class Vf1ViewerApp {
     this.lastAttractUiKey = '';
     this.lastAttractAct = 'v60_opening';
     this.openingBgmPlayedThisCycle = false;
+    this.waitingInitialTap = waitForTapIfLocked && !this.audio.isRunning() && !this.audioUserMuted;
     this.el('viewport-wrap').classList.add('playing', 'attract-mode');
     this.el('viewport-wrap').classList.remove('char-select-mode');
     this.el('attract-overlay').classList.add('visible');
@@ -2340,7 +2508,11 @@ class Vf1ViewerApp {
     });
     this.viewer.setPlayMode(true);
     this.updateArcadeDebugButtonLabel();
-    this.startOpeningAttractBgm();
+    if (!this.waitingInitialTap) {
+      this.startOpeningAttractBgm();
+    } else {
+      this.bgm.stop();
+    }
     this.updateAudioPillUi();
   }
 
@@ -2592,8 +2764,8 @@ class Vf1ViewerApp {
       // Act 2 Demo Play is SILENT (no BGM, SFX only!)
       this.bgm.stop();
       this.combat.resetMatch(
-        this.shortFighterName(p1Def.name),
-        this.shortFighterName(p2Def.name),
+        this.shortFighterName(p1Def.id),
+        this.shortFighterName(p2Def.id),
         p1Def.id,
         p2Def.id
       );
@@ -2657,6 +2829,11 @@ class Vf1ViewerApp {
 
   private togglePauseState(): void {
     this.isPaused = !this.isPaused;
+    if (this.isPaused) {
+      this.bgm.pause();
+    } else {
+      this.bgm.resume(this.audio.getContext());
+    }
     const pBtn = document.getElementById('btn-hud-pause');
     if (pBtn) {
       pBtn.textContent = this.isPaused ? '▶' : '⏸';
@@ -2667,7 +2844,7 @@ class Vf1ViewerApp {
 
   private updatePlayBottomHint(): void {
     const bar = this.el('hud-bottom');
-    if (this.showTouchPad && this.connectedGamepadCount === 0) {
+    if (!this.showMoveAndInputHud || (this.showTouchPad && this.connectedGamepadCount === 0)) {
       bar.style.display = 'none';
       return;
     }
@@ -2852,6 +3029,8 @@ class Vf1ViewerApp {
       snap.p1.lastMove,
       snap.p2.lastMove,
       snap.phase,
+      this.showMoveAndInputHud ? 1 : 0,
+      this.arcadeModeActive ? 1 : 0,
     ].join('|');
     if (key === this.lastHudKey) return;
     this.lastHudKey = key;
@@ -2874,9 +3053,6 @@ class Vf1ViewerApp {
     this.el('hud-p2-pip-0').classList.toggle('won', snap.p2.wins >= 1);
     this.el('hud-p2-pip-1').classList.toggle('won', snap.p2.wins >= 2);
 
-    this.el('hud-round-label').textContent = this.arcadeModeActive
-      ? `STAGE ${this.arcadeStageIdx + 1} · R${snap.roundNumber}`
-      : `ROUND ${snap.roundNumber}`;
     const timerEl = this.el('hud-timer');
     const secEl = this.el('hud-timer-sec');
     const csWrap = this.el('hud-timer-cs-wrap');
@@ -2893,19 +3069,40 @@ class Vf1ViewerApp {
 
     this.el('hud-replay-badge').classList.toggle('visible', snap.isReplay);
 
-    this.el('hud-p1-move').textContent = snap.p1.lastMove;
-    this.el('hud-p2-move').textContent = snap.p2.lastMove;
-    this.el('hud-p1-callout').textContent = snap.calloutP1;
-    this.el('hud-p2-callout').textContent = snap.calloutP2;
+    this.el('hud-p1-move').textContent = this.showMoveAndInputHud ? snap.p1.lastMove : '';
+    this.el('hud-p2-move').textContent = this.showMoveAndInputHud ? snap.p2.lastMove : '';
+    this.el('hud-p1-callout').textContent = this.showMoveAndInputHud ? snap.calloutP1 : '';
+    this.el('hud-p2-callout').textContent = this.showMoveAndInputHud ? snap.calloutP2 : '';
+
+    const isArcadeGameOver =
+      this.arcadeModeActive && snap.phase === 'match_end' && snap.p1.wins < snap.p2.wins;
+    const isArcadeAutoAdvancing =
+      this.arcadeModeActive &&
+      snap.phase === 'match_end' &&
+      snap.p1.wins >= snap.p2.wins &&
+      this.arcadeStageIdx < ARCADE_STAGE_LADDER.length - 1;
 
     const banner = this.el('hud-banner');
     const showBanner = snap.bannerTitle.length > 0 && !snap.isReplay;
     banner.classList.toggle('visible', showBanner);
     if (showBanner) {
-      this.el('hud-banner-title').textContent = snap.bannerTitle;
-      this.el('hud-banner-sub').textContent = snap.bannerSub;
+      const displayTitle = isArcadeGameOver ? 'GAME OVER' : snap.bannerTitle;
+      const lines = snap.bannerSub ? [displayTitle, snap.bannerSub] : [displayTitle];
+      const bannerCanvas = this.el<HTMLCanvasElement>('hud-banner-canvas');
+      if (this.romFont && this.romFont.drawToCanvas(bannerCanvas, lines, 'yellow', 8)) {
+        bannerCanvas.style.display = 'block';
+        this.el('hud-banner-title').style.display = 'none';
+        this.el('hud-banner-sub').style.display = 'none';
+      } else {
+        bannerCanvas.style.display = 'none';
+        this.el('hud-banner-title').style.display = 'block';
+        this.el('hud-banner-title').textContent = displayTitle;
+        this.el('hud-banner-sub').style.display = snap.bannerSub ? 'block' : 'none';
+        this.el('hud-banner-sub').textContent = snap.bannerSub;
+      }
     }
-    this.el('btn-hud-rematch').classList.toggle('visible', snap.phase === 'match_end');
+    const showEndChoices = snap.phase === 'match_end' && !isArcadeAutoAdvancing && !this.spectateMode;
+    this.el('hud-match-end-actions').classList.toggle('visible', showEndChoices);
   }
 
   private updateAudioPillUi(): void {
@@ -2927,8 +3124,9 @@ class Vf1ViewerApp {
     }
     const ttp = document.getElementById('tap-to-play-overlay');
     if (ttp) {
-      // Show startup TAP TO PLAY banner whenever ROM is loaded and Web Audio is awaiting first user gesture!
-      const needTapUnlock = !!this.romSet && !this.audio.isRunning() && !this.audioUserMuted;
+      // Show startup TAP TO PLAY banner whenever ROM is loaded and awaiting initial user tap / Web Audio unlock!
+      const needTapUnlock =
+        !!this.romSet && (this.waitingInitialTap || (!this.audio.isRunning() && !this.audioUserMuted));
       ttp.classList.toggle('visible', needTapUnlock);
     }
   }

@@ -100,6 +100,7 @@ export class SegaModel1BgmPlayer {
   private volume = 1.0;
   private enabled = true;
   private playing = false;
+  private paused = false;
   private loopTrack = true;
   private currentTrack: Vf1BgmTrackInfo | null = null;
   private chunkIndex = 0;
@@ -372,7 +373,39 @@ export class SegaModel1BgmPlayer {
   }
 
   public isPlaying(): boolean {
-    return this.playing;
+    return this.playing && !this.paused;
+  }
+
+  public isPaused(): boolean {
+    return this.paused;
+  }
+
+  public pause(): void {
+    if (!this.playing || this.paused) return;
+    this.paused = true;
+    if (this.timerId !== null) {
+      window.clearInterval(this.timerId);
+      this.timerId = null;
+    }
+    if (this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend();
+    }
+  }
+
+  public resume(ctx?: AudioContext | null): void {
+    if (!this.paused) return;
+    this.paused = false;
+    const targetCtx = ctx ?? this.ctx;
+    if (targetCtx) {
+      this.ctx = targetCtx;
+      if (targetCtx.state === 'suspended') {
+        void targetCtx.resume();
+      }
+    }
+    if (this.playing && this.currentTrack && this.timerId === null) {
+      this.timerId = window.setInterval(() => this.schedulerTick(), 25);
+      this.schedulerTick();
+    }
   }
 
   public getCurrentSlotId(): number {
@@ -389,6 +422,7 @@ export class SegaModel1BgmPlayer {
 
   public stop(): void {
     this.playing = false;
+    this.paused = false;
     if (this.timerId !== null) {
       window.clearInterval(this.timerId);
       this.timerId = null;
@@ -459,6 +493,7 @@ export class SegaModel1BgmPlayer {
     this.applyHardwarePreset(track.bank);
 
     this.chunkIndex = 0;
+    this.paused = false;
     this.loadCurrentChunk(ctx.currentTime + 0.04);
     this.playing = true;
 
@@ -477,7 +512,7 @@ export class SegaModel1BgmPlayer {
   }
 
   private schedulerTick(): void {
-    if (!this.playing || !this.ctx || !this.currentTrack) return;
+    if (!this.playing || this.paused || !this.ctx || !this.currentTrack) return;
     if (this.ctx.state === 'suspended') {
       void this.ctx.resume();
       return;
