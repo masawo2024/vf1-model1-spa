@@ -640,10 +640,11 @@ export class Vf1CombatEngine {
   public sfxQueue: CombatSfxEvent[] = [];
   public sparkQueue: HitSparkEvent[] = [];
 
-  // CPU AI internal timer state
-  private aiDecisionCooldown = 0;
-  private aiAction: 'idle' | 'approach' | 'retreat' | 'guard' | 'crouch_guard' = 'idle';
-  private aiActionTimer = 0;
+  // Per-slot CPU AI internal timer & multi-frame command macro queues (prevents P1/P2 CPU clobbering in Debug/Spectate!)
+  private aiDecisionCooldown: [number, number] = [0, 0];
+  private aiAction: ['idle' | 'approach' | 'retreat' | 'guard' | 'crouch_guard', 'idle' | 'approach' | 'retreat' | 'guard' | 'crouch_guard'] = ['idle', 'idle'];
+  private aiActionTimer: [number, number] = [0, 0];
+  private aiMacroQueue: [Array<Partial<FighterInput>>, Array<Partial<FighterInput>>] = [[], []];
   private aiInput: FighterInput = createEmptyInput();
   private dummyInput: FighterInput = createEmptyInput();
 
@@ -787,6 +788,11 @@ export class Vf1CombatEngine {
     this.timerFrames = this.roundTimeLimitFrames;
     this.hitstopFrames = 0;
     this.slowMoCounter = 0;
+    this.aiDecisionCooldown = [0, 0];
+    this.aiAction = ['idle', 'idle'];
+    this.aiActionTimer = [0, 0];
+    this.aiMacroQueue[0].length = 0;
+    this.aiMacroQueue[1].length = 0;
     this.activeThrow = null;
     this.p1.throwAttackerId = undefined;
     this.p2.throwAttackerId = undefined;
@@ -2373,7 +2379,10 @@ export class Vf1CombatEngine {
     ) {
       return false;
     }
-    return Math.hypot(def.x - att.x, def.z - att.z) <= 1.24;
+    // Exact V60 0xFF03E3..0xFF03F9 throw distance: 1.50m (#3FC00000), Wolf/Jeffry = 1.60m (#3FCCCCCD)
+    const base = att.fighterId.replace(/-2p$/, '');
+    const maxThrowDist = base === 'wolf' || base === 'jeffry' ? 1.60 : 1.50;
+    return Math.hypot(def.x - att.x, def.z - att.z) <= maxThrowDist;
   }
 
   /**
@@ -4059,9 +4068,12 @@ export class Vf1CombatEngine {
 
   /**
    * Responsive VF1 Arcade CPU AI (Easy / Normal / Hard):
-   * Handles spacing, ring-edge safety, defensive guarding, P-P-K / launcher juggles, sweeps & throws!
+   * Per-slot state + authentic multi-frame FighterInput command macros (Akira guard-breaks / Tetsuzanko /
+   * 連捶背旋腿 / 連環腿 / 猛虎硬爬山 / 独歩頂膝, Sarah Combo Somersault, Jacky P-P-←+P-K, Pai/Lau 4-hit low,
+   * Wolf Giant Swing, Jeffry Splash Mountain, and V60 1.50m/1.60m throw range!).
    */
   private computeCpuInput(me: FighterState, opp: FighterState): FighterInput {
+    const s = me.slot;
     const inp = this.aiInput;
     inp.forward = false;
     inp.back = false;
@@ -4082,59 +4094,148 @@ export class Vf1CombatEngine {
     const dx = opp.x - me.x;
     const dz = opp.z - me.z;
     const dist = Math.hypot(dx, dz);
+    const fBase = me.fighterId.replace(/-2p$/, '');
+    const fKey = fBase.startsWith('akira') ? 'akira' : fBase;
+    const throwRange = fKey === 'wolf' || fKey === 'jeffry' ? 1.58 : 1.48;
+
+    // Abort queued multi-frame command macro if interrupted by hitstun/knockdown/throw/ringout
+    const macro = this.aiMacroQueue[s];
+    if (
+      macro.length > 0 &&
+      (me.state === 'hitstun' ||
+        me.state === 'knockdown' ||
+        me.state === 'thrown' ||
+        me.state === 'juggle' ||
+        me.state === 'ringout' ||
+        me.state === 'ko' ||
+        me.state === 'getup')
+    ) {
+      macro.length = 0;
+    }
+
+    // Drain active multi-frame command macro (uses 100% real FighterInput pipeline!)
+    if (macro.length > 0) {
+      const step = macro.shift()!;
+      if (step.forward) inp.forward = true;
+      if (step.back) inp.back = true;
+      if (step.up) inp.up = true;
+      if (step.down) inp.down = true;
+      if (step.p) inp.p = true;
+      if (step.k) inp.k = true;
+      if (step.g) inp.g = true;
+      if (step.pPressed) inp.pPressed = true;
+      if (step.kPressed) inp.kPressed = true;
+      if (step.gPressed) inp.gPressed = true;
+      if (step.throwPressed) inp.throwPressed = true;
+      if (step.pkPressed) inp.pkPressed = true;
+      if (step.kgPressed) inp.kgPressed = true;
+      if (step.dashFwdPressed) inp.dashFwdPressed = true;
+      if (step.backstepPressed) inp.backstepPressed = true;
+      return inp;
+    }
 
     // V60 per-character CPU AI profile (epr-16080/16081 @ 0xFD0B50..0xFD105C)
     const ai = getV60CpuAiProfile(me.fighterId);
 
     // Difficulty parameters scaled by exact per-character V60 AI profile
     const baseBlock = this.difficulty === 'easy' ? 0.2 : this.difficulty === 'normal' ? 0.52 : 0.78;
-    const baseAggro = this.difficulty === 'easy' ? 0.04 : this.difficulty === 'normal' ? 0.09 : 0.14;
-    const baseCombo = this.difficulty === 'easy' ? 0.40 : this.difficulty === 'normal' ? 0.78 : 0.94;
+    const baseAggro = this.difficulty === 'easy' ? 0.05 : this.difficulty === 'normal' ? 0.11 : 0.16;
+    const baseCombo = this.difficulty === 'easy' ? 0.48 : this.difficulty === 'normal' ? 0.84 : 0.96;
     const blockProb = Math.min(0.95, baseBlock * ai.guardMult);
-    const aggroProb = Math.min(0.32, baseAggro * ai.aggroMult);
+    const aggroProb = Math.min(0.36, baseAggro * ai.aggroMult);
     const comboProb = Math.min(0.98, baseCombo * ai.comboMult);
 
-    // 1. Continue authentic per-fighter ROM combo chain if attacking (generous chain window)!
+    // 1. Continue authentic per-fighter ROM combo chains (incl. directional branches: Sarah P-P-←+K Combo Somersault,
+    //    Jacky P-P-←+P-K, Pai/Lau P-P-P-↓+K, Sarah →+P-K, Akira 連捶背旋腿 spP->spPP->spPPP->spPPPK & 連環腿 dashK->dashKK!)
     if (
       me.state === 'attack' &&
       me.moveId &&
-      (me.moveId === 'p1' || me.moveId === 'p2' || me.moveId === 'p3' || me.moveId === 'k' || me.moveId === 'ppbp')
+      (me.moveId === 'p1' ||
+        me.moveId === 'p2' ||
+        me.moveId === 'p3' ||
+        me.moveId === 'k' ||
+        me.moveId === 'fp' ||
+        me.moveId === 'ppbp' ||
+        me.moveId === 'spP' ||
+        me.moveId === 'spPP' ||
+        me.moveId === 'spPPP' ||
+        me.moveId === 'dashK')
     ) {
       const timing = getFighterMoveTiming(me.fighterId, me.moveId);
       if (
-        me.moveFrame >= timing.chain60 - 4 &&
-        me.moveFrame <= timing.chain60 + 2 &&
-        dist < 2.1 &&
+        me.moveFrame >= timing.chain60 - 5 &&
+        me.moveFrame <= timing.chain60 + 3 &&
+        dist < 2.3 &&
         Math.random() < comboProb
       ) {
+        // Check directional showcase combo branches FIRST!
+        const backK = getFighterComboNext(me.fighterId, me.moveId, 'k', { down: false, back: true });
+        const backP = getFighterComboNext(me.fighterId, me.moveId, 'p', { down: false, back: true });
+        const downK = getFighterComboNext(me.fighterId, me.moveId, 'k', { down: true, back: false });
         const wantP = getFighterComboNext(me.fighterId, me.moveId, 'p', { down: false, back: false });
         const wantK = getFighterComboNext(me.fighterId, me.moveId, 'k', { down: false, back: false });
+
+        // Sarah P-P-P-←+K Combo Somersault!
+        if (backK && backK !== wantK && Math.random() < 0.62) {
+          inp.back = true;
+          inp.k = true;
+          inp.kPressed = true;
+          return inp;
+        }
+        // Jacky P-P-←+P (Backfist -> Spin Kick)!
+        if (backP && backP !== wantP && Math.random() < 0.50) {
+          inp.back = true;
+          inp.p = true;
+          inp.pPressed = true;
+          return inp;
+        }
+        // Pai / Lau / Sarah P-P-P-↓+K (4-hit low finish)!
+        if (downK && downK !== wantK && Math.random() < 0.56) {
+          inp.down = true;
+          inp.k = true;
+          inp.kPressed = true;
+          return inp;
+        }
         if (wantP && wantK) {
-          if (Math.random() < 0.56) inp.pPressed = true;
-          else inp.kPressed = true;
+          // Prefer full 3-4 hit combos (P-P-P-←+K / P-P-P-↓+K / Akira spP-spPP-spPPP-spPPPK)!
+          const pBias = me.moveId === 'p1' || me.moveId === 'p2' || me.moveId === 'spP' || me.moveId === 'spPP' ? 0.76 : 0.58;
+          if (Math.random() < pBias) {
+            inp.p = true;
+            inp.pPressed = true;
+          } else {
+            inp.k = true;
+            inp.kPressed = true;
+          }
           return inp;
         } else if (wantP) {
+          inp.p = true;
           inp.pPressed = true;
           return inp;
         } else if (wantK) {
+          inp.k = true;
           inp.kPressed = true;
-          if (me.moveId === 'p3' && Math.random() < 0.45) inp.down = true;
           return inp;
         }
       }
     }
 
-    // 2. Juggle follow-up when player is floating in mid-air! (Don't hijack an in-progress pounce jump!)
-    if (me.state !== 'jump' && opp.state === 'juggle' && dist < 2.0 && opp.y > 0.20 && opp.y < 1.75) {
-      if (Math.random() < comboProb * 0.28) {
-        inp.pPressed = true;
+    // 2. Juggle follow-up when opponent is floating in mid-air! (Don't hijack an in-progress pounce jump!)
+    if (me.state !== 'jump' && opp.state === 'juggle' && dist < 2.1 && opp.y > 0.20 && opp.y < 1.75) {
+      if (Math.random() < comboProb * 0.34) {
+        if (fKey === 'sarah' && Math.random() < 0.38) {
+          inp.up = true;
+          inp.back = true;
+          inp.k = true;
+          inp.kPressed = true;
+        } else {
+          inp.p = true;
+          inp.pPressed = true;
+        }
         return inp;
       }
     }
 
     // 2b. Aggressive 1993 VF1 CPU Down Attack (↑+P short-hop & high-leap pounce onto knocked-down opponent!)
-    // Use the exact same V60 bit 0xF targetability check (isOpponentDownTargetable) as stepFighter()
-    // so the CPU never aborts a jump-pounce into an empty jump or normal jump punch when opp transitions into getup!
     if (
       this.isOpponentDownTargetable(opp, 0.45) &&
       !opp.downHitTaken &&
@@ -4143,7 +4244,6 @@ export class Vf1CombatEngine {
       me.state !== 'getup' &&
       dist < 4.6
     ) {
-      // If already climbing in a jump for a high-leap pounce (V60 66E=14f @ 60Hz), press P cleanly!
       if (me.state === 'jump' && me.stateFrame >= 6 && me.stateFrame <= 18) {
         inp.up = true;
         inp.p = true;
@@ -4155,8 +4255,12 @@ export class Vf1CombatEngine {
         (this.difficulty === 'easy' ? 0.16 : this.difficulty === 'normal' ? 0.36 : 0.58) * ai.pounceMult
       );
       if (me.state !== 'jump' && Math.random() < pounceProb) {
-        if (Math.random() < 0.85) {
-          // Initiate a true high-leap pounce: jump up first, press P 6-10f later!
+        if (hasFighterLowDown(me.fighterId) && dist < 1.35 && Math.random() < 0.28) {
+          inp.down = true;
+          inp.forward = true;
+          inp.p = true;
+          inp.pPressed = true;
+        } else if (Math.random() < 0.85) {
           inp.up = true;
         } else {
           inp.up = true;
@@ -4167,22 +4271,32 @@ export class Vf1CombatEngine {
       }
     }
 
-    // 3. Reactive Guard when player attacks nearby
+    // 3. Reactive Guard when opponent attacks nearby (can interrupt walk/idle immediately, not blocked by walk timer!)
+    const alreadyInGuardPlan = this.aiAction[s] === 'guard' || this.aiAction[s] === 'crouch_guard';
     if (opp.state === 'attack' && opp.moveId && dist < 2.15) {
       const oppMove = VF1_MOVES[opp.moveId];
-      if (this.aiActionTimer <= 0 && Math.random() < blockProb) {
-        this.aiAction = oppMove.hitLevel === 'low' ? 'crouch_guard' : 'guard';
-        this.aiActionTimer = 14 + Math.floor(Math.random() * 10);
+      if (!alreadyInGuardPlan && Math.random() < blockProb * 0.25) {
+        this.aiAction[s] = oppMove.hitLevel === 'low' ? 'crouch_guard' : 'guard';
+        this.aiActionTimer[s] = 18 + Math.floor(Math.random() * 14);
       }
+    } else if (
+      !alreadyInGuardPlan &&
+      dist < 1.55 &&
+      (me.state === 'idle' || me.state === 'walk_fwd') &&
+      Math.random() < blockProb * 0.035
+    ) {
+      // Natural VF1 close-range defensive guard check (creates authentic guard-break & throw openings!)
+      this.aiAction[s] = 'guard';
+      this.aiActionTimer[s] = 18 + Math.floor(Math.random() * 14);
     }
 
-    if (this.aiActionTimer > 0) {
-      this.aiActionTimer--;
-      if (this.aiAction === 'guard') {
+    if (this.aiActionTimer[s] > 0) {
+      this.aiActionTimer[s]--;
+      if (this.aiAction[s] === 'guard') {
         inp.g = true;
         return inp;
       }
-      if (this.aiAction === 'crouch_guard') {
+      if (this.aiAction[s] === 'crouch_guard') {
         inp.g = true;
         inp.down = true;
         return inp;
@@ -4194,92 +4308,343 @@ export class Vf1CombatEngine {
       Math.abs(me.x) > this.ringHalfExtent - 0.85 ||
       Math.abs(me.z) > this.ringHalfExtent - 0.85;
 
-    if (this.aiDecisionCooldown > 0) {
-      this.aiDecisionCooldown--;
+    if (this.aiDecisionCooldown[s] > 0) {
+      this.aiDecisionCooldown[s]--;
     }
 
-    // 5. Aggressive Offensive decision: throws, big signature moves & multi-hit combos!
-    if (this.aiDecisionCooldown === 0 && dist < 2.25 && Math.random() < aggroProb) {
-      const r = Math.random();
-      const oppThrowable =
-        opp.state === 'idle' ||
+    // 5. Aggressive Offensive decision: throws, Akira guard-breaks, showcase signature moves & multi-hit combos!
+    const oppGuarding = opp.state === 'guard_high' || opp.state === 'guard_low';
+    const oppThrowable =
+      opp.y <= 0.25 &&
+      (opp.state === 'idle' ||
         opp.state === 'walk_fwd' ||
         opp.state === 'walk_back' ||
         opp.state === 'guard_high' ||
-        opp.state === 'guard_low';
-      const throwChance =
-        opp.state === 'guard_high' || opp.state === 'guard_low'
-          ? ai.guardBreakThrowWeight
-          : ai.throwWeight;
-      if (dist < 1.18 && oppThrowable && r < throwChance) {
-        const tr = Math.random();
-        if (ai.commandThrowOnly) {
-          // Akira has no neutral P+G throw — use →+P+G / ←+P+G command throws!
-          if (tr < 0.5) inp.forward = true;
-          else inp.back = true;
-        } else if (tr < 0.4) {
-          inp.forward = true;
-        } else if (tr < 0.72) {
-          inp.back = true;
-        }
-        inp.throwPressed = true;
-      } else {
-        // Weighted strike selection per V60 per-character AI tables (FD0B50 / FD0C70 / FD0D90)
-        const sr = Math.random();
-        const cJab = ai.jabWeight;
-        const cSig = cJab + ai.sigStrikeWeight;
-        const cSpec = cSig + ai.specialWeight;
-        const cLow = cSpec + ai.lowWeight;
-        if (sr < cJab) {
-          inp.pPressed = true; // Jab -> P-P-P-K / P-P-P-↓+K combo!
-        } else if (sr < cSig) {
-          const ssr = Math.random();
-          if (ssr < 0.34) {
-            inp.back = true;
-            inp.pPressed = true; // Big Signature Strike (e.g. Akira Tetsuzanko ←+P!)
-          } else if (ssr < 0.67) {
-            inp.forward = true;
-            inp.pPressed = true; // Mid Elbow / Palm
-          } else {
-            inp.forward = true;
-            inp.kPressed = true; // Launching Knee!
-          }
-        } else if (sr < cSpec) {
-          if (Math.random() < 0.55) inp.pkPressed = true;
-          else inp.kgPressed = true;
-        } else if (sr < cLow) {
+        opp.state === 'hitstun');
+    const meMobile =
+      me.state === 'idle' ||
+      me.state === 'walk_fwd' ||
+      me.state === 'walk_back' ||
+      me.state === 'guard_high';
+
+    // 5a. Immediate close-range guard-break punisher for Akira (fires right when opp guards within V60 1.50m!)
+    if (meMobile && oppGuarding && fKey === 'akira') {
+      if (dist <= 1.49 && Math.random() < 0.72) {
+        this.aiDecisionCooldown[s] = 10;
+        const gb = Math.random();
+        if (gb < 0.36) {
+          // 心意把 Push-Out (1f ↙ -> → + P, stays well inside 1.50m!)
+          macro.push({ forward: true, p: true, pPressed: true });
           inp.down = true;
-          inp.kPressed = true; // Low Sweep (knockdown -> down attack!)
-        } else {
           inp.back = true;
-          inp.kPressed = true; // Big High Kick
+          return inp;
+        } else if (gb < 0.72) {
+          // 鷂子穿林 Reverse Body Check (1f ← -> ↘ + P + K, stays well inside 1.50m!)
+          macro.push({ down: true, forward: true, p: true, k: true, pPressed: true, kPressed: true, pkPressed: true });
+          inp.back = true;
+          return inp;
+        } else {
+          // 引っ掛け Trip (← + P)
+          inp.back = true;
+          inp.p = true;
+          inp.pPressed = true;
+          return inp;
+        }
+      } else if (dist > 1.49 && dist < 1.95) {
+        // Step straight in to break the guarding opponent!
+        inp.forward = true;
+        return inp;
+      }
+    }
+
+    // 5b. Dedicated close-range throw opportunity for all grappling/standard fighters when inside exact V60 1.50m/1.60m!
+    if (
+      fKey !== 'akira' &&
+      meMobile &&
+      this.aiDecisionCooldown[s] === 0 &&
+      dist <= throwRange &&
+      oppThrowable
+    ) {
+      const directThrowProb = oppGuarding
+        ? Math.min(0.65, Math.max(0.38, ai.guardBreakThrowWeight * 0.85))
+        : Math.min(0.38, Math.max(0.20, ai.throwWeight * 0.78));
+      if (Math.random() < directThrowProb) {
+        this.aiDecisionCooldown[s] = this.difficulty === 'easy' ? 24 : this.difficulty === 'normal' ? 14 : 10;
+        const hasBF = hasFighterCmdThrow(fKey, 'throwBF');
+        const hasF = hasFighterCmdThrow(fKey, 'throwF');
+        const hasB = hasFighterCmdThrow(fKey, 'throwB');
+        const tr = Math.random();
+        if (hasBF && tr < 0.44) {
+          macro.push({ forward: true, p: true, g: true, pPressed: true, gPressed: true, throwPressed: true });
+          inp.back = true;
+          return inp;
+        } else if (hasF && tr < 0.68) {
+          inp.forward = true;
+          inp.p = true;
+          inp.g = true;
+          inp.pPressed = true;
+          inp.gPressed = true;
+          inp.throwPressed = true;
+          return inp;
+        } else if (hasB && tr < 0.85) {
+          inp.back = true;
+          inp.p = true;
+          inp.g = true;
+          inp.pPressed = true;
+          inp.gPressed = true;
+          inp.throwPressed = true;
+          return inp;
+        } else {
+          inp.p = true;
+          inp.g = true;
+          inp.pPressed = true;
+          inp.gPressed = true;
+          inp.throwPressed = true;
+          return inp;
         }
       }
-      const baseCd = this.difficulty === 'easy' ? 22 : this.difficulty === 'normal' ? 12 : 7;
-      this.aiDecisionCooldown = Math.max(4, Math.round(baseCd * ai.idleTimeoutScale));
+    }
+
+    // Encourage closing from mid-range (1.50..1.85m) into true infighting/throw range (~1.25m) rather than only poking afar!
+    const midRangeThrottle = dist > 1.50 ? 0.55 : 1.0;
+    const guardBreakBoost = oppGuarding && dist <= throwRange ? 0.28 : dist <= throwRange ? 0.10 : 0;
+    if (
+      this.aiDecisionCooldown[s] === 0 &&
+      dist < 1.85 &&
+      Math.random() < Math.min(0.60, (aggroProb + guardBreakBoost) * midRangeThrottle)
+    ) {
+      const r = Math.random();
+      const baseCd = this.difficulty === 'easy' ? 20 : this.difficulty === 'normal' ? 11 : 7;
+      this.aiDecisionCooldown[s] = Math.max(4, Math.round(baseCd * ai.idleTimeoutScale));
+
+      if (fKey === 'akira') {
+        // === AUTHENTIC 1993 VF1 AKIRA SHOWCASE AI ===
+        if (oppGuarding && dist <= 1.48 && r < Math.max(0.75, ai.guardBreakThrowWeight)) {
+          const gb = Math.random();
+          if (gb < 0.36) {
+            macro.push({ forward: true, p: true, pPressed: true });
+            inp.down = true;
+            inp.back = true;
+            return inp;
+          } else if (gb < 0.72) {
+            macro.push({ down: true, forward: true, p: true, k: true, pPressed: true, kPressed: true, pkPressed: true });
+            inp.back = true;
+            return inp;
+          } else {
+            inp.back = true;
+            inp.p = true;
+            inp.pPressed = true;
+            return inp;
+          }
+        }
+
+        // B. Akira signature strikes, 鉄山靠, 連捶背旋腿, 連環腿, 猛虎硬爬山, 独歩頂膝, 裡門頂肘!
+        const sr = Math.random();
+        if (sr < 0.16) {
+          // 鉄山靠 Body Check (← →→ + P+K)
+          macro.push(
+            { dashFwdPressed: true, forward: true, p: true, k: true, pPressed: true, kPressed: true, pkPressed: true }
+          );
+          inp.back = true;
+          return inp;
+        } else if (sr < 0.32) {
+          // スペシャルパンチ -> 連捶派生 / 連捶背旋腿 (→→ + P+K, P, P, K)
+          inp.dashFwdPressed = true;
+          inp.forward = true;
+          inp.p = true;
+          inp.k = true;
+          inp.pPressed = true;
+          inp.kPressed = true;
+          inp.pkPressed = true;
+          return inp;
+        } else if (sr < 0.45) {
+          // 裡門頂肘 Dashing Elbow (→→ + P)
+          inp.dashFwdPressed = true;
+          inp.forward = true;
+          inp.p = true;
+          inp.pPressed = true;
+          return inp;
+        } else if (sr < 0.56) {
+          // 連環腿 Double Jumping Kick (→→ + K, K)
+          inp.dashFwdPressed = true;
+          inp.forward = true;
+          inp.k = true;
+          inp.kPressed = true;
+          return inp;
+        } else if (sr < 0.66 && dist <= 1.46) {
+          // 独歩頂膝 Knee (→→ + K+G -> release G)
+          macro.push({ k: true });
+          inp.dashFwdPressed = true;
+          inp.forward = true;
+          inp.k = true;
+          inp.g = true;
+          inp.kPressed = true;
+          inp.gPressed = true;
+          inp.kgPressed = true;
+          return inp;
+        } else if (sr < 0.76) {
+          // 猛虎硬爬山 Single Palm (↓長押し → + P)
+          for (let i = 0; i < 7; i++) macro.push({ down: true });
+          macro.push({ forward: true, p: true, pPressed: true });
+          inp.down = true;
+          return inp;
+        } else if (sr < 0.85) {
+          // 上歩頂肘 (→ + P) or 連拳 (P, P)
+          if (Math.random() < 0.5) inp.forward = true;
+          inp.p = true;
+          inp.pPressed = true;
+          return inp;
+        } else if (sr < 0.93) {
+          // 側腿 (↘ + K) or ローキック (↓ + K)
+          inp.down = true;
+          if (Math.random() < 0.55) inp.forward = true;
+          inp.k = true;
+          inp.kPressed = true;
+          return inp;
+        } else {
+          // 昇腿 (K)
+          inp.k = true;
+          inp.kPressed = true;
+          return inp;
+        }
+      }
+
+      // === ALL OTHER 8 FIGHTERS: AUTHENTIC THROWS, COMMAND THROWS & SHOWCASE COMBOS ===
+      const throwChance = oppGuarding
+        ? Math.min(0.82, Math.max(0.55, ai.guardBreakThrowWeight * 1.35))
+        : Math.min(0.58, Math.max(0.32, ai.throwWeight * 1.55));
+
+      if (dist <= throwRange && oppThrowable && r < throwChance) {
+        const hasBF = hasFighterCmdThrow(fKey, 'throwBF');
+        const hasF = hasFighterCmdThrow(fKey, 'throwF');
+        const hasB = hasFighterCmdThrow(fKey, 'throwB');
+        const tr = Math.random();
+        if (hasBF && tr < 0.42) {
+          // Iconic 1f ← -> → + P+G (Wolf Giant Swing, Jeffry Splash Mountain, Pai/Lau Daisharin, Kage Hagakure!)
+          macro.push({ forward: true, p: true, g: true, pPressed: true, gPressed: true, throwPressed: true });
+          inp.back = true;
+          return inp;
+        } else if (hasF && tr < 0.66) {
+          inp.forward = true;
+          inp.p = true;
+          inp.g = true;
+          inp.pPressed = true;
+          inp.gPressed = true;
+          inp.throwPressed = true;
+          return inp;
+        } else if (hasB && tr < 0.84) {
+          inp.back = true;
+          inp.p = true;
+          inp.g = true;
+          inp.pPressed = true;
+          inp.gPressed = true;
+          inp.throwPressed = true;
+          return inp;
+        } else {
+          inp.p = true;
+          inp.g = true;
+          inp.pPressed = true;
+          inp.gPressed = true;
+          inp.throwPressed = true;
+          return inp;
+        }
+      }
+
+      // Weighted flashy strike & combo starter selection
+      const sr = Math.random();
+      const cJab = Math.max(0.32, ai.jabWeight);
+      const cSig = cJab + ai.sigStrikeWeight;
+      const cSpec = cSig + ai.specialWeight;
+      const cLow = cSpec + ai.lowWeight;
+      if (sr < cJab) {
+        inp.p = true;
+        inp.pPressed = true; // Combo starter -> Sarah P-P-P-←+K Combo Somersault / Jacky P-P-←+P-K / Pai P-P-P-↓+K!
+      } else if (sr < cSig) {
+        const ssr = Math.random();
+        if (ssr < 0.25) {
+          inp.forward = true;
+          inp.p = true;
+          inp.pPressed = true; // Elbow (Sarah →+P, K ダブルジョイントバット!)
+        } else if (ssr < 0.50) {
+          inp.forward = true;
+          inp.k = true;
+          inp.kPressed = true; // Launching Knee!
+        } else if (ssr < 0.72) {
+          inp.dashFwdPressed = true;
+          inp.forward = true;
+          if (Math.random() < 0.5) {
+            inp.p = true;
+            inp.pPressed = true; // Dash P (Lariat / Body Press / Dragon Strike)
+          } else {
+            inp.k = true;
+            inp.kPressed = true; // Dash K (Lunging Knee / Spin Kick)
+          }
+        } else {
+          inp.back = true;
+          inp.p = true;
+          inp.pPressed = true; // Signature Back+P
+        }
+      } else if (sr < cSpec) {
+        const sp = Math.random();
+        if (hasFighterSomersault(me.fighterId) && sp < 0.42) {
+          inp.up = true;
+          inp.back = true;
+          inp.k = true;
+          inp.kPressed = true; // Somersault Kick (↖+K)!
+        } else if (hasFighterLowKG(me.fighterId) && sp < 0.62) {
+          inp.down = true;
+          inp.k = true;
+          inp.g = true;
+          inp.kPressed = true;
+          inp.gPressed = true;
+          inp.kgPressed = true; // Sarah Shin Slicer (↓+K+G)!
+        } else if (sp < 0.80) {
+          inp.p = true;
+          inp.k = true;
+          inp.pPressed = true;
+          inp.kPressed = true;
+          inp.pkPressed = true; // Signature P+K
+        } else {
+          inp.k = true;
+          inp.g = true;
+          inp.kPressed = true;
+          inp.gPressed = true;
+          inp.kgPressed = true; // Signature K+G
+        }
+      } else if (sr < cLow) {
+        inp.down = true;
+        if (Math.random() < 0.45) inp.forward = true; // ↘+K Side Kick / 影すくい or ↓+K Low Sweep
+        inp.k = true;
+        inp.kPressed = true;
+      } else {
+        inp.back = true;
+        inp.k = true;
+        inp.kPressed = true; // Big High Spin Kick
+      }
       return inp;
     }
 
-    // 6. Spacing / Footwork movement (per-character preferred range from V60 AI profile)
-    if (this.aiActionTimer <= 0) {
-      if (dist > ai.preferRange + 0.25) {
-        this.aiAction = 'approach';
-        this.aiActionTimer = 18 + Math.floor(Math.random() * 16);
-      } else if (dist < ai.preferRange - 0.50 && !nearEdge && Math.random() < 0.35) {
-        this.aiAction = 'retreat';
-        this.aiActionTimer = 12 + Math.floor(Math.random() * 10);
+    // 6. Spacing / Footwork movement (actively step inside throw/close-combo range ~1.25m!)
+    const targetRange = Math.min(1.30, ai.preferRange);
+    if (this.aiActionTimer[s] <= 0) {
+      if (dist > targetRange) {
+        this.aiAction[s] = 'approach';
+        this.aiActionTimer[s] = 14 + Math.floor(Math.random() * 14);
+      } else if (dist < 0.92 && !nearEdge && Math.random() < 0.22) {
+        this.aiAction[s] = 'retreat';
+        this.aiActionTimer[s] = 8 + Math.floor(Math.random() * 8);
       } else {
-        this.aiAction = Math.random() < 0.5 ? 'approach' : 'idle';
-        this.aiActionTimer = 10 + Math.floor(Math.random() * 14);
+        this.aiAction[s] = Math.random() < 0.72 ? 'approach' : 'idle';
+        this.aiActionTimer[s] = 10 + Math.floor(Math.random() * 10);
       }
     }
 
-    if (this.aiAction === 'approach') {
+    if (this.aiAction[s] === 'approach') {
       inp.forward = true;
-      if (dist > 2.8 && Math.random() < 0.04) {
+      if (dist > 2.6 && Math.random() < 0.05) {
         inp.dashFwdPressed = true;
       }
-    } else if (this.aiAction === 'retreat' && !nearEdge) {
+    } else if (this.aiAction[s] === 'retreat' && !nearEdge) {
       inp.back = true;
     }
 

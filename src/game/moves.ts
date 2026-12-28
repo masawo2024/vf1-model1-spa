@@ -1168,6 +1168,7 @@ export function getFighterComboNext(
     }
     // press === 'k'
     if (key === 'wolf' || key === 'jeffry') return null; // Wolf & Jeffry have no P-P-K in VF1 ROM!
+    if (key === 'sarah' && (dir.back || dir.up)) return 'somersault'; // Sarah P-P-←+K コンボサマーソルト!
     return 'ppk';
   }
 
