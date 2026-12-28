@@ -710,7 +710,7 @@ class Vf1ViewerApp {
           <div id="top-chrome-bar" class="top-chrome-bar">
             <div class="top-chrome-left">
               <div class="hud-top-right">
-                <div class="hud-build-ts" id="hud-build-ts">v129 · ${__VF1_BUILD_TIME__}</div>
+                <div class="hud-build-ts" id="hud-build-ts">v130 · ${__VF1_BUILD_TIME__}</div>
                 <div class="hud-stat-row">
                   <span class="hud-fps" id="hud-fps">-- FPS</span>
                   <span id="hud-framems">-- ms</span>
@@ -1608,7 +1608,13 @@ class Vf1ViewerApp {
     });
 
     // Move & Combo Auto/Manual Verification UI bindings
-    this.moveTester.onStatusChange = () => this.renderMoveTesterList();
+    // Defer off-screen sidebar DOM rebuilds on mobile/tablet while sidebar drawer is closed (zero frame hitch on moves!)
+    this.moveTester.onStatusChange = () => {
+      const isDrawerLayout =
+        window.innerWidth <= 820 || this.el('app-layout').classList.contains('landscape-43');
+      if (isDrawerLayout && !this.el('sidebar').classList.contains('open')) return;
+      this.renderMoveTesterList();
+    };
     this.el<HTMLInputElement>('chk-input-hud').addEventListener('change', (e) => {
       this.showInputMonitor = (e.target as HTMLInputElement).checked;
       this.el('input-monitor-hud').classList.toggle('hidden', !this.showInputMonitor);
@@ -1870,7 +1876,7 @@ class Vf1ViewerApp {
       if (autoIn || cpuP1In) {
         this.input.renderExternalPadState(p1In, p1FacingRight);
         this.wasAutoTesting = true;
-      } else if (this.wasAutoTesting || !isFighting) {
+      } else if (this.wasAutoTesting) {
         this.input.resetExternalPadState();
         this.wasAutoTesting = false;
       }
@@ -2465,6 +2471,9 @@ class Vf1ViewerApp {
   private setSidebarOpen(open: boolean): void {
     this.el('sidebar').classList.toggle('open', open);
     this.el('sidebar-backdrop').classList.toggle('visible', open);
+    if (open) {
+      this.renderMoveTesterList();
+    }
   }
 
   private detectVPadOrientation(): 'portrait' | 'landscape' {
@@ -2497,9 +2506,11 @@ class Vf1ViewerApp {
     const curY = Number(this.el<HTMLInputElement>('play-stage-y-slider').value) || 0;
     this.el('viewport-wrap').style.setProperty('--stage-y-pct', String(curY));
     this.viewer.setStageVerticalOffset(usePortrait43 && curY < 0 ? 0 : curY);
+    this.input.invalidatePadRects();
     this.viewer.triggerResize();
     requestAnimationFrame(() => {
       this.viewer.triggerResize();
+      this.input.invalidatePadRects();
       if (this.charSelectActive) this.syncCharSelectHeadWindowOffset();
     });
   }
@@ -3833,9 +3844,10 @@ class Vf1ViewerApp {
       const el = this.getVPadWidgetElement(id);
       el.style.left = `${g.x.toFixed(1)}%`;
       el.style.bottom = `${g.y.toFixed(1)}%`;
-      el.style.transform = `translate(-50%, 50%) scale(${g.scale.toFixed(2)})`;
+      el.style.transform = `translate3d(-50%, 50%, 0) scale(${g.scale.toFixed(2)})`;
       el.classList.toggle('selected', id === this.vpadEditTarget);
     }
+    this.input.invalidatePadRects();
 
     const cur = this.vpadLayout[this.vpadEditTarget];
     const xVal = `${cur.x.toFixed(0)}%`;
@@ -4034,7 +4046,6 @@ class Vf1ViewerApp {
       'pointermove',
       (e) => {
         if (!dragMode || dragMode.pointerId !== e.pointerId) return;
-        e.preventDefault();
         const padRect = vpadRoot.getBoundingClientRect();
         const padW = Math.max(1, padRect.width);
         const padH = Math.max(1, padRect.height);
@@ -4060,7 +4071,7 @@ class Vf1ViewerApp {
         }
         this.applyVPadLayout();
       },
-      { passive: false }
+      { passive: true }
     );
 
     const endDrag = (e: PointerEvent) => {
