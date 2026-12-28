@@ -1,3 +1,5 @@
+import { getV60RomMoveData } from './romMoveData';
+
 export type HitLevel = 'high' | 'mid' | 'low' | 'throw' | 'down';
 export type AttackLimb = 'wristL' | 'wristR' | 'ankleL' | 'ankleR' | 'torso';
 
@@ -5,6 +7,10 @@ export type MoveId =
   | 'p1'
   | 'p2'
   | 'p3'
+  | 'spP'
+  | 'spPP'
+  | 'spPPP'
+  | 'spPPPK'
   | 'pppk'
   | 'pppkLow'
   | 'ppbp'
@@ -23,6 +29,7 @@ export type MoveId =
   | 'ck'
   | 'dfK'
   | 'dashK'
+  | 'dashKK'
   | 'sigPK'
   | 'sigKG'
   | 'lowKG'
@@ -143,6 +150,111 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     lungeSpeed: 3.8,
     chainWindowStart: 5,
     nextChainK: 'pppk',
+    sfxHeavy: true,
+  },
+  spP: {
+    id: 'spP',
+    label: 'スペシャルパンチ Special Punch (→→+P+K)',
+    startup: 10,
+    active: 4,
+    recovery: 18,
+    damage: 12,
+    hitLevel: 'high',
+    knockback: 1.0,
+    blockPush: 1.0,
+    launchY: 0,
+    hitstun: 20,
+    blockstun: 11,
+    hitstop: 2,
+    activeLimb: 'wristR',
+    reachOffset: 0.14,
+    hitRadius: 0.18,
+    lungeSpeed: 3.0,
+    chainWindowStart: 5,
+    nextChainP: 'spPP',
+    nextChainK: 'pk',
+  },
+  spPP: {
+    id: 'spPP',
+    label: '連捶派生 P止め (→→+P+K, P)',
+    startup: 10,
+    active: 4,
+    recovery: 16,
+    damage: 12,
+    hitLevel: 'high',
+    knockback: 1.0,
+    blockPush: 1.1,
+    launchY: 0,
+    hitstun: 20,
+    blockstun: 11,
+    hitstop: 2,
+    activeLimb: 'wristL',
+    reachOffset: 0.14,
+    hitRadius: 0.18,
+    lungeSpeed: 2.6,
+    chainWindowStart: 5,
+    nextChainP: 'spPPP',
+    nextChainK: 'ppk',
+  },
+  spPPP: {
+    id: 'spPPP',
+    label: '連捶派生 PP止め (→→+P+K, P, P)',
+    startup: 12,
+    active: 4,
+    recovery: 16,
+    damage: 12,
+    hitLevel: 'high',
+    knockback: 1.2,
+    blockPush: 1.2,
+    launchY: 0,
+    hitstun: 22,
+    blockstun: 12,
+    hitstop: 3,
+    activeLimb: 'wristR',
+    reachOffset: 0.14,
+    hitRadius: 0.18,
+    lungeSpeed: 2.8,
+    chainWindowStart: 6,
+    nextChainK: 'spPPPK',
+  },
+  spPPPK: {
+    id: 'spPPPK',
+    label: '連捶背旋腿 (→→+P+K, P, P, K)',
+    startup: 18,
+    active: 4,
+    recovery: 44,
+    damage: 30,
+    hitLevel: 'high',
+    knockback: 3.6,
+    blockPush: 2.2,
+    launchY: 3.6,
+    hitstun: 28,
+    blockstun: 15,
+    hitstop: 7,
+    activeLimb: 'ankleL',
+    reachOffset: 0.17,
+    hitRadius: 0.19,
+    lungeSpeed: 2.4,
+    sfxHeavy: true,
+  },
+  dashKK: {
+    id: 'dashKK',
+    label: '連環腿 Double Jumping Kick (→→+K, K)',
+    startup: 14,
+    active: 4,
+    recovery: 56,
+    damage: 30,
+    hitLevel: 'mid',
+    knockback: 3.8,
+    blockPush: 2.2,
+    launchY: 4.0,
+    hitstun: 28,
+    blockstun: 15,
+    hitstop: 7,
+    activeLimb: 'ankleR',
+    reachOffset: 0.17,
+    hitRadius: 0.19,
+    lungeSpeed: 3.2,
     sfxHeavy: true,
   },
   pppk: {
@@ -782,17 +894,17 @@ export interface FighterMoveFlavor {
 
 const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
   akira: {
-    bp: '鉄山靠 Tetsuzanko (←+P / ←→→+P+K)',
-    bk: '連環腿 Renkantai (←+K)',
-    dfP: '猛虎硬爬山 Mouko Kouhazan (↘+P / ↓→+P)',
-    dfK: '側腿 Sokutai (↘+K)',
-    dashP: '上歩頂肘 / 裡門頂肘 (→→+P)',
-    dashK: '躍歩飛び蹴り Yakuho Kick (→→+K)',
-    sigPK: '崩撃雲身双虎掌 Soukosho (P+K)',
-    sigKG: '提膝弾腿 Teishitsu Dantai (K+G)',
-    pppk: '八極連撃 (P-P-P-K)',
-    throwLabel: '倒身捜腿 Toushin Soutai (→+P+G)',
-    pounce: '震脚2連追い討ち (↑+P)',
+    bp: '鉄山靠 Body Check (←→→+P+K)',
+    bk: '昇腿 High Kick (K)',
+    dfP: '猛虎硬爬山 Single Palm (↓長押し→+P)',
+    dfK: '側腿 Side Kick (↘+K)',
+    dashP: '裡門頂肘 Dashing Elbow (→→+P)',
+    dashK: '連環腿 Single Jumping Kick (→→+K)',
+    sigPK: 'スペシャルパンチ Special Punch (→→+P+K)',
+    sigKG: '独歩頂膝 Knee (→→+K+G→G離し)',
+    pppk: '連捶背旋腿 (→→+P+K, P, P, K)',
+    throwLabel: '引っ掛け Trip (←+P 相手ガード中)',
+    pounce: '撃崩捶 Jumping Punch (↑+P 相手ダウン中)',
   },
   pai: {
     bp: '燕青裏掌 Ensei Back Palm (←+P)',
@@ -925,8 +1037,8 @@ export interface CmdThrowDesc {
  */
 export const FIGHTER_CMD_THROWS: Record<string, Partial<Record<CmdThrowId, CmdThrowDesc>>> = {
   akira: {
-    throwB: { label: '伏虎・獅撲 Fukuho (←+P+G)', cmd: '← + P+G' },
-    throwBF: { label: '龍尾推・大纏投げ Ryuubi (←→+P+G)', cmd: '← → + P+G' },
+    throwB: { label: '鷂子穿林 Reverse Body Check (←↘+P+K ガード中)', cmd: '← ↘ + P+K (ガード中)' },
+    throwBF: { label: '心意把 Push-Out (↙→+P ガード中)', cmd: '↙ → + P (ガード中)' },
   },
   pai: {
     throwF: { label: '旋風投げ Senpu Throw (→+P+G)', cmd: '→ + P+G' },
@@ -979,6 +1091,17 @@ export function getFighterMoveLabel(fighterId: string, moveId: MoveId): string {
   }
   const fl = FIGHTER_MOVE_FLAVOR[key];
   if (fl) {
+    if (key === 'akira') {
+      if (moveId === 'p1') return '冲拳 Punch (P)';
+      if (moveId === 'p2') return '連拳 Double Punch (P, P)';
+      if (moveId === 'cp') return '掃冲拳 Low Punch (↓+P)';
+      if (moveId === 'fp') return '上歩頂肘 Elbow (→+P)';
+      if (moveId === 'k') return '昇腿 High Kick (K / Gキャンセル可)';
+      if (moveId === 'ck') return 'ローキック Low Kick (↓+K)';
+      if (moveId === 'lowDown') return '槍下炮 Ground Punch (↘+P ダウン中)';
+      if (moveId === 'pk') return '連捶派生 K止め (→→+P+K, K)';
+      if (moveId === 'ppk') return '連捶派生 PK止め (→→+P+K, P, K)';
+    }
     if (moveId === 'bp') return fl.bp;
     if (moveId === 'bk') return fl.bk;
     if (moveId === 'dfP') return fl.dfP;
@@ -1019,6 +1142,22 @@ export function getFighterComboNext(
 
   if (curMove === 'p1') {
     return press === 'p' ? 'p2' : 'pk';
+  }
+
+  // Exact V60 ROM Akira Special Punch (→→+P+K, B1#131) -> 連捶派生 5-route combo tree!
+  if (key === 'akira') {
+    if (curMove === 'spP' || curMove === 'sigPK') {
+      return press === 'p' ? 'spPP' : 'pk';
+    }
+    if (curMove === 'spPP') {
+      return press === 'p' ? 'spPPP' : 'ppk';
+    }
+    if (curMove === 'spPPP') {
+      return press === 'k' ? 'spPPPK' : null;
+    }
+    if (curMove === 'dashK') {
+      return press === 'k' ? 'dashKK' : null;
+    }
   }
 
   if (curMove === 'p2') {
@@ -1067,7 +1206,7 @@ export function getFighterComboNext(
 }
 
 const FIGHTER_COMBO_SUMMARY: Record<string, string> = {
-  akira: 'P-P (八門開打) · P-K',
+  akira: 'P-P (連拳) · →→+K, K (連環腿) · →→+P+K, P, P, K (連捶背旋腿・各P/K派生)',
   pai: 'P-P-P-K · P-P-P-↓+K · P-P-K · P-K',
   lau: 'P-P-P-K · P-P-P-↓+K · P-P-K · P-K',
   jacky: 'P-P-P · P-P-K · P-P-←+P-K · P-K · K-K',
@@ -1100,6 +1239,26 @@ export function hasFighterSomersault(fighterId: string): boolean {
 export function getFighterCommandList(fighterId: string): Array<[string, string]> {
   const base = fighterId.replace(/-2p$/, '');
   const key = base.startsWith('akira') ? 'akira' : base;
+  if (key === 'akira') {
+    return [
+      ['Move / Jump', 'A D W S (or ← → ↑ ↓) · Double-tap Dash'],
+      ['P / P, P', '冲拳 / 連拳 Double Punch (上)'],
+      ['↓ + P', '掃冲拳 Low Punch (下)'],
+      ['→ + P', '上歩頂肘 Elbow (中)'],
+      ['→→ + P', '裡門頂肘 Dashing Elbow (中・ガード中可)'],
+      ['↓(長押し)→+P', '猛虎硬爬山 Single Palm (中・立ち途中/ガード中可)'],
+      ['K (発生前G)', '昇腿 High Kick (上・Gキャンセル可)'],
+      ['↓ + K / ↘ + K', 'ローキック (下) / 側腿 Side Kick (中)'],
+      ['→→ + K (, K)', '連環腿 Single / Double Jumping Kick (中・ガード中可)'],
+      ['← → → + P + K', '鉄山靠 Body Check (中・ガード中可)'],
+      ['→→ + P + K', 'スペシャルパンチ (上) → K / P / P,K / P,P / P,P,K(連捶背旋腿)'],
+      ['→→ + K + G→G離', '独歩頂膝 Knee (中・投げ間合い限定)'],
+      ['← + P (ガード中)', '引っ掛け Trip (崩し・P+G通常投げなし)'],
+      ['↙ → + P (ガード中)', '心意把 Push-Out (崩し)'],
+      ['← ↘ + P+K (ガード中)', '鷂子穿林 Reverse Body Check (崩し)'],
+      ['↘ + P / ↑ + P', 'ダウン攻撃: 槍下炮 / 撃崩捶 (相手ダウン中)'],
+    ];
+  }
   const fl = FIGHTER_MOVE_FLAVOR[key] ?? FIGHTER_MOVE_FLAVOR.akira;
   const combos = FIGHTER_COMBO_SUMMARY[key] ?? FIGHTER_COMBO_SUMMARY.akira;
   const rows: Array<[string, string]> = [
@@ -1161,21 +1320,30 @@ type RomTiming30 = readonly [number, number, number, number];
 
 const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>> = {
   akira: {
-    p1: [12, 4, 6, 6],
-    p2: [15, 4, 7, 0],
-    pk: [23, 7, 10, 0],
-    k: [25, 7, 11, 0],
-    fk: [25, 7, 11, 0],
-    bp: [30, 8, 16, 0],      // B2#4 鉄山靠 (30f shoulder lunge!)
-    bk: [43, 5, 13, 0],      // B2#454 連環腿
-    dfP: [21, 5, 10, 0],     // B2#1 猛虎硬爬山
-    dfK: [28, 5, 10, 0],     // B1#52 側腿
-    dashP: [18, 5, 11, 0],   // B1#240 裡門頂肘
-    dashK: [35, 5, 14, 0],   // B1#57 躍歩飛び蹴り
-    sigPK: [16, 3, 8, 0],    // B2#168 崩撃雲身双虎掌
-    sigKG: [28, 6, 12, 0],   // B1#86 提膝弾腿
-    lowDown: [25, 8, 17, 0],
-    pounce: [36, 22, 23, 0],   // B2#196 V60 ROM (dur30=36, hit=22..23)
+    p1: [12, 5, 6, 6],
+    p2: [15, 5, 6, 0],
+    spP: [16, 5, 6, 6],
+    spPP: [15, 5, 6, 6],
+    spPPP: [16, 6, 7, 7],
+    spPPPK: [33, 9, 10, 0],
+    pk: [23, 7, 8, 0],
+    ppk: [28, 8, 9, 0],
+    k: [25, 8, 9, 0],
+    fk: [25, 8, 9, 0],
+    fp: [20, 6, 7, 0],
+    cp: [14, 5, 6, 0],
+    ck: [25, 8, 9, 0],
+    bp: [30, 6, 7, 0],        // B2#4 鉄山靠 (V60 exact hit=6..7!)
+    bk: [25, 8, 9, 0],        // B1#5
+    dfP: [21, 6, 7, 0],       // B2#1 猛虎硬爬山
+    dfK: [28, 8, 9, 0],       // B1#86 側腿
+    dashP: [18, 5, 6, 0],     // B1#240 裡門頂肘
+    dashK: [43, 6, 7, 7],     // B2#454 連環腿1 -> chains to dashKK (B2#455) at f30=7!
+    dashKK: [37, 7, 8, 0],    // B2#455 連環腿2
+    sigPK: [16, 5, 6, 6],     // B1#131 Special Punch
+    sigKG: [35, 8, 9, 0],     // B2#37 独歩頂膝
+    lowDown: [25, 9, 10, 0],  // B2#503 槍下炮
+    pounce: [36, 22, 23, 0],  // B2#196 撃崩捶
   },
   pai: {
     p1: [15, 3, 6, 6],
@@ -1346,11 +1514,27 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
 export function getFighterMoveTiming(fighterId: string, moveId: MoveId): FighterMoveTiming {
   const base = fighterId.replace(/-2p$/, '');
   const key = base.startsWith('akira') ? 'akira' : base;
-  const rom = V60_COMBO_TIMINGS_30[key]?.[moveId];
-  if (rom) {
-    const [dur30, hStart30, hEnd30, chain30] = rom;
-    const startup60 = Math.max(4, hStart30 * 2);
-    const activeEnd60 = Math.max(startup60 + 4, (hEnd30 + 1) * 2);
+  const romData = getV60RomMoveData(key, moveId);
+  const combo = V60_COMBO_TIMINGS_30[key]?.[moveId];
+  // Single source of truth: ALWAYS derive dur30 & hitA30..hitB30 directly from V60_ROM_MOVE_DATA
+  // so active windows NEVER drift out of sync with the actual ROM animation clip!
+  // V60 0xFEE071 b[10]=hitA30..b[11]=hitB30 are 1-based V60 frames AND TGP #24000000 sweeps
+  // from clip[f30-1]..clip[f30], so the active window opens at clip[hitA30-1] = (hitA30-1)*2!
+  if (romData && romData.dur30 > 0) {
+    const dur30 = romData.dur30;
+    const hStart30 = romData.hitA30;
+    const hEnd30 = Math.max(romData.hitA30, romData.hitB30);
+    const chain30 = combo ? combo[3] : 0;
+    const startup60 = Math.max(2, (hStart30 - 1) * 2);
+    const activeEnd60 = Math.max(startup60 + 4, hEnd30 * 2 + 1);
+    const total60 = Math.max(activeEnd60 + 6, dur30 * 2);
+    const chain60 = chain30 > 0 ? Math.max(startup60 + 2, chain30 * 2) : activeEnd60;
+    return { startup60, activeEnd60, total60, chain60 };
+  }
+  if (combo) {
+    const [dur30, hStart30, hEnd30, chain30] = combo;
+    const startup60 = Math.max(2, (hStart30 - 1) * 2);
+    const activeEnd60 = Math.max(startup60 + 4, hEnd30 * 2 + 1);
     const total60 = Math.max(activeEnd60 + 6, dur30 * 2);
     const chain60 = chain30 > 0 ? Math.max(startup60 + 2, chain30 * 2) : activeEnd60;
     return { startup60, activeEnd60, total60, chain60 };

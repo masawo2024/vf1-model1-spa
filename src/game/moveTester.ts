@@ -41,7 +41,7 @@ export interface MoveTestCase {
   /** If true, verify that the down attack physically CONNECTS against the 4-second downed opponent! */
   expectDownHit?: boolean;
   /** Arena setup before running auto test */
-  setup: 'close' | 'mid' | 'downed';
+  setup: 'close' | 'mid' | 'downed' | 'guarding';
   /** Real lever+button frame script fed into combatEngine.step() */
   buildSteps: (fighterId: string) => AutoInputStep[];
 }
@@ -314,150 +314,293 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
   }
 
   // 10. Complete 1993 VF1 Core Directional, Diagonal, Dash & 2-Button Specials (ALL named per fighter!)
-  cases.push(
-    {
-      id: 'fp',
-      name: lbl('fp'),
-      command: '→ + P',
-      expectedSeq: ['fp'],
-      setup: 'close',
-      buildSteps: () => [
-        { frames: 2, dir: 'F', p: true, pTap: true },
-        { frames: 32, dir: 'N' },
-      ],
-    },
-    {
-      id: 'fk',
-      name: lbl('fk'),
-      command: '→ + K',
-      expectedSeq: ['fk'],
-      setup: 'close',
-      buildSteps: () => [
-        { frames: 2, dir: 'F', k: true, kTap: true },
-        { frames: 36, dir: 'N' },
-      ],
-    },
-    {
-      id: 'cp',
-      name: lbl('cp'),
-      command: '↓ + P',
-      expectedSeq: ['cp'],
-      setup: 'close',
-      buildSteps: () => [
-        { frames: 2, dir: 'D', p: true, pTap: true },
-        { frames: 28, dir: 'N' },
-      ],
-    },
-    {
-      id: 'ck',
-      name: lbl('ck'),
-      command: '↓ + K',
-      expectedSeq: ['ck'],
-      setup: 'close',
-      buildSteps: () => [
-        { frames: 2, dir: 'D', k: true, kTap: true },
-        { frames: 36, dir: 'N' },
-      ],
-    },
-    {
-      id: 'dfP',
-      name: lbl('dfP'),
-      command: key === 'akira' ? '↘ + P (or ↓→+P)' : '↘ + P',
-      expectedSeq: ['dfP'],
-      setup: 'mid',
-      buildSteps: () => [
-        { frames: 2, dir: 'DF', p: true, pTap: true },
-        { frames: 34, dir: 'N' },
-      ],
-    },
-    {
-      id: 'dfK',
-      name: lbl('dfK'),
-      command: '↘ + K',
-      expectedSeq: ['dfK'],
-      setup: 'mid',
-      buildSteps: () => [
-        { frames: 2, dir: 'DF', k: true, kTap: true },
-        { frames: 42, dir: 'N' },
-      ],
-    },
-    {
-      id: 'bp',
-      name: lbl('bp'),
-      command: key === 'akira' ? '← + P (or ←→+P+K)' : '← + P',
-      expectedSeq: ['bp'],
-      setup: 'mid',
-      buildSteps: () => [
-        { frames: 2, dir: 'B', p: true, pTap: true },
-        { frames: 36, dir: 'N' },
-      ],
-    },
-    {
-      id: 'bk',
-      name: lbl('bk'),
-      command: '← + K',
-      expectedSeq: ['bk'],
-      setup: 'mid',
-      buildSteps: () => [
-        { frames: 2, dir: 'B', k: true, kTap: true },
-        { frames: 38, dir: 'N' },
-      ],
-    },
-    {
-      id: 'dashP',
-      name: lbl('dashP'),
-      command: '→→ + P',
-      expectedSeq: ['dashP'],
-      setup: 'mid',
-      buildSteps: () => [
-        { frames: 2, dir: 'F', dashFwd: true },
-        { frames: 2, dir: 'F', p: true, pTap: true },
-        { frames: 42, dir: 'N' },
-      ],
-    },
-    {
-      id: 'dashK',
-      name: lbl('dashK'),
-      command: '→→ + K',
-      expectedSeq: ['dashK'],
-      setup: 'mid',
-      buildSteps: () => [
-        { frames: 2, dir: 'F', dashFwd: true },
-        { frames: 2, dir: 'F', k: true, kTap: true },
-        { frames: 48, dir: 'N' },
-      ],
-    },
-    {
-      id: 'sigPK',
-      name: lbl('sigPK'),
-      command: 'P + K',
-      expectedSeq: ['sigPK'],
-      setup: 'mid',
-      buildSteps: () => [
-        { frames: 2, dir: 'N', p: true, k: true, pTap: true, kTap: true },
-        { frames: 40, dir: 'N' },
-      ],
-    },
-    {
-      id: 'sigKG',
-      name: lbl('sigKG'),
-      command: 'K + G',
-      expectedSeq: ['sigKG'],
-      setup: 'mid',
-      buildSteps: () => [
-        { frames: 2, dir: 'N', k: true, g: true, kTap: true, gTap: true },
-        { frames: 40, dir: 'N' },
-      ],
-    }
-  );
+  if (key === 'akira') {
+    cases.push(
+      {
+        id: 'fp',
+        name: '上歩頂肘 Elbow (→+P)',
+        command: '→ + P',
+        expectedSeq: ['fp'],
+        setup: 'close',
+        buildSteps: () => [
+          { frames: 2, dir: 'F', p: true, pTap: true },
+          { frames: 32, dir: 'N' },
+        ],
+      },
+      {
+        id: 'dashP',
+        name: '裡門頂肘 Dashing Elbow (→→+P)',
+        command: '→→ + P',
+        expectedSeq: ['dashP'],
+        setup: 'mid',
+        buildSteps: () => [
+          { frames: 2, dir: 'F', dashFwd: true },
+          { frames: 2, dir: 'F', p: true, pTap: true },
+          { frames: 40, dir: 'N' },
+        ],
+      },
+      {
+        id: 'dfP',
+        name: '猛虎硬爬山 Single Palm (↓長押し→+P)',
+        command: '↓(長押し) → → + P',
+        expectedSeq: ['dfP'],
+        setup: 'mid',
+        buildSteps: () => [
+          { frames: 10, dir: 'D' },
+          { frames: 2, dir: 'F', p: true, pTap: true },
+          { frames: 36, dir: 'N' },
+        ],
+      },
+      {
+        id: 'cp',
+        name: '掃冲拳 Low Punch (↓+P)',
+        command: '↓ + P',
+        expectedSeq: ['cp'],
+        setup: 'close',
+        buildSteps: () => [
+          { frames: 2, dir: 'D', p: true, pTap: true },
+          { frames: 28, dir: 'N' },
+        ],
+      },
+      {
+        id: 'ck',
+        name: 'ローキック Low Kick (↓+K)',
+        command: '↓ + K',
+        expectedSeq: ['ck'],
+        setup: 'close',
+        buildSteps: () => [
+          { frames: 2, dir: 'D', k: true, kTap: true },
+          { frames: 36, dir: 'N' },
+        ],
+      },
+      {
+        id: 'dfK',
+        name: '側腿 Side Kick (↘+K)',
+        command: '↘ + K',
+        expectedSeq: ['dfK'],
+        setup: 'close',
+        buildSteps: () => [
+          { frames: 2, dir: 'DF', k: true, kTap: true },
+          { frames: 40, dir: 'N' },
+        ],
+      },
+      {
+        id: 'dashK',
+        name: '連環腿（単発）(→→+K)',
+        command: '→→ + K',
+        expectedSeq: ['dashK'],
+        setup: 'mid',
+        buildSteps: () => [
+          { frames: 2, dir: 'F', dashFwd: true },
+          { frames: 2, dir: 'F', k: true, kTap: true },
+          { frames: 48, dir: 'N' },
+        ],
+      },
+      {
+        id: 'dashKK',
+        name: '連環腿（2連）(→→+K, K)',
+        command: '→→ + K → K',
+        expectedSeq: ['dashK', 'dashKK'],
+        setup: 'mid',
+        buildSteps: () => [
+          { frames: 2, dir: 'F', dashFwd: true },
+          { frames: 1, dir: 'F', k: true, kTap: true },
+          { frames: 10, dir: 'N' },
+          { frames: 1, dir: 'N', k: true, kTap: true },
+          { frames: 52, dir: 'N' },
+        ],
+      },
+      {
+        id: 'bp',
+        name: '鉄山靠 Body Check (←→→+P+K)',
+        command: '← → → + P + K',
+        expectedSeq: ['bp'],
+        setup: 'mid',
+        buildSteps: () => [
+          { frames: 4, dir: 'B' },
+          { frames: 2, dir: 'F', dashFwd: true },
+          { frames: 2, dir: 'F', p: true, k: true, pTap: true, kTap: true },
+          { frames: 44, dir: 'N' },
+        ],
+      },
+      {
+        id: 'spPPPK',
+        name: '連捶背旋腿 (→→+P+K, P, P, K)',
+        command: '→→+P+K → P → P → K',
+        expectedSeq: ['spP', 'spPP', 'spPPP', 'spPPPK'],
+        setup: 'mid',
+        buildSteps: () => [
+          { frames: 2, dir: 'F', dashFwd: true },
+          { frames: 1, dir: 'F', p: true, k: true, pTap: true, kTap: true },
+          { frames: Math.max(4, t('spP') - 3), dir: 'N' },
+          { frames: 1, dir: 'N', p: true, pTap: true },
+          { frames: Math.max(4, t('spPP') - 3), dir: 'N' },
+          { frames: 1, dir: 'N', p: true, pTap: true },
+          { frames: Math.max(4, t('spPPP') - 3), dir: 'N' },
+          { frames: 1, dir: 'N', k: true, kTap: true },
+          { frames: 52, dir: 'N' },
+        ],
+      },
+      {
+        id: 'sigKG',
+        name: '独歩頂膝 Knee (→→+K+G→G離し)',
+        command: '→→ + K+G → G離し',
+        expectedSeq: ['sigKG'],
+        setup: 'close',
+        buildSteps: () => [
+          { frames: 2, dir: 'F', dashFwd: true },
+          { frames: 2, dir: 'F', k: true, g: true, kTap: true, gTap: true },
+          { frames: 2, dir: 'F', k: true, g: false },
+          { frames: 46, dir: 'N' },
+        ],
+      }
+    );
+  } else {
+    cases.push(
+      {
+        id: 'fp',
+        name: lbl('fp'),
+        command: '→ + P',
+        expectedSeq: ['fp'],
+        setup: 'close',
+        buildSteps: () => [
+          { frames: 2, dir: 'F', p: true, pTap: true },
+          { frames: 32, dir: 'N' },
+        ],
+      },
+      {
+        id: 'fk',
+        name: lbl('fk'),
+        command: '→ + K',
+        expectedSeq: ['fk'],
+        setup: 'close',
+        buildSteps: () => [
+          { frames: 2, dir: 'F', k: true, kTap: true },
+          { frames: 36, dir: 'N' },
+        ],
+      },
+      {
+        id: 'cp',
+        name: lbl('cp'),
+        command: '↓ + P',
+        expectedSeq: ['cp'],
+        setup: 'close',
+        buildSteps: () => [
+          { frames: 2, dir: 'D', p: true, pTap: true },
+          { frames: 28, dir: 'N' },
+        ],
+      },
+      {
+        id: 'ck',
+        name: lbl('ck'),
+        command: '↓ + K',
+        expectedSeq: ['ck'],
+        setup: 'close',
+        buildSteps: () => [
+          { frames: 2, dir: 'D', k: true, kTap: true },
+          { frames: 36, dir: 'N' },
+        ],
+      },
+      {
+        id: 'dfP',
+        name: lbl('dfP'),
+        command: '↘ + P',
+        expectedSeq: ['dfP'],
+        setup: 'mid',
+        buildSteps: () => [
+          { frames: 2, dir: 'DF', p: true, pTap: true },
+          { frames: 34, dir: 'N' },
+        ],
+      },
+      {
+        id: 'dfK',
+        name: lbl('dfK'),
+        command: '↘ + K',
+        expectedSeq: ['dfK'],
+        setup: 'mid',
+        buildSteps: () => [
+          { frames: 2, dir: 'DF', k: true, kTap: true },
+          { frames: 42, dir: 'N' },
+        ],
+      },
+      {
+        id: 'bp',
+        name: lbl('bp'),
+        command: '← + P',
+        expectedSeq: ['bp'],
+        setup: 'mid',
+        buildSteps: () => [
+          { frames: 2, dir: 'B', p: true, pTap: true },
+          { frames: 36, dir: 'N' },
+        ],
+      },
+      {
+        id: 'bk',
+        name: lbl('bk'),
+        command: '← + K',
+        expectedSeq: ['bk'],
+        setup: 'mid',
+        buildSteps: () => [
+          { frames: 2, dir: 'B', k: true, kTap: true },
+          { frames: 38, dir: 'N' },
+        ],
+      },
+      {
+        id: 'dashP',
+        name: lbl('dashP'),
+        command: '→→ + P',
+        expectedSeq: ['dashP'],
+        setup: 'mid',
+        buildSteps: () => [
+          { frames: 2, dir: 'F', dashFwd: true },
+          { frames: 2, dir: 'F', p: true, pTap: true },
+          { frames: 42, dir: 'N' },
+        ],
+      },
+      {
+        id: 'dashK',
+        name: lbl('dashK'),
+        command: '→→ + K',
+        expectedSeq: ['dashK'],
+        setup: 'mid',
+        buildSteps: () => [
+          { frames: 2, dir: 'F', dashFwd: true },
+          { frames: 2, dir: 'F', k: true, kTap: true },
+          { frames: 48, dir: 'N' },
+        ],
+      },
+      {
+        id: 'sigPK',
+        name: lbl('sigPK'),
+        command: 'P + K',
+        expectedSeq: ['sigPK'],
+        setup: 'mid',
+        buildSteps: () => [
+          { frames: 2, dir: 'N', p: true, k: true, pTap: true, kTap: true },
+          { frames: 40, dir: 'N' },
+        ],
+      },
+      {
+        id: 'sigKG',
+        name: lbl('sigKG'),
+        command: 'K + G',
+        expectedSeq: ['sigKG'],
+        setup: 'mid',
+        buildSteps: () => [
+          { frames: 2, dir: 'N', k: true, g: true, kTap: true, gTap: true },
+          { frames: 40, dir: 'N' },
+        ],
+      }
+    );
+  }
 
-  // 11. Throws & Command Throws (100% V60 ROM 0x1b820 — including Wolf Giant Swing, Jeffry Splash Mountain, Kage Tenfoot Toss!)
+  // 11. Throws & Command Throws (100% V60 ROM 0x1b820 — Akira has 3 guard-breaks & ZERO P+G throws!)
   if (key === 'akira') {
     cases.push(
       {
         id: 'akira-no-pg',
-        name: 'P+G単体投げなし確認 (原作仕様)',
-        command: 'N + P+G (投げ不発)',
+        name: 'P+G通常投げなし確認 (原作仕様)',
+        command: 'P + G (投げ不発)',
         expectedSeq: [],
         expectNoThrow: true,
         setup: 'close',
@@ -467,15 +610,43 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
         ],
       },
       {
-        id: 'akira-cmd-throw',
-        name: '倒身捜腿 Toushin Soutai (→+P+G)',
-        command: '→ + P+G',
+        id: 'akira-trip',
+        name: '引っ掛け Trip (←+P ガード中)',
+        command: '← + P (相手ガード中)',
         expectedSeq: ['throw'],
         expectThrowExec: true,
         expectThrowSlot: 'throw',
-        setup: 'close',
+        setup: 'guarding',
         buildSteps: () => [
-          { frames: 2, dir: 'F', p: true, g: true, pTap: true, gTap: true },
+          { frames: 2, dir: 'B', p: true, pTap: true },
+          { frames: 20, dir: 'N' },
+        ],
+      },
+      {
+        id: 'akira-pushout',
+        name: '心意把 Push-Out (↙→+P ガード中)',
+        command: '↙ → + P (相手ガード中)',
+        expectedSeq: ['throwBF'],
+        expectThrowExec: true,
+        expectThrowSlot: 'throwBF',
+        setup: 'guarding',
+        buildSteps: () => [
+          { frames: 4, dir: 'DB' },
+          { frames: 2, dir: 'F', p: true, pTap: true },
+          { frames: 20, dir: 'N' },
+        ],
+      },
+      {
+        id: 'akira-rev-body',
+        name: '鷂子穿林 Reverse Body Check (←↘+P+K)',
+        command: '← ↘ + P + K (相手ガード中)',
+        expectedSeq: ['throwB'],
+        expectThrowExec: true,
+        expectThrowSlot: 'throwB',
+        setup: 'guarding',
+        buildSteps: () => [
+          { frames: 4, dir: 'B' },
+          { frames: 2, dir: 'DF', p: true, k: true, pTap: true, kTap: true },
           { frames: 20, dir: 'N' },
         ],
       }
@@ -496,8 +667,8 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
     });
   }
 
-  // Per-fighter V60 ROM Command Throws (throwF: →+P+G, throwB: ←+P+G, throwBF: ←→+P+G / Wolf ←↙↓↘→+P Giant Swing!)
-  const cmdThrows = FIGHTER_CMD_THROWS[key];
+  // Per-fighter V60 ROM Command Throws (for non-Akira fighters; Akira's 3 guard-breaks are added above!)
+  const cmdThrows = key === 'akira' ? undefined : FIGHTER_CMD_THROWS[key];
   if (cmdThrows) {
     if (cmdThrows.throwF) {
       cases.push({
@@ -563,20 +734,20 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
   if (hasFighterLowDown(key)) {
     cases.push({
       id: 'lowDown',
-      name: key === 'akira' ? '2連ダウン攻撃 (↓+P)' : 'ダウン攻撃 (↓+P)',
-      command: '↓ + P (相手ダウン中)',
+      name: key === 'akira' ? '槍下炮 Ground Punch (↘+P)' : 'ダウン攻撃 (↓+P)',
+      command: key === 'akira' ? '↘ + P (相手ダウン中)' : '↓ + P (相手ダウン中)',
       expectedSeq: ['lowDown'],
       expectDownHit: true,
       setup: 'downed',
       buildSteps: () => [
-        { frames: 2, dir: 'D', p: true, pTap: true },
+        { frames: 2, dir: key === 'akira' ? 'DF' : 'D', p: true, pTap: true },
         { frames: 62, dir: 'N' },
       ],
     });
   }
   cases.push({
     id: 'pounce',
-    name: key === 'akira' ? '2連飛び込みダウン (↑+P)' : '飛び込みダウン (↑+P)',
+    name: key === 'akira' ? '撃崩捶 Jumping Punch (↑+P)' : '飛び込みダウン (↑+P)',
     command: '↑ + P (相手ダウン中)',
     expectedSeq: ['pounce'],
     expectDownHit: true,
@@ -748,8 +919,13 @@ export class MoveTestController {
     p2.y = 0; p2.vx = 0; p2.vy = 0; p2.vz = 0; p2.invulnFrames = 0; p2.downHitTaken = false;
     p2.moveId = null; p2.moveFrame = 0; p2.bufferedChain = null;
 
-    // Authentic tight VF1 spacing (close=0.86m, downed=1.00m, mid=1.08m) so every ROM hitbox contacts naturally
-    const halfDist = next.setup === 'close' ? 0.43 : next.setup === 'downed' ? 0.50 : 0.54;
+    // Authentic tight VF1 spacing (close/guarding=0.86m, downed=1.00m, mid=1.08m) so every ROM hitbox contacts naturally
+    const halfDist =
+      next.setup === 'close' || next.setup === 'guarding'
+        ? 0.43
+        : next.setup === 'downed'
+          ? 0.50
+          : 0.54;
     p1.x = -halfDist; p1.z = 0; p1.facingYaw = Math.PI * 0.5;
     p2.x = halfDist;  p2.z = 0; p2.facingYaw = -Math.PI * 0.5;
 
@@ -757,7 +933,14 @@ export class MoveTestController {
       p2.state = 'knockdown';
       p2.stateFrame = 2;
       p2.postThrowDown = false;
+    } else if (next.setup === 'guarding') {
+      engine.setDifficulty('debug_guard_high');
+      p2.state = 'guard_high';
+      p2.stateFrame = 0;
     } else {
+      if (engine.difficulty === 'debug_guard_high') {
+        engine.setDifficulty('dummy');
+      }
       p2.state = 'idle';
       p2.stateFrame = 0;
     }

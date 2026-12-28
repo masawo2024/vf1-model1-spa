@@ -141,6 +141,11 @@ export interface FighterV60MotionTable {
   p1Far: MotionRef;
   p2: MotionRef;
   p3: MotionRef;
+  /** V60 0x1AC[R17] Special Punch & 連捶派生 chain (Akira →→+P+K -> P -> P -> K) */
+  spP?: MotionRef;
+  spPP?: MotionRef;
+  spPPP?: MotionRef;
+  spPPPK?: MotionRef;
   pk: MotionRef;
   k: MotionRef;
   fk: MotionRef;
@@ -155,8 +160,10 @@ export interface FighterV60MotionTable {
   /** Authentic 1993 VF1 ↘+K (Down-Forward + K: Pai 旋裁腿, Lau 地掃腿, Kage 影すくい, Akira 側腿, etc.) */
   dfK: MotionRef;
   dashP: MotionRef;
-  /** Authentic 1993 VF1 →→+K (Dash Kick: Wolf Dropkick, Pai 旋風脚, Kage 龍尾閃, Sarah Mirage Kick, etc.) */
+  /** Authentic 1993 VF1 →→+K (Dash Kick: Akira 連環腿 B2#454, Wolf Dropkick, Pai 旋風脚, Kage 龍尾閃, etc.) */
   dashK: MotionRef;
+  /** Authentic 1993 VF1 →→+K, K (Akira 連環腿2段目 B2#455) */
+  dashKK?: MotionRef;
   sigPK: MotionRef;
   sigKG: MotionRef;
   /** Authentic 1993 VF1 ↓+K+G (e.g. Sarah Leg Slicer / Shin Slicer B2#272 Cmd[18], hitLevel=LOW) */
@@ -197,28 +204,33 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     idle: { bank: 2, id: 138 },      // k=0   (33f) Akira Bajiquan stance
     walkFwd: { bank: 2, id: 546 },   // 268[R17] (14f, dZ=+0.550m true forward walk!)
     walkBack: { bank: 1, id: 32 },   // 124[R17] @0xFEB46A (16f, dZ=-0.238m true upright walk-back!)
-    p1: { bank: 2, id: 166 },        // k=4   (12f) Akira Jab (P, close <=1.50m)
+    p1: { bank: 2, id: 166 },        // k=4   (12f) 冲拳 Akira Jab (P, close <=1.50m)
     p1Far: { bank: 2, id: 167 },     // 0x0C[R17] (16f, dZ=+0.56m) Akira Stepping Jab (P, >1.50m)!
-    p2: { bank: 2, id: 169 },        // V60 chain (15f) 八門開打 (P-P)
-    p3: { bank: 2, id: 168 },        // k=5   (15f) Akira Palm
-    pk: { bank: 1, id: 99 },         // V60 chain (23f) P-K Snap Kick!
-    k: { bank: 1, id: 1 },           // k=11  (25f) High Kick
-    fk: { bank: 1, id: 3 },          // 23C[R17] (25f) Launching Knee / Mid Kick
-    fp: { bank: 2, id: 206 },        // 234[R17] @0xFEA4A2 (20f, limb=3, dmg=20) True Akira Chochu Mid Elbow!
-    ppk: { bank: 1, id: 5 },         // k=24  (25f) Spin Kick
-    cp: { bank: 1, id: 6 },          // k=26  (14f) Low Punch
-    ck: { bank: 1, id: 7 },          // k=28  (25f) Low Sweep
-    bp: { bank: 2, id: 4 },          // Cmd[28] (30f) 鉄山靠 Tetsuzanko!
-    bk: { bank: 2, id: 454 },        // Cmd[31] (43f) 連環腿 Renkantai Kick!
-    dfP: { bank: 2, id: 1 },         // k=88    (21f) 猛虎硬爬山 Mouko Kouhazan (↘+P / ↓→+P)!
-    dfK: { bank: 1, id: 52 },        // k=50    (28f) 側腿 Sokutai (↘+K)!
-    dashP: { bank: 1, id: 240 },     // Cmd[9]  (18f) 裡門頂肘 Rimon Chochu (→→+P)!
-    dashK: { bank: 1, id: 57 },      // k=110   (35f) 躍歩飛び蹴り Yakuho Flying Kick (→→+K)!
-    sigPK: { bank: 2, id: 168 },     // k=5     (16f) 崩撃雲身双虎掌 Soukosho (P+K, true palm strike)!
-    sigKG: { bank: 1, id: 86 },      // k=94    (28f) 提膝弾腿 Teishitsu Dantai (K+G)!
-    pppk: { bank: 1, id: 57 },       // k=110   (35f) Kick Finisher
+    p2: { bank: 2, id: 169 },        // V60 chain (15f) 連拳 Double Punch (P, P)
+    p3: { bank: 2, id: 168 },        // k=5   (16f) Akira Far Punch
+    spP: { bank: 1, id: 131 },       // 0x1AC[R17] k=107 (16f) スペシャルパンチ Special Punch (→→+P+K)!
+    spPP: { bank: 1, id: 59 },       // V60 chain 132->60 (15f) 連捶派生 P止め (→→+P+K, P)
+    spPPP: { bank: 1, id: 60 },      // V60 chain 60->61 (16f) 連捶派生 PP止め (→→+P+K, P, P)
+    spPPPK: { bank: 1, id: 101 },    // V60 chain 61->102 (33f) 連捶背旋腿 (→→+P+K, P, P, K)!
+    pk: { bank: 1, id: 99 },         // V60 chain 132->100 / 408->100 (23f) 連捶派生 K止め
+    k: { bank: 1, id: 1 },           // k=11  (25f) 昇腿 High Kick (Gキャンセル可!)
+    fk: { bank: 1, id: 3 },          // 23C[R17] (25f) High Kick
+    fp: { bank: 2, id: 206 },        // 234[R17] @0xFEA4A2 (20f, limb=3, dmg=20) 上歩頂肘 Elbow (→+P)!
+    ppk: { bank: 1, id: 103 },       // V60 chain 60->104 (28f) 連捶派生 PK止め (→→+P+K, P, K)!
+    cp: { bank: 1, id: 6 },          // k=26  (14f) 掃冲拳 Low Punch (↓+P)
+    ck: { bank: 1, id: 7 },          // k=28  (25f) ローキック Low Kick (↓+K)
+    bp: { bank: 2, id: 4 },          // Cmd[28] (30f, dmg=80) 鉄山靠 Body Check (←→→+P+K)!
+    bk: { bank: 1, id: 5 },          // k=24  (25f) High Spin Kick
+    dfP: { bank: 2, id: 1 },         // 0x160[R17] k=88 (21f, dmg=65) 猛虎硬爬山 Single Palm (↓長押し→+P)!
+    dfK: { bank: 1, id: 86 },        // 0x178[R17] k=94 (28f, dmg=24) 側腿 Side Kick (↘+K)!
+    dashP: { bank: 1, id: 240 },     // Cmd[9]  (18f, dmg=40) 裡門頂肘 Dashing Elbow (→→+P)!
+    dashK: { bank: 2, id: 454 },     // Cmd[31] (43f, dmg=30) 連環腿 Single Jumping Kick (→→+K)!
+    dashKK: { bank: 2, id: 455 },    // V60 chain 696->697 (37f, dmg=30) 連環腿 Double Jumping Kick (→→+K, K)!
+    sigPK: { bank: 1, id: 131 },     // 0x1AC[R17] (16f) スペシャルパンチ Special Punch (→→+P+K)
+    sigKG: { bank: 2, id: 37 },      // Cmd[6]  (35f, dmg=30) 独歩頂膝 Knee (→→+K+G→G離し, 投げ間合い限定)!
+    pppk: { bank: 1, id: 101 },      // V60 chain 61->102 (33f) 連捶背旋腿
     kk: { bank: 1, id: 3 },          // k=109   (25f) Kick
-    throwAtk: { bank: 2, id: 572 },  // Cmd[34] (32f, dmg=50) 倒身捜腿 Akira Throw (V60 vid=814: single 50-dmg slam, no invented follow-up punch!)
+    throwAtk: { bank: 2, id: 572 },  // Cmd[34] (32f, dmg=50, cond[2]=opponent guarding!) 引っ掛け Trip (←+P ガード中)!
     throwDef: { bank: 2, id: 573 },  // Paired victim motion (V60 u16@13 = vid 815)
     throwMeta: {
       total30: 32,
@@ -231,18 +243,18 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     },
     cmdThrows: {
       throwB: {
-        atk: { bank: 2, id: 243 }, // Cmd[46] (42f) 伏虎・獅撲
+        atk: { bank: 2, id: 243 }, // Cmd[46] (42f, dmg=30, cond[2]=guarding!) 鷂子穿林 Reverse Body Check (←↘+P+K)!
         def: { bank: 2, id: 244 }, // Paired victim (47f)
         meta: { total30: 47, slam30: 33, atkEnd: [0.10, 0.33], defEnd: [-1.48, 1.62], defEndKdYawOffset: -2.279, atkEndsGrounded: false, damage: 30 },
       },
       throwBF: {
-        atk: { bank: 2, id: 178 }, // Cmd[47] (55f) 龍尾推・大纏投げ
+        atk: { bank: 2, id: 178 }, // Cmd[47] (55f, dmg=50, cond[2]=guarding!) 心意把 Push-Out (↙→+P)!
         def: { bank: 2, id: 179 }, // Paired victim (44f, launched -2.54m back!)
         meta: { total30: 55, slam30: 33, atkEnd: [0.00, 0.21], defEnd: [0.00, -2.54], defEndKdYawOffset: 0.0, atkEndsGrounded: false, damage: 50 },
       },
     },
-    pounce: { bank: 2, id: 196 },    // k=130   (36f) 震脚2連追い討ち Down Attack!
-    lowDown: { bank: 2, id: 503 },   // Cmd[22] (25f, 0x12 0x48 flag) 2連下段追い討ちパンチ!
+    pounce: { bank: 2, id: 196 },    // k=130   (36f) 撃崩捶 Jumping Punch (↑+P 相手ダウン中)!
+    lowDown: { bank: 2, id: 503 },   // Cmd[22] (25f) 槍下炮 Ground Punch (↘+P 相手ダウン中)!
     victoryA: { bank: 1, id: 90 },   // k=118   (89f) Akira Victory A ("十年早いんだよ！")
     victoryB: { bank: 2, id: 56 },   // k=119   (97f) Akira Victory B
   },
@@ -691,6 +703,10 @@ export function resolveAttackRomClip(
   if (moveId === 'p1') return getMotion(catalog, p1IsFar ? tbl.p1Far : tbl.p1);
   if (moveId === 'p2') return getMotion(catalog, tbl.p2);
   if (moveId === 'p3') return getMotion(catalog, tbl.p3);
+  if (moveId === 'spP') return getMotion(catalog, tbl.spP ?? tbl.sigPK);
+  if (moveId === 'spPP') return getMotion(catalog, tbl.spPP ?? tbl.p2);
+  if (moveId === 'spPPP') return getMotion(catalog, tbl.spPPP ?? tbl.p3);
+  if (moveId === 'spPPPK') return getMotion(catalog, tbl.spPPPK ?? tbl.pppk);
   if (moveId === 'k') return getMotion(catalog, tbl.k);
   if (moveId === 'pk') return getMotion(catalog, tbl.pk);
   if (moveId === 'fk') return getMotion(catalog, tbl.fk);
@@ -704,6 +720,7 @@ export function resolveAttackRomClip(
   if (moveId === 'dfK') return getMotion(catalog, tbl.dfK);
   if (moveId === 'dashP') return getMotion(catalog, tbl.dashP);
   if (moveId === 'dashK') return getMotion(catalog, tbl.dashK);
+  if (moveId === 'dashKK') return getMotion(catalog, tbl.dashKK ?? tbl.dashK);
   if (moveId === 'sigPK') return getMotion(catalog, tbl.sigPK);
   if (moveId === 'sigKG') return getMotion(catalog, tbl.sigKG);
   if (moveId === 'lowKG') return getMotion(catalog, tbl.lowKG ?? tbl.ck);
@@ -880,32 +897,7 @@ export function selectRomClip(
       const spec = VF1_MOVES[moveId];
       let clip: DecodedRomMotion | undefined;
 
-      if (moveId === 'p1') clip = getMotion(catalog, f.p1IsFar ? tbl.p1Far : tbl.p1);
-      else if (moveId === 'p2') clip = getMotion(catalog, tbl.p2);
-      else if (moveId === 'p3') clip = getMotion(catalog, tbl.p3);
-      else if (moveId === 'k') clip = getMotion(catalog, tbl.k);
-      else if (moveId === 'pk') clip = getMotion(catalog, tbl.pk);
-      else if (moveId === 'fk') clip = getMotion(catalog, tbl.fk);
-      else if (moveId === 'fp') clip = getMotion(catalog, tbl.fp);
-      else if (moveId === 'ppk') clip = getMotion(catalog, tbl.ppk);
-      else if (moveId === 'cp') clip = getMotion(catalog, tbl.cp);
-      else if (moveId === 'ck') clip = getMotion(catalog, tbl.ck);
-      else if (moveId === 'bp') clip = getMotion(catalog, tbl.bp);
-      else if (moveId === 'bk') clip = getMotion(catalog, tbl.bk);
-      else if (moveId === 'dfP') clip = getMotion(catalog, tbl.dfP);
-      else if (moveId === 'dfK') clip = getMotion(catalog, tbl.dfK);
-      else if (moveId === 'dashP') clip = getMotion(catalog, tbl.dashP);
-      else if (moveId === 'dashK') clip = getMotion(catalog, tbl.dashK);
-      else if (moveId === 'sigPK') clip = getMotion(catalog, tbl.sigPK);
-      else if (moveId === 'sigKG') clip = getMotion(catalog, tbl.sigKG);
-      else if (moveId === 'lowKG') clip = getMotion(catalog, tbl.lowKG ?? tbl.ck);
-      else if (moveId === 'somersault') clip = getMotion(catalog, tbl.somersault ?? tbl.sigKG);
-      else if (moveId === 'pppk') clip = getMotion(catalog, tbl.pppk);
-      else if (moveId === 'pppkLow') clip = getMotion(catalog, tbl.pppkLow ?? tbl.pppk);
-      else if (moveId === 'ppbp') clip = getMotion(catalog, tbl.ppbp ?? tbl.p3);
-      else if (moveId === 'ppbpK') clip = getMotion(catalog, tbl.ppbpK ?? tbl.ppk);
-      else if (moveId === 'kk') clip = getMotion(catalog, tbl.kk);
-      else if (moveId === 'throw' || moveId === 'throwF' || moveId === 'throwB' || moveId === 'throwBF') {
+      if (moveId === 'throw' || moveId === 'throwF' || moveId === 'throwB' || moveId === 'throwBF') {
         // Authentic 1993 VF1 V60 ROM (0x2ab5d): VF1 has NO separate throw-whiff clip in Bank 1/2;
         // out-of-range P+G falls through to normal Standing Punch (k=4) in combatEngine!
         clip = getMotion(catalog, tbl.p1) ?? b1.get(VF1_BANK1_MOTIONS.p1);
@@ -923,7 +915,6 @@ export function selectRomClip(
           clip = getMotion(catalog, tbl.pounce) ?? b1.get(15);
         }
       }
-      else if (moveId === 'lowDown') clip = getMotion(catalog, tbl.lowDown ?? tbl.cp);
       else if (moveId === 'jp') {
         // Exact V60 0xB0[R17] Jump Punch clips (dur30=40, dmg=30):
         //   Lau/Pai -> B2#449, Jacky/Sarah -> B2#278, Kage -> B2#268, Akira/Wolf/Jeffry/Dural -> B1#123
@@ -976,6 +967,9 @@ export function selectRomClip(
           else clip = b1.get(12);
         }
         clip = clip ?? b1.get(12) ?? b1.get(VF1_BANK1_MOTIONS.jk);
+      } else {
+        // Single source of truth for all grounded attack moves (incl. spP/spPP/spPPP/spPPPK/dashKK/lowDown)
+        clip = resolveAttackRomClip(catalog, f.fighterId, moveId, !!f.p1IsFar);
       }
 
       clip = clip ?? getMotion(catalog, tbl.p1) ?? b1.get(VF1_BANK1_MOTIONS.p1);
