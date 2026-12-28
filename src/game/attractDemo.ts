@@ -713,8 +713,9 @@ export class Vf1AttractDemoDirector {
         }
       }
 
-      // Exact V60 FD2460+0x48 (frame 682) VIRTUA FIGHTER title overlay reveal during final Akira cut
-      const showTitle = cutIdx === 6 && f30 >= 682;
+      // Original 1993 VF1 does NOT draw a floating upper title banner over Cut 6;
+      // the authentic 496x384 ROM Title Logo appears full-screen right after the montage finishes!
+      const showTitle = false;
 
       return {
         act: 'v60_opening',

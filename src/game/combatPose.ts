@@ -716,7 +716,7 @@ export function resolveAttackRomClip(
   return undefined;
 }
 
-function selectRomClip(
+export function selectRomClip(
   f: PoseInputState,
   catalog: RomMotionCatalog
 ): {
@@ -775,12 +775,28 @@ function selectRomClip(
     }
 
     case 'dash_fwd': {
-      // V60 150[R17] B1#181 forward dash / sustained run while → is held after →→
-      const clip = b1.get(VF1_BANK1_MOTIONS.dashFwd);
+      // Exact V60 0xFEB284..0xFEB2DC forward sprint (→→ hold):
+      //   0x25C[R17] = B2#558 (13f launch, dZ=+2.82m, torso pitch 0° -> -40°)
+      //   0x260[R17] / 0x264[R17] = alternating B2#559 (6f) & B2#561 (6f) sprint stride loop!
+      const f30 = f.stateFrame * 0.5;
+      if (f30 < 13) {
+        const startClip = catalog.bank2.get(558) ?? b1.get(VF1_BANK1_MOTIONS.dashFwd);
+        return {
+          clip: startClip,
+          frameFloat: startClip ? Math.min(startClip.frameCount - 1, f30) : 0,
+          loop: false,
+          useRomY: true,
+        };
+      }
+      const stride12 = (f30 - 13) % 12;
+      const runClip =
+        stride12 < 6
+          ? catalog.bank2.get(559) ?? catalog.bank2.get(561) ?? b1.get(VF1_BANK1_MOTIONS.dashFwd)
+          : catalog.bank2.get(561) ?? catalog.bank2.get(559) ?? b1.get(VF1_BANK1_MOTIONS.dashFwd);
       return {
-        clip,
-        frameFloat: f.stateFrame * 0.5,
-        loop: true,
+        clip: runClip,
+        frameFloat: stride12 < 6 ? stride12 : stride12 - 6,
+        loop: false,
         useRomY: true,
       };
     }

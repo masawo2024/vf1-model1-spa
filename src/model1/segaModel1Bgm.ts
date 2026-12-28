@@ -97,9 +97,10 @@ export class SegaModel1BgmPlayer {
   private bgmGain: GainNode | null = null;
   private bgmLowShelf: BiquadFilterNode | null = null;
   private bgmComp: DynamicsCompressorNode | null = null;
-  private volume = 0.55;
+  private volume = 1.0;
   private enabled = true;
   private playing = false;
+  private loopTrack = true;
   private currentTrack: Vf1BgmTrackInfo | null = null;
   private chunkIndex = 0;
   private chunkEvents: BgmEvent[] = [];
@@ -405,10 +406,11 @@ export class SegaModel1BgmPlayer {
     this.activeVoices = [];
   }
 
-  public playTrack(slotId: number, ctx: AudioContext | null): void {
+  public playTrack(slotId: number, ctx: AudioContext | null, loop = true): void {
     const track = this.tracks.find((t) => t.slotId === slotId) ?? this.tracks[0];
     if (!track) return;
     this.currentTrack = track;
+    this.loopTrack = loop;
 
     if (!this.enabled || !ctx || ctx.state !== 'running') {
       this.playing = false;
@@ -495,6 +497,15 @@ export class SegaModel1BgmPlayer {
       if (this.eventCursor >= this.chunkEvents.length) {
         this.chunkIndex++;
         if (this.chunkIndex >= this.currentTrack.chunkAddrs.length) {
+          if (!this.loopTrack) {
+            // One-shot track (e.g. Opening Demo BGM #19): stop cleanly at track end without looping!
+            this.playing = false;
+            if (this.timerId !== null) {
+              window.clearInterval(this.timerId);
+              this.timerId = null;
+            }
+            return;
+          }
           this.chunkIndex = this.currentTrack.chunkAddrs.length > 2 ? 1 : 0;
         }
         this.loadCurrentChunk(Math.max(this.nextTickTime, now + 0.01));

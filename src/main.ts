@@ -133,6 +133,7 @@ class Vf1ViewerApp {
   private attractSavedBgmSlot = 4;
   private lastAttractUiKey = '';
   private lastAttractAct = '';
+  private openingBgmPlayedThisCycle = false;
   private romTitleLogoUrl: string | null = null;
   private charSelectRenderer: Vf1RomCharSelectRenderer | null = null;
   private charSelectActive = false;
@@ -200,7 +201,8 @@ class Vf1ViewerApp {
 
   constructor() {
     this.renderShell();
-    this.bgm.setVolume(0.48);
+    this.audio.setVolume(0.5);
+    this.bgm.setVolume(1.0);
     this.viewer = new Model1Viewer(this.el('viewport'));
     this.bindEvents();
     this.tryAutoLoadDevRom();
@@ -216,8 +218,7 @@ class Vf1ViewerApp {
     const app = document.getElementById('app')!;
     app.innerHTML = `
       <div id="app-layout" class="layout">
-        <button id="btn-mobile-menu" class="btn mobile-toggle">☰ Controls</button>
-
+        <div id="sidebar-backdrop" class="sidebar-backdrop"></div>
         <aside id="sidebar" class="sidebar">
           <div class="brand">
             <div>
@@ -339,12 +340,12 @@ class Vf1ViewerApp {
 
               <div class="row" style="align-items:center;margin-top:4px;">
                 <label class="field" style="flex:1;margin:0;">
-                  SFX Vol: <span id="play-vol-val">85%</span>
-                  <input id="play-vol-slider" type="range" min="0" max="100" value="85" />
+                  SFX Vol: <span id="play-vol-val">50%</span>
+                  <input id="play-vol-slider" type="range" min="0" max="100" value="50" />
                 </label>
                 <label class="field" style="flex:1;margin:0;">
-                  BGM Vol: <span id="play-bgm-vol-val">48%</span>
-                  <input id="play-bgm-vol-slider" type="range" min="0" max="100" value="48" />
+                  BGM Vol: <span id="play-bgm-vol-val">100%</span>
+                  <input id="play-bgm-vol-slider" type="range" min="0" max="100" value="100" />
                 </label>
                 <button id="btn-test-sfx" class="btn secondary btn-sm" style="margin-top:12px;">🔊 Test</button>
               </div>
@@ -683,6 +684,27 @@ class Vf1ViewerApp {
         </aside>
 
         <main id="viewport-wrap" class="viewport-wrap">
+          <!-- Safe-Area Top Chrome Bar (safely below camera notch / rounded corners, above HP gauges!) -->
+          <div id="top-chrome-bar" class="top-chrome-bar">
+            <div class="top-chrome-left">
+              <div class="hud-top-right">
+                <div class="hud-build-ts" id="hud-build-ts">v127 · ${__VF1_BUILD_TIME__}</div>
+                <div class="hud-stat-row">
+                  <span class="hud-fps" id="hud-fps">-- FPS</span>
+                  <span id="hud-framems">-- ms</span>
+                  <span id="hud-tris">Tris: --</span>
+                  <span id="hud-dpr">DPR: --</span>
+                </div>
+              </div>
+              <button id="btn-audio-pill" class="audio-pill active" title="音声 ON / OFF 切替">🔊</button>
+              <button id="btn-hud-pause" class="hud-pause-pill" title="一時停止 / 再開">⏸</button>
+            </div>
+            <div class="top-chrome-right">
+              <button id="btn-exit-fs" class="btn btn-sm btn-exit-fs">☰ Setup / Exit</button>
+              <button id="btn-mobile-menu" class="btn btn-sm mobile-toggle">☰ Controls</button>
+            </div>
+          </div>
+
           <div id="game-screen" class="game-screen">
             <div id="viewport" style="width:100%;height:100%;"></div>
 
@@ -788,10 +810,16 @@ class Vf1ViewerApp {
             </div>
           </div>
 
-          <button id="btn-exit-fs" class="btn btn-sm btn-exit-fs">☰ Setup / Exit</button>
-          <button id="btn-audio-pill" class="audio-pill active" title="音声 ON / OFF 切替">🔊</button>
-          <button id="btn-hud-pause" class="hud-pause-pill" title="一時停止 / 再開">⏸</button>
           <button id="btn-vpad-quick-edit" class="vpad-quick-edit-pill" title="仮想パッドの位置・サイズをスワイプ＆−/＋で調整">⚙ 配置</button>
+
+          <!-- Startup TAP TO PLAY banner for mobile/browser Web Audio unlock -->
+          <div id="tap-to-play-overlay" class="tap-to-play-overlay">
+            <button type="button" id="btn-tap-to-play" class="tap-to-play-btn">
+              <span class="ttp-icon">🔊</span>
+              <span class="ttp-title">TAP TO PLAY</span>
+              <span class="ttp-sub">タップして音声ONで開始</span>
+            </button>
+          </div>
 
           <!-- SEGA ASTRO CITY 8-WAY ARCADE STICK & MULTI-TOUCH 3-BUTTON PAD -->
           <div id="virtual-pad" class="virtual-pad">
@@ -868,14 +896,6 @@ class Vf1ViewerApp {
               <div class="vpad-resize-handle" data-vpad-resize="k" title="スワイプでサイズ変更">⤢</div>
               <button type="button" class="vbtn round btn-k" data-vbtn="k">K</button>
             </div>
-          </div>
-
-          <div class="hud-top-right">
-            <div class="hud-build-ts" id="hud-build-ts">v126 · ${__VF1_BUILD_TIME__}</div>
-            <div class="hud-fps" id="hud-fps">-- FPS</div>
-            <div id="hud-framems">CPU render: -- ms</div>
-            <div id="hud-tris">Tris: -- | Calls: --</div>
-            <div id="hud-dpr">DPR: -- | Cap: --</div>
           </div>
 
           <div class="hud-bottom-bar" id="hud-bottom">
@@ -1104,8 +1124,30 @@ class Vf1ViewerApp {
         }
       }
     });
+    // Startup TAP TO PLAY overlay: unlocks Web Audio cleanly on first mobile tap without prematurely exiting Opening Demo!
+    this.el('tap-to-play-overlay').addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.audioUserMuted = false;
+      void this.audio.unlock().then((ok) => {
+        if (ok) {
+          this.bgm.setEnabled(this.playBgmEnabled, this.audio.getContext());
+          if (this.attractDemo.active && this.lastAttractAct !== 'demo_bout' && !this.openingBgmPlayedThisCycle) {
+            this.startOpeningAttractBgm();
+          } else {
+            this.startPlayBgmIfReady();
+          }
+        }
+        this.updateAudioPillUi();
+      });
+    });
+
     this.el('game-screen').addEventListener('pointerdown', (e) => {
       if ((e.target as HTMLElement)?.closest('#char-select-overlay')) return;
+      if (this.el('sidebar').classList.contains('open')) {
+        this.setSidebarOpen(false);
+        return;
+      }
       if (this.attractDemo.active) {
         void this.audio.unlock().then(() => this.openCharSelectFromAttract());
       }
@@ -1221,10 +1263,14 @@ class Vf1ViewerApp {
     });
 
     // Mobile-friendly vertical stage screen position (-30% .. +35%, persisted in localStorage)
+    // Works in BOTH Full-Screen AND Portrait 4:3 mode!
     const STAGE_Y_STORAGE_KEY = 'vf1_stage_voffset_pct';
     const applyStageYOffset = (pct: number, save = true) => {
       const clamped = Math.max(-30, Math.min(35, Math.round(pct)));
-      this.viewer.setStageVerticalOffset(clamped);
+      this.el('viewport-wrap').style.setProperty('--stage-y-pct', String(clamped));
+      const inPortrait43 = this.el('viewport-wrap').classList.contains('portrait-43');
+      // In portrait 4:3, negative values slide the 4:3 screen cleanly downward; positive values shift the 3D view up!
+      this.viewer.setStageVerticalOffset(inPortrait43 && clamped < 0 ? 0 : clamped);
       this.el<HTMLInputElement>('play-stage-y-slider').value = String(clamped);
       this.el('play-stage-y-val').textContent = `${clamped > 0 ? '+' : ''}${clamped}%`;
       if (save) {
@@ -1240,8 +1286,6 @@ class Vf1ViewerApp {
       const saved = localStorage.getItem(STAGE_Y_STORAGE_KEY);
       if (saved !== null && Number.isFinite(Number(saved))) {
         initialStageY = Number(saved);
-      } else if (window.matchMedia?.('(pointer: coarse)').matches && window.innerHeight > window.innerWidth) {
-        initialStageY = 14; // Smart portrait-mobile default above virtual pad!
       }
     } catch {
       // ignore
@@ -1251,10 +1295,12 @@ class Vf1ViewerApp {
       applyStageYOffset(Number((e.target as HTMLInputElement).value));
     });
     this.el('btn-stage-y-down').addEventListener('click', () => {
-      applyStageYOffset(this.viewer.getStageVerticalOffset() - 2);
+      const cur = Number(this.el<HTMLInputElement>('play-stage-y-slider').value) || 0;
+      applyStageYOffset(cur - 2);
     });
     this.el('btn-stage-y-up').addEventListener('click', () => {
-      applyStageYOffset(this.viewer.getStageVerticalOffset() + 2);
+      const cur = Number(this.el<HTMLInputElement>('play-stage-y-slider').value) || 0;
+      applyStageYOffset(cur + 2);
     });
     this.el('btn-stage-y-reset').addEventListener('click', () => {
       applyStageYOffset(0);
@@ -1463,11 +1509,12 @@ class Vf1ViewerApp {
         this.syncCharSelectHeadWindowOffset();
 
         // Keep 3D ROM Head framed inside the exact 1P window cutout (0xFD278B)
+        this.syncCharSelectHeadWindowOffset();
         this.combat.p1.state = this.charSelectConfirmed ? 'victory' : 'idle';
         this.combat.p1.stateFrame++;
         const rigs = this.viewer.getRigs();
         let headX = 0;
-        let headY = 1.56;
+        let headY = 1.46;
         let headZ = 0;
         if (rigs.p1) {
           rigs.p1.root.updateMatrixWorld(true);
@@ -1477,7 +1524,8 @@ class Vf1ViewerApp {
           headZ = this.tmpHeadPos.z;
         }
         const hp = V60_CHAR_SELECT_HEAD_POSE[this.charSelectIdx] ?? V60_CHAR_SELECT_HEAD_POSE[0];
-        const dist = hp.z * 0.92;
+        // Frame full head (hair/headband/hat, face, chin & upper shoulders) naturally inside the 1P cutout window
+        const dist = Math.max(1.36, hp.z * 1.56);
         const yaw = hp.yawOffset;
         return {
           p1: this.combat.p1,
@@ -1488,11 +1536,11 @@ class Vf1ViewerApp {
           customCamera: {
             pos: [
               headX + Math.sin(yaw) * dist,
-              headY + 0.02,
+              headY + 0.14,
               headZ + Math.cos(yaw) * dist,
             ],
-            look: [headX, headY - 0.02, headZ],
-            fov: 38,
+            look: [headX, headY + 0.11, headZ],
+            fov: 40,
             hardCut: true,
           },
         };
@@ -1504,6 +1552,7 @@ class Vf1ViewerApp {
         if (!af) return null;
         this.lastAttractAct = af.act;
         if (af.restartOpeningBgm) {
+          this.openingBgmPlayedThisCycle = false;
           this.startOpeningAttractBgm();
         }
         if (af.sceneSwap && this.romSet && this.catalog) {
@@ -1657,9 +1706,15 @@ class Vf1ViewerApp {
       return this.combat.getRenderFrame();
     });
 
-    // Mobile drawer
-    this.el('btn-mobile-menu').addEventListener('click', () => {
-      this.el('sidebar').classList.toggle('open');
+    // Mobile drawer + tap outside sidebar to close when overlapping viewport
+    this.el('btn-mobile-menu').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.setSidebarOpen(!this.el('sidebar').classList.contains('open'));
+    });
+    this.el('sidebar-backdrop').addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.setSidebarOpen(false);
     });
 
     // File picker & Drag/Drop
@@ -1942,14 +1997,14 @@ class Vf1ViewerApp {
       }
     });
 
-    // Live FPS telemetry
+    // Live FPS telemetry (compact single-row in top-left safe header above 1P HP gauge)
     this.viewer.onTelemetry((stats) => {
       const fpsEl = this.el('hud-fps');
       fpsEl.textContent = `${stats.fps.toFixed(1)} FPS`;
       fpsEl.classList.toggle('warn', stats.fps < 28);
-      this.el('hud-framems').textContent = `CPU render: ${stats.frameMs.toFixed(2)} ms`;
-      this.el('hud-tris').textContent = `Tris: ${stats.triangles.toLocaleString()} | Calls: ${stats.drawCalls}`;
-      this.el('hud-dpr').textContent = `DPR: ${stats.dpr.toFixed(2)}x | Cap: ${stats.targetFpsCap === 30 ? '30Hz VF1' : 'Native'}`;
+      this.el('hud-framems').textContent = `${stats.frameMs.toFixed(1)}ms`;
+      this.el('hud-tris').textContent = `${stats.triangles.toLocaleString()} tris`;
+      this.el('hud-dpr').textContent = `${stats.dpr.toFixed(1)}x`;
     });
 
     // Morph animation tick
@@ -2183,11 +2238,20 @@ class Vf1ViewerApp {
     this.updatePlayBottomHint();
   }
 
+  private setSidebarOpen(open: boolean): void {
+    this.el('sidebar').classList.toggle('open', open);
+    this.el('sidebar-backdrop').classList.toggle('visible', open);
+  }
+
   private applyViewportAspectLayout(): void {
     const isPortraitNarrow = window.innerHeight > window.innerWidth * 1.05;
     const usePortrait43 = isPortraitNarrow && !this.fullScreenAspect;
     this.el('viewport-wrap').classList.toggle('portrait-43', usePortrait43);
     this.el('app-layout').classList.toggle('portrait-43', usePortrait43);
+    // Re-sync vertical stage position offset between portrait 4:3 and full-screen modes
+    const curY = Number(this.el<HTMLInputElement>('play-stage-y-slider').value) || 0;
+    this.el('viewport-wrap').style.setProperty('--stage-y-pct', String(curY));
+    this.viewer.setStageVerticalOffset(usePortrait43 && curY < 0 ? 0 : curY);
     this.viewer.triggerResize();
     requestAnimationFrame(() => {
       this.viewer.triggerResize();
@@ -2206,13 +2270,14 @@ class Vf1ViewerApp {
     if (!this.playBgmEnabled || this.audioUserMuted) return;
     const ctx = this.audio.getContext();
     if (!ctx || ctx.state !== 'running') return;
-    // Exact V60 0xFE0969 Opening Demo BGM command (#AE1013 -> Slot #19 Advertize / Opening, 32.98s)!
+    // Exact V60 0xFE0969 Opening Demo BGM command (#AE1013 -> Slot #19 Advertize / Opening, 32.98s, ONE-SHOT NO LOOP!)
     const attractTrack =
       this.bgm.tracks.find((t) => t.slotId === 19) ??
       this.bgm.tracks.find((t) => t.slotId === 6) ??
       this.bgm.tracks[0];
     if (attractTrack) {
-      this.bgm.playTrack(attractTrack.slotId, ctx);
+      this.openingBgmPlayedThisCycle = true;
+      this.bgm.playTrack(attractTrack.slotId, ctx, false);
     }
   }
 
@@ -2226,7 +2291,8 @@ class Vf1ViewerApp {
         if (this.bgm.isPlaying()) this.bgm.stop();
         return;
       }
-      if (!this.bgm.isPlaying() || this.bgm.getCurrentSlotId() !== 19) {
+      // During Opening Montage / Title Logo: play BGM #19 ONCE; once it finishes during Title Logo, do NOT loop!
+      if (!this.openingBgmPlayedThisCycle && this.lastAttractAct === 'v60_opening') {
         this.startOpeningAttractBgm();
       }
       return;
@@ -2259,10 +2325,11 @@ class Vf1ViewerApp {
     this.attractDemo.start();
     this.lastAttractUiKey = '';
     this.lastAttractAct = 'v60_opening';
+    this.openingBgmPlayedThisCycle = false;
     this.el('viewport-wrap').classList.add('playing', 'attract-mode');
     this.el('viewport-wrap').classList.remove('char-select-mode');
     this.el('attract-overlay').classList.add('visible');
-    this.el('sidebar').classList.remove('open');
+    this.setSidebarOpen(false);
     // Immediately load Cut 0 (Sarah vs Kage) and guarantee viewer.sceneMode === 'play' so frame 0 renders!
     this.loadAttractScene({
       p1Id: 'sarah',
@@ -2843,19 +2910,26 @@ class Vf1ViewerApp {
 
   private updateAudioPillUi(): void {
     const pill = document.getElementById('btn-audio-pill');
-    if (!pill) return;
     const isActuallyPlaying =
       this.audio.isRunning() &&
       !this.audioUserMuted &&
       (this.playSfxEnabled || this.playBgmEnabled);
-    if (!isActuallyPlaying) {
-      pill.textContent = '🔇';
-      pill.title = this.audioUserMuted ? '音声 OFF（タップで ON）' : 'タップで音声・BGM を有効化';
-      pill.className = 'audio-pill locked';
-    } else {
-      pill.textContent = '🔊';
-      pill.title = '音声 ON（タップで OFF）';
-      pill.className = 'audio-pill active';
+    if (pill) {
+      if (!isActuallyPlaying) {
+        pill.textContent = '🔇';
+        pill.title = this.audioUserMuted ? '音声 OFF（タップで ON）' : 'タップで音声・BGM を有効化';
+        pill.className = 'audio-pill locked';
+      } else {
+        pill.textContent = '🔊';
+        pill.title = '音声 ON（タップで OFF）';
+        pill.className = 'audio-pill active';
+      }
+    }
+    const ttp = document.getElementById('tap-to-play-overlay');
+    if (ttp) {
+      // Show startup TAP TO PLAY banner whenever ROM is loaded and Web Audio is awaiting first user gesture!
+      const needTapUnlock = !!this.romSet && !this.audio.isRunning() && !this.audioUserMuted;
+      ttp.classList.toggle('visible', needTapUnlock);
     }
   }
 

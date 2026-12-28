@@ -310,8 +310,8 @@ const V60_WALK_SPEEDS: Record<string, [number, number]> = {
   jacky:  [1.26 * ROM_WALK_SCALE, 0.84 * ROM_WALK_SCALE],
   dural:  [0.78 * ROM_WALK_SCALE, 0.45 * ROM_WALK_SCALE],
 };
-const DASH_FWD_SPEED = 4.2;
-const DASH_RUN_SPEED = 3.1;
+const DASH_FWD_SPEED = 5.4;
+const DASH_RUN_SPEED = 5.6;
 const BACKSTEP_SPEED = 3.6;
 function getRomWalkSpeeds(fighterId: string): [number, number] {
   const base = fighterId.replace(/-2p$/, '');
