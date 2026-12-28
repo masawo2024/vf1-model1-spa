@@ -1266,10 +1266,10 @@ export class Vf1CombatEngine {
     }
     if (this.akiraKneeArmFrames[sIdx] > 0) {
       this.akiraKneeArmFrames[sIdx]--;
-      // V60 Cmd[6] (→→+K+G, release G 1..6 frames later, throw range!): fire Akira 独歩頂膝 Knee!
+      // V60 Cmd[6] (→→+K+G, release G 1..6 frames later, V60 0xFF03E3 throw range <= 1.50m!): fire Akira 独歩頂膝 Knee!
       if (fKey0 === 'akira' && !inp.g && f.y <= 0.01 && (f.state === 'idle' || f.state === 'dash_fwd' || f.state === 'guard_high' || f.state === 'walk_fwd')) {
         this.akiraKneeArmFrames[sIdx] = 0;
-        if (Math.hypot(opp.x - f.x, opp.z - f.z) <= 1.38) {
+        if (Math.hypot(opp.x - f.x, opp.z - f.z) <= 1.50) {
           this.startAttack(f, 'sigKG');
           return;
         }
@@ -1759,8 +1759,8 @@ export class Vf1CombatEngine {
       }
       if (inp.kgPressed || (inp.kPressed && inp.g) || (inp.gPressed && inp.k)) {
         if (fKey0 === 'akira') {
-          // V60 Cmd[6] 独歩頂膝 (→→+K+G -> release G immediately in throw range <= 1.38m!)
-          if (Math.hypot(opp.x - f.x, opp.z - f.z) <= 1.38) {
+          // V60 Cmd[6] 独歩頂膝 (→→+K+G -> release G immediately in V60 0xFF03E3 throw range <= 1.50m!)
+          if (Math.hypot(opp.x - f.x, opp.z - f.z) <= 1.50) {
             if (!inp.g) {
               this.startAttack(f, 'sigKG');
               return;
@@ -1936,14 +1936,14 @@ export class Vf1CombatEngine {
     }
 
     // === FREE NEUTRAL / WALK / CROUCH / GUARD STATES ===
-    // 0a. Authentic 1993 VF1 Akira Guard-Break & Guard-Usable Commands (V60 0xFE8B04..0xFE9537):
-    //     - Guard-Breaks (cond[2]: opponent MUST be guarding at close range <= 1.35m!):
+    // 0a. Authentic 1993 VF1 Akira Guard-Break & Guard-Usable Commands (V60 0xFE8B04..0xFE9537 + 0xFF0470):
+    //     - Guard-Breaks (cond[2] bit #1A @ 0xFF0470: opponent MUST be guarding within exact V60 #3FC00000 = 1.50m!):
     //         ←↘+P+K (Cmd[46] B2#243 鷂子穿林), ↙→+P (Cmd[47] B2#178 心意把), ←+P (Cmd[34] B2#572 引っ掛け)
     //     - Guard-usable commands (can execute directly even while holding G!):
     //         ←→→+P+K (鉄山靠), →→+P (裡門頂肘), ↓長押し→+P (猛虎硬爬山), →→+K (連環腿), →→+P+K (スペシャルパンチ), →→+K+G→G離し (独歩頂膝)
     if (fKey0 === 'akira') {
       const oppGuarding = opp.state === 'guard_high' || opp.state === 'guard_low';
-      const closeEnough = opp.y <= 0.25 && Math.hypot(opp.x - f.x, opp.z - f.z) <= 1.35;
+      const closeEnough = opp.y <= 0.25 && Math.hypot(opp.x - f.x, opp.z - f.z) <= 1.50;
       const pkNow = inp.pkPressed || (inp.pPressed && inp.k) || (inp.kPressed && inp.p);
       // 独歩頂膝 (→→+K+G→G離し) requires an intentional K+G simultaneous press (not merely holding G from guard before →→+K!)
       const alreadyGuarding = f.state === 'guard_high' || f.state === 'guard_low';
@@ -1986,10 +1986,10 @@ export class Vf1CombatEngine {
           return;
         }
       }
-      // →→ + K + G (release G in throw range -> 独歩頂膝 Knee, Cmd[6] B2#37)
+      // →→ + K + G (release G in V60 0xFF03E3 throw range <= 1.50m -> 独歩頂膝 Knee, Cmd[6] B2#37)
       if (kgNow && dashAvail) {
         this.recentDashFwdFrames[sIdx] = 0;
-        if (Math.hypot(opp.x - f.x, opp.z - f.z) <= 1.38) {
+        if (Math.hypot(opp.x - f.x, opp.z - f.z) <= 1.50) {
           if (!inp.g) {
             this.startAttack(f, 'sigKG');
             return;
