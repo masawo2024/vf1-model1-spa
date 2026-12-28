@@ -17,6 +17,7 @@ export function createModel1ShaderMaterial(): THREE.ShaderMaterial {
       uDiffuse: { value: 0.82 },
       uSpecularBoost: { value: 0.25 },
       uMode: { value: 0 }, // 0 = model1-rgb555, 1 = flat-24bit, 2 = normals
+      uFastMode: { value: 0.0 }, // 1.0 = ultra-fast single-pass tablet 60FPS path (no pow / no double-face shade)
     },
     vertexShader: /* glsl */ `
       attribute vec3 color;
@@ -27,9 +28,21 @@ export function createModel1ShaderMaterial(): THREE.ShaderMaterial {
       uniform float uDiffuse;
       uniform float uSpecularBoost;
       uniform int uMode;
+      uniform float uFastMode;
 
       varying vec3 vLitColor;
       varying vec3 vBackLitColor;
+
+      vec3 shadeModel1Fast(vec3 n, vec3 l, vec3 baseCol, vec2 flags) {
+        float ndotl = max(dot(n, l), 0.0);
+        float intensity = clamp(uAmbient + ndotl * uDiffuse + 0.08, 0.0, 1.08);
+        float spec = flags.x * ndotl * ndotl * 0.22;
+        vec3 rgb = clamp(baseCol * intensity + vec3(spec), 0.0, 1.0);
+        if (uMode == 0) {
+          rgb = floor(rgb * 31.0 + 0.5) / 31.0;
+        }
+        return rgb;
+      }
 
       vec3 shadeModel1(vec3 n, vec3 l, vec3 v, vec3 baseCol, vec2 flags) {
         if (uMode == 2) {
@@ -84,11 +97,16 @@ export function createModel1ShaderMaterial(): THREE.ShaderMaterial {
       void main() {
         vec4 worldPos = modelMatrix * vec4(position, 1.0);
         vec3 wn = normalize(mat3(modelMatrix) * normal);
-        vec3 vd = normalize(cameraPosition - worldPos.xyz);
         vec3 ld = normalize(uLightDir);
 
-        vLitColor = shadeModel1(wn, ld, vd, color, aM1Flags);
-        vBackLitColor = shadeModel1(-wn, ld, vd, color, aM1Flags);
+        if (uFastMode > 0.5 && uMode != 2 && aM1Flags.y < 0.5) {
+          vLitColor = shadeModel1Fast(wn, ld, color, aM1Flags);
+          vBackLitColor = vLitColor * 0.74;
+        } else {
+          vec3 vd = normalize(cameraPosition - worldPos.xyz);
+          vLitColor = shadeModel1(wn, ld, vd, color, aM1Flags);
+          vBackLitColor = shadeModel1(-wn, ld, vd, color, aM1Flags);
+        }
         gl_Position = projectionMatrix * viewMatrix * worldPos;
       }
     `,

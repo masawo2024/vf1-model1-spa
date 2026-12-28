@@ -82,7 +82,7 @@ export interface PerformanceTelemetry {
 }
 
 export type AxisOrientation = 'model1-ydown' | 'raw-yup' | 'bone-xup' | 'bone-zup';
-export type GraphicsQualityPreset = 'high' | 'balanced' | 'low';
+export type GraphicsQualityPreset = 'high' | 'balanced' | 'low' | 'ultra';
 
 export interface ViewerOptions {
   shadingMode: Model1ShadingMode;
@@ -179,6 +179,9 @@ export class Model1Viewer {
   private readonly tmpVecA = new THREE.Vector3();
   private readonly tmpVecB = new THREE.Vector3();
   private renderFrameParity = 0;
+  private dynamicDprCeiling = 1.5;
+  private dynLowFpsStreak = 0;
+  private dynHighFpsStreak = 0;
 
   private tgpSinLut: Float32Array | null = null;
   private rotAngle = 0;
@@ -188,7 +191,7 @@ export class Model1Viewer {
     wireframe: false,
     showNormals: false,
     showShadow: true,
-    showGrid: true,
+    showGrid: false,
     doubleSided: true,
     autoRotate: false,
     orientation: 'model1-ydown',
@@ -208,18 +211,28 @@ export class Model1Viewer {
   constructor(container: HTMLElement) {
     this.container = container;
 
+    // Disable MSAA & stencil buffer on low/ultra presets to slash mobile/tablet tile-GPU bandwidth by 60%+!
+    let savedQuality: string | null = null;
+    try {
+      savedQuality = window.localStorage.getItem('vf1_graphics_quality_v1');
+    } catch {
+      savedQuality = null;
+    }
+    const preferFastGpu = savedQuality === 'low' || savedQuality === 'ultra';
+
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !preferFastGpu,
       alpha: false,
+      stencil: false,
       powerPreference: 'high-performance',
     });
-    this.renderer.setClearColor(0x0b1222, 1);
+    this.renderer.setClearColor(0x04070f, 1);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.options.dprCap));
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0b1222);
+    this.scene.background = new THREE.Color(0x04070f);
 
     this.camera = new THREE.PerspectiveCamera(
       42,
@@ -274,6 +287,7 @@ export class Model1Viewer {
 
     this.gridHelper = new THREE.GridHelper(12, 24, 0x38bdf8, 0x1e293b);
     this.gridHelper.position.y = -0.002;
+    this.gridHelper.visible = false;
     this.scene.add(this.gridHelper);
 
     // Ultra-fast 2-triangle/12-seg ground contact shadow discs for 'low' quality preset (zero planar shadow pass overhead!)
@@ -299,20 +313,31 @@ export class Model1Viewer {
     this.startLoop();
   }
 
+  private isLowGpuPreset(): boolean {
+    return this.options.qualityPreset === 'low' || this.options.qualityPreset === 'ultra';
+  }
+
   private syncMaterialSide(): void {
-    const side = this.options.doubleSided ? THREE.DoubleSide : THREE.FrontSide;
-    this.mainMaterial.side = side;
+    const isUltra = this.options.qualityPreset === 'ultra';
+    const isLowGpu = this.isLowGpuPreset();
+    const fighterSide = isUltra ? THREE.FrontSide : this.options.doubleSided ? THREE.DoubleSide : THREE.FrontSide;
+    this.mainMaterial.side = fighterSide;
+    this.mainMaterial.uniforms.uFastMode.value = isLowGpu ? 1.0 : 0.0;
     this.mainMaterial.needsUpdate = true;
-    this.p2Material.side = side;
+    this.p2Material.side = fighterSide;
+    this.p2Material.uniforms.uFastMode.value = isLowGpu ? 1.0 : 0.0;
     this.p2Material.needsUpdate = true;
-    // Stage floor/platform polygons face upward; FrontSide in 'low' mode halves stage fragment overdraw!
-    this.stageMaterial.side =
-      this.options.qualityPreset === 'low' ? THREE.FrontSide : side;
+    // Stage floor/platform polygons face upward; FrontSide in 'low'/'ultra' mode halves stage fragment overdraw!
+    this.stageMaterial.side = isLowGpu ? THREE.FrontSide : fighterSide;
+    this.stageMaterial.uniforms.uFastMode.value = isLowGpu ? 1.0 : 0.0;
     this.stageMaterial.needsUpdate = true;
   }
 
   public setQualityPreset(preset: GraphicsQualityPreset): void {
+    this.dynLowFpsStreak = 0;
+    this.dynHighFpsStreak = 0;
     if (preset === 'high') {
+      this.dynamicDprCeiling = 2;
       this.updateOptions({
         qualityPreset: 'high',
         dprCap: 2,
@@ -320,13 +345,23 @@ export class Model1Viewer {
         doubleSided: true,
       });
     } else if (preset === 'balanced') {
+      this.dynamicDprCeiling = 1.5;
       this.updateOptions({
         qualityPreset: 'balanced',
         dprCap: 1.5,
         showShadow: true,
         doubleSided: true,
       });
+    } else if (preset === 'ultra') {
+      this.dynamicDprCeiling = 0.75;
+      this.updateOptions({
+        qualityPreset: 'ultra',
+        dprCap: 0.75,
+        showShadow: true,
+        doubleSided: false,
+      });
     } else {
+      this.dynamicDprCeiling = 1.0;
       this.updateOptions({
         qualityPreset: 'low',
         dprCap: 1,
@@ -427,9 +462,9 @@ export class Model1Viewer {
     if (this.activeNormals) this.activeNormals.visible = this.options.showNormals;
     if (this.activeShadow) this.activeShadow.visible = this.options.showShadow;
 
-    // Update arena rig visibility (in 'low' preset, use lightweight contact shadow discs instead of per-polygon planar shadows!)
-    const usePlanarShadows = this.options.showShadow && this.options.qualityPreset !== 'low';
-    const useDiscShadows = this.options.showShadow && this.options.qualityPreset === 'low';
+    // Update arena rig visibility (in 'low'/'ultra' preset, use lightweight contact shadow discs instead of per-polygon planar shadows!)
+    const usePlanarShadows = this.options.showShadow && !this.isLowGpuPreset();
+    const useDiscShadows = this.options.showShadow && this.isLowGpuPreset();
     for (const rig of [this.p1Rig, this.p2Rig]) {
       if (!rig) continue;
       for (const m of rig.wireMeshes) m.visible = this.options.wireframe;
@@ -577,7 +612,7 @@ export class Model1Viewer {
     this.gridHelper.visible = this.options.showGrid && stageThemeId === 'none';
 
     // Build 1P Fighter Rig
-    const usePlanarShadows = this.options.showShadow && this.options.qualityPreset !== 'low';
+    const usePlanarShadows = this.options.showShadow && !this.isLowGpuPreset();
     this.p1Rig = buildFighterRig(
       romSet,
       catalog,
@@ -930,13 +965,17 @@ export class Model1Viewer {
             hideP2 = false,
             customCamera = null,
           } = this.latestPlayFrame;
-          this.renderFrameParity ^= 1;
+          this.renderFrameParity = (this.renderFrameParity + 1) % 6;
           const hairDt =
-            this.options.qualityPreset === 'low'
-              ? this.renderFrameParity === 0
-                ? dtSec * 2
+            this.options.qualityPreset === 'ultra'
+              ? this.renderFrameParity % 3 === 0
+                ? dtSec * 3
                 : 0
-              : dtSec;
+              : this.options.qualityPreset === 'low'
+                ? this.renderFrameParity % 2 === 0
+                  ? dtSec * 2
+                  : 0
+                : dtSec;
           if (this.p1Rig) {
             this.p1Rig.root.position.set(p1.x, p1.y, p1.z);
             this.p1Rig.root.rotation.y = p1.facingYaw;
@@ -967,9 +1006,9 @@ export class Model1Viewer {
             }
           }
           const usePlanar =
-            !this.charSelectMode && this.options.showShadow && this.options.qualityPreset !== 'low';
+            !this.charSelectMode && this.options.showShadow && !this.isLowGpuPreset();
           const showDisc =
-            !this.charSelectMode && this.options.showShadow && this.options.qualityPreset === 'low';
+            !this.charSelectMode && this.options.showShadow && this.isLowGpuPreset();
           if (this.charSelectMode && this.charSelectSkyTex) {
             // Exact V60 0xFCE5F8 (add.h #2, 70A006): smooth horizontal cloud scroll behind 1P 3D head
             this.charSelectSkyTex.offset.x = (this.charSelectSkyTex.offset.x + dtSec * (60 / 512)) % 1;
@@ -985,7 +1024,6 @@ export class Model1Viewer {
             }
             if (showDisc) {
               const curRingHalf = (this.shadowMaterial.uniforms.uRingHalf?.value as number) || 4.02;
-              this.p1Rig.root.updateMatrixWorld(true);
               this.p1Rig.joints.pelvis.getWorldPosition(this.tmpVecA);
               const p1Outside =
                 Math.abs(this.tmpVecA.x) > curRingHalf ||
@@ -1011,7 +1049,6 @@ export class Model1Viewer {
             }
             if (showDisc && !hideP2) {
               const curRingHalf = (this.shadowMaterial.uniforms.uRingHalf?.value as number) || 4.02;
-              this.p2Rig.root.updateMatrixWorld(true);
               this.p2Rig.joints.pelvis.getWorldPosition(this.tmpVecB);
               const p2Outside =
                 Math.abs(this.tmpVecB.x) > curRingHalf ||
@@ -1109,6 +1146,36 @@ export class Model1Viewer {
         const fps = (this.frameCounter * 1000) / this.fpsAccum;
         this.frameCounter = 0;
         this.fpsAccum = 0;
+
+        // Automatic Dynamic DPR Scaler for low-spec tablets in 'low' / 'ultra' 60FPS modes!
+        if (this.sceneMode === 'play' && this.options.fpsCap === 0 && this.isLowGpuPreset()) {
+          const minDpr = this.options.qualityPreset === 'ultra' ? 0.55 : 0.72;
+          const maxDpr = Math.min(window.devicePixelRatio || 1, this.dynamicDprCeiling);
+          const curDpr = this.renderer.getPixelRatio();
+          if (fps < 53) {
+            this.dynHighFpsStreak = 0;
+            this.dynLowFpsStreak++;
+            if (this.dynLowFpsStreak >= 2 && curDpr > minDpr + 0.02) {
+              this.dynLowFpsStreak = 0;
+              const nextDpr = Math.max(minDpr, Math.round((curDpr - 0.1) * 20) / 20);
+              this.renderer.setPixelRatio(nextDpr);
+              this.handleResize();
+            }
+          } else if (fps >= 58.5) {
+            this.dynLowFpsStreak = 0;
+            this.dynHighFpsStreak++;
+            if (this.dynHighFpsStreak >= 6 && curDpr < maxDpr - 0.02) {
+              this.dynHighFpsStreak = 0;
+              const nextDpr = Math.min(maxDpr, Math.round((curDpr + 0.05) * 20) / 20);
+              this.renderer.setPixelRatio(nextDpr);
+              this.handleResize();
+            }
+          } else {
+            this.dynLowFpsStreak = 0;
+            this.dynHighFpsStreak = 0;
+          }
+        }
+
         if (this.telemetryCallback) {
           this.telemetryCallback({
             fps,

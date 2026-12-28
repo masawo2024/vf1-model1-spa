@@ -70,6 +70,8 @@ type VPadLayout = Record<VPadWidgetId, VPadWidgetGeom>;
 
 const VPAD_WIDGET_IDS: VPadWidgetId[] = ['stick', 'g', 'p', 'k'];
 const VPAD_LAYOUT_STORAGE_KEY = 'vf1_vpad_layout_v2';
+const VPAD_LAYOUT_PORTRAIT_KEY = 'vf1_vpad_layout_portrait_v2';
+const VPAD_LAYOUT_LANDSCAPE_KEY = 'vf1_vpad_layout_landscape_v2';
 const QUALITY_STORAGE_KEY = 'vf1_graphics_quality_v1';
 const FULLSCREEN_ASPECT_STORAGE_KEY = 'vf1_fullscreen_aspect_v1';
 const TOUCH_PAD_STORAGE_KEY = 'vf1_show_touch_pad_v1';
@@ -82,19 +84,26 @@ const VPAD_Y_MIN = 2;
 const VPAD_Y_MAX = 95;
 const VPAD_SCALE_MIN = 0.35;
 const VPAD_SCALE_MAX = 3.0;
-const DEFAULT_VPAD_LAYOUT: VPadLayout = {
+const DEFAULT_VPAD_LAYOUT_PORTRAIT: VPadLayout = {
   stick: { x: 15, y: 20, scale: 1.0 },
   g: { x: 71, y: 15, scale: 1.0 },
   p: { x: 81, y: 21, scale: 1.0 },
   k: { x: 91, y: 17, scale: 1.0 },
 };
+const DEFAULT_VPAD_LAYOUT_LANDSCAPE: VPadLayout = {
+  stick: { x: 10, y: 28, scale: 0.9 },
+  g: { x: 85, y: 18, scale: 0.9 },
+  p: { x: 90, y: 38, scale: 0.9 },
+  k: { x: 95, y: 22, scale: 0.9 },
+};
 
-function cloneDefaultVPadLayout(): VPadLayout {
+function cloneDefaultVPadLayout(orient: 'portrait' | 'landscape' = 'portrait'): VPadLayout {
+  const src = orient === 'landscape' ? DEFAULT_VPAD_LAYOUT_LANDSCAPE : DEFAULT_VPAD_LAYOUT_PORTRAIT;
   return {
-    stick: { ...DEFAULT_VPAD_LAYOUT.stick },
-    g: { ...DEFAULT_VPAD_LAYOUT.g },
-    p: { ...DEFAULT_VPAD_LAYOUT.p },
-    k: { ...DEFAULT_VPAD_LAYOUT.k },
+    stick: { ...src.stick },
+    g: { ...src.g },
+    p: { ...src.p },
+    k: { ...src.k },
   };
 }
 
@@ -175,7 +184,12 @@ class Vf1ViewerApp {
   private showTouchPad = false;
   private vpadEditMode = false;
   private vpadEditTarget: VPadWidgetId = 'stick';
-  private vpadLayout: VPadLayout = cloneDefaultVPadLayout();
+  private vpadOrientation: 'portrait' | 'landscape' =
+    typeof window !== 'undefined' && window.innerWidth > window.innerHeight ? 'landscape' : 'portrait';
+  private vpadLayout: VPadLayout = cloneDefaultVPadLayout(
+    typeof window !== 'undefined' && window.innerWidth > window.innerHeight ? 'landscape' : 'portrait'
+  );
+  private allowAppExit = false;
   private lastHudKey = '';
 
   // Arena / Fighter state
@@ -326,7 +340,8 @@ class Vf1ViewerApp {
                 <select id="play-quality-select">
                   <option value="high">高画質 (High — DPR 2.0x / 実影)</option>
                   <option value="balanced" selected>標準・高効率 (Balanced — 高画質維持・軽量)</option>
-                  <option value="low">軽量・60FPS優先 (Low — 低スペック向け)</option>
+                  <option value="low">軽量・60FPS優先 (Low — 自動DPR・影軽量化)</option>
+                  <option value="ultra">超軽量 60FPS優先 (低スペックタブレット向け · 自動DPR)</option>
                 </select>
               </label>
 
@@ -649,7 +664,7 @@ class Vf1ViewerApp {
                 <label class="toggle"><input id="chk-wire" type="checkbox" /> Wireframe</label>
                 <label class="toggle"><input id="chk-normals" type="checkbox" /> Face Normals</label>
                 <label class="toggle"><input id="chk-double" type="checkbox" checked /> Double-Sided</label>
-                <label class="toggle"><input id="chk-grid" type="checkbox" checked /> Floor Grid</label>
+                <label class="toggle"><input id="chk-grid" type="checkbox" /> Floor Grid</label>
               </div>
 
               <label class="field">
@@ -695,7 +710,7 @@ class Vf1ViewerApp {
           <div id="top-chrome-bar" class="top-chrome-bar">
             <div class="top-chrome-left">
               <div class="hud-top-right">
-                <div class="hud-build-ts" id="hud-build-ts">v128 · ${__VF1_BUILD_TIME__}</div>
+                <div class="hud-build-ts" id="hud-build-ts">v129 · ${__VF1_BUILD_TIME__}</div>
                 <div class="hud-stat-row">
                   <span class="hud-fps" id="hud-fps">-- FPS</span>
                   <span id="hud-framems">-- ms</span>
@@ -704,9 +719,9 @@ class Vf1ViewerApp {
                 </div>
               </div>
               <button id="btn-audio-pill" class="audio-pill active" title="音声 ON / OFF 切替">🔊</button>
-              <button id="btn-hud-pause" class="hud-pause-pill" title="一時停止 / 再開">⏸</button>
             </div>
             <div class="top-chrome-right">
+              <button id="btn-hud-pause" class="hud-pause-pill" title="一時停止 / 再開">⏸</button>
               <button id="btn-exit-fs" class="btn btn-sm btn-exit-fs">☰ Setup / Exit</button>
               <button id="btn-mobile-menu" class="btn btn-sm mobile-toggle">☰ Controls</button>
             </div>
@@ -929,6 +944,16 @@ class Vf1ViewerApp {
               <input id="file-input" type="file" accept=".zip" style="display:none;" />
             </div>
           </div>
+          <div id="exit-confirm-overlay" class="exit-confirm-overlay">
+            <div class="exit-confirm-card">
+              <h3>アプリを終了しますか？</h3>
+              <p>現在のプレイを終了して前の画面に戻ります。</p>
+              <div class="exit-confirm-btns">
+                <button type="button" id="btn-exit-cancel" class="btn secondary">キャンセル</button>
+                <button type="button" id="btn-exit-confirm" class="btn">終了する</button>
+              </div>
+            </div>
+          </div>
         </main>
       </div>
     `;
@@ -973,7 +998,8 @@ class Vf1ViewerApp {
     this.el<HTMLInputElement>('chk-touch-pad').checked = this.showTouchPad;
     this.el('virtual-pad').classList.toggle('visible', this.showTouchPad);
     this.el('btn-vpad-quick-edit').classList.toggle('visible', this.showTouchPad);
-    this.vpadLayout = this.loadVPadLayout();
+    this.vpadOrientation = this.detectVPadOrientation();
+    this.vpadLayout = this.loadVPadLayout(this.vpadOrientation);
     this.applyVPadLayout();
     this.input.bindVirtualPad(this.el('virtual-pad'));
     this.bindVPadLayoutEditor();
@@ -1140,7 +1166,61 @@ class Vf1ViewerApp {
       this.applyViewportAspectLayout();
     });
     window.addEventListener('resize', () => this.applyViewportAspectLayout());
+    window.addEventListener('orientationchange', () => {
+      window.setTimeout(() => this.applyViewportAspectLayout(), 60);
+    });
     this.applyViewportAspectLayout();
+
+    // Hardware / browser Back button exit confirmation guard (prevents accidental PWA exit!)
+    try {
+      window.history.pushState({ vf1ExitGuard: true }, '');
+    } catch {
+      // ignore
+    }
+    window.addEventListener('popstate', () => {
+      if (this.allowAppExit) return;
+      if (this.el('sidebar').classList.contains('open')) {
+        this.setSidebarOpen(false);
+        try {
+          window.history.pushState({ vf1ExitGuard: true }, '');
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      const exitOverlay = this.el('exit-confirm-overlay');
+      if (exitOverlay.classList.contains('visible')) {
+        exitOverlay.classList.remove('visible');
+        try {
+          window.history.pushState({ vf1ExitGuard: true }, '');
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      exitOverlay.classList.add('visible');
+      try {
+        window.history.pushState({ vf1ExitGuard: true }, '');
+      } catch {
+        // ignore
+      }
+    });
+    this.el('btn-exit-cancel').addEventListener('click', () => {
+      this.el('exit-confirm-overlay').classList.remove('visible');
+    });
+    this.el('btn-exit-confirm').addEventListener('click', () => {
+      this.allowAppExit = true;
+      this.bgm.stop();
+      this.el('exit-confirm-overlay').classList.remove('visible');
+      window.history.go(-2);
+      window.setTimeout(() => {
+        try {
+          window.close();
+        } catch {
+          // ignore if browser blocks window.close()
+        }
+      }, 120);
+    });
 
     window.addEventListener('keydown', (e) => {
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
@@ -1258,6 +1338,7 @@ class Vf1ViewerApp {
     const applyQuality = (q: GraphicsQualityPreset, persist = true) => {
       this.viewer.setQualityPreset(q);
       this.el<HTMLSelectElement>('play-quality-select').value = q;
+      this.el('app-layout').classList.toggle('low-gpu-mode', q === 'low' || q === 'ultra');
       const dpr = q === 'high' ? 2 : q === 'balanced' ? 1.5 : 1;
       const dprSel = this.el<HTMLSelectElement>('dpr-cap');
       if (Array.from(dprSel.options).some((o) => Number(o.value) === dpr)) {
@@ -1277,7 +1358,7 @@ class Vf1ViewerApp {
     });
     try {
       const savedQ = window.localStorage.getItem(QUALITY_STORAGE_KEY);
-      if (savedQ === 'high' || savedQ === 'balanced' || savedQ === 'low') {
+      if (savedQ === 'high' || savedQ === 'balanced' || savedQ === 'low' || savedQ === 'ultra') {
         applyQuality(savedQ, false);
       }
     } catch {
@@ -2386,12 +2467,33 @@ class Vf1ViewerApp {
     this.el('sidebar-backdrop').classList.toggle('visible', open);
   }
 
+  private detectVPadOrientation(): 'portrait' | 'landscape' {
+    return window.innerWidth > window.innerHeight ? 'landscape' : 'portrait';
+  }
+
   private applyViewportAspectLayout(): void {
-    const isPortraitNarrow = window.innerHeight > window.innerWidth * 1.05;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const isPortraitNarrow = h > w * 1.05;
+    // Compact smartphone landscape (no top camera punch-hole -> full vertical height 4:3 with left/right outer HUD!)
+    const isLandscapePhone = w > h * 1.1 && h <= 600;
     const usePortrait43 = isPortraitNarrow && !this.fullScreenAspect;
+    const useLandscape43 = isLandscapePhone && !this.fullScreenAspect;
+
     this.el('viewport-wrap').classList.toggle('portrait-43', usePortrait43);
     this.el('app-layout').classList.toggle('portrait-43', usePortrait43);
-    // Re-sync vertical stage position offset between portrait 4:3 and full-screen modes
+    this.el('viewport-wrap').classList.toggle('landscape-43', useLandscape43);
+    this.el('app-layout').classList.toggle('landscape-43', useLandscape43);
+
+    // Automatically swap between saved Portrait and Landscape virtual pad layouts on orientation change!
+    const nextOrient = this.detectVPadOrientation();
+    if (nextOrient !== this.vpadOrientation) {
+      this.vpadOrientation = nextOrient;
+      this.vpadLayout = this.loadVPadLayout(nextOrient);
+      this.applyVPadLayout();
+    }
+
+    // Re-sync vertical stage position offset between portrait 4:3, landscape 4:3, and full-screen modes
     const curY = Number(this.el<HTMLInputElement>('play-stage-y-slider').value) || 0;
     this.el('viewport-wrap').style.setProperty('--stage-y-pct', String(curY));
     this.viewer.setStageVerticalOffset(usePortrait43 && curY < 0 ? 0 : curY);
@@ -3685,17 +3787,22 @@ class Vf1ViewerApp {
     return this.el(`vpad-btn-${id}`);
   }
 
-  private loadVPadLayout(): VPadLayout {
-    const out = cloneDefaultVPadLayout();
+  private loadVPadLayout(orient: 'portrait' | 'landscape' = this.vpadOrientation): VPadLayout {
+    const defaults = cloneDefaultVPadLayout(orient);
+    const out = cloneDefaultVPadLayout(orient);
+    const key = orient === 'landscape' ? VPAD_LAYOUT_LANDSCAPE_KEY : VPAD_LAYOUT_PORTRAIT_KEY;
     try {
-      const raw = window.localStorage.getItem(VPAD_LAYOUT_STORAGE_KEY);
+      // Preserve existing user portrait settings from legacy key when migrating
+      const raw =
+        window.localStorage.getItem(key) ??
+        (orient === 'portrait' ? window.localStorage.getItem(VPAD_LAYOUT_STORAGE_KEY) : null);
       if (!raw) return out;
       const parsed = JSON.parse(raw) as Partial<Record<VPadWidgetId, Partial<VPadWidgetGeom>>>;
       const clamp = (v: unknown, lo: number, hi: number, fallback: number) =>
         typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : fallback;
       for (const id of VPAD_WIDGET_IDS) {
         const p = parsed[id];
-        const d = DEFAULT_VPAD_LAYOUT[id];
+        const d = defaults[id];
         if (p) {
           out[id] = {
             x: clamp(p.x, VPAD_X_MIN, VPAD_X_MAX, d.x),
@@ -3711,8 +3818,10 @@ class Vf1ViewerApp {
   }
 
   private saveVPadLayout(): void {
+    const key =
+      this.vpadOrientation === 'landscape' ? VPAD_LAYOUT_LANDSCAPE_KEY : VPAD_LAYOUT_PORTRAIT_KEY;
     try {
-      window.localStorage.setItem(VPAD_LAYOUT_STORAGE_KEY, JSON.stringify(this.vpadLayout));
+      window.localStorage.setItem(key, JSON.stringify(this.vpadLayout));
     } catch {
       // ignore storage quota / private mode errors
     }
@@ -3815,7 +3924,7 @@ class Vf1ViewerApp {
         return;
       }
       disarmReset();
-      this.vpadLayout = cloneDefaultVPadLayout();
+      this.vpadLayout = cloneDefaultVPadLayout(this.vpadOrientation);
       this.applyVPadLayout();
       this.saveVPadLayout();
     };

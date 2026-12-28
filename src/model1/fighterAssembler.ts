@@ -1782,11 +1782,17 @@ function pushOutOfSphere(point: THREE.Vector3, center: THREE.Vector3, radius: nu
  * collision exclusion, with quaternion swing-twist orientation (zero gimbal lock, zero skull clipping,
  * zero corkscrewing!).
  */
-export function stepFighterHairPhysics(rig: FighterRig, dtSec: number): void {
+export function stepFighterHairPhysics(
+  rig: FighterRig,
+  dtSec: number,
+  skipRootMatrixUpdate = false
+): void {
   if (rig.hairLinks.length === 0) return;
   const dt = Math.min(Math.max(dtSec, 1 / 240), 1 / 30);
 
-  rig.root.updateMatrixWorld(true);
+  if (!skipRootMatrixUpdate) {
+    rig.root.updateMatrixWorld(true);
+  }
 
   // Compute world-space collision capsule (Head + 3-sphere Torso/Back + Pelvis)
   // so Lau's braid, Sarah's ponytail, Pai's ribbons, and Kage's tails NEVER clip into the torso/back!

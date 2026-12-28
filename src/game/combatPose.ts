@@ -1321,42 +1321,19 @@ export function applyCombatRigPose(
 ): void {
   if (!motionCatalog || motionCatalog.bank1.size === 0) return;
 
-  if (f.state === 'char_select') {
-    // Clean upright Character Select bust pose: torso & head squarely face the 1P camera with subtle
-    // breathing/turn, and BOTH arms lowered naturally at the sides so NO fighter's hands (especially Jeffry's)
-    // can ever obscure their face!
-    const j = rig.joints;
-    const breath = Math.sin(timeSec * 2.2) * 0.012;
-    const headTurn = Math.sin(timeSec * 0.85) * 0.16;
-    rig.rootPose.position.set(0, rig.basePelvisY * 0.92 + breath, 0);
-    rig.rootPose.rotation.set(0, 0, 0);
-    j.torso.rotation.set(Math.PI * 0.5 + breath * 1.4, Math.PI * 0.5, 0, 'XZY');
-    j.head.rotation.set(-Math.PI * 0.5 + headTurn, Math.PI * 0.5, 0, 'XZY');
-    j.pelvis.rotation.set(-Math.PI * 0.5, Math.PI * 0.5, 0, 'XZY');
-    // Lower both arms naturally alongside the torso (well below chest/chin!)
-    j.shoulderL.rotation.set(0, -Math.PI * 0.90, 0.12, 'XZY');
-    j.elbowL.rotation.set(0, 0, 0.18);
-    j.wristL.rotation.set(0, 0, 0);
-    j.shoulderR.rotation.set(0, Math.PI * 0.90, 0.12, 'XZY');
-    j.elbowR.rotation.set(0, 0, 0.18);
-    j.wristR.rotation.set(0, 0, 0);
-    j.hipL.rotation.set(0, 0, 0);
-    j.kneeL.rotation.set(0, 0, 0);
-    j.hipR.rotation.set(0, 0, 0);
-    j.kneeR.rotation.set(0, 0, 0);
-    setRigHandOpenness(rig, 0.35, 0.35, 0.25);
-    updateRigFacialExpression(rig, 'idle', f.stateFrame, 0, dtSec > 0 ? dtSec : 1 / 60);
-    if (dtSec > 0) {
-      stepFighterHairPhysics(rig, dtSec);
-    }
-    return;
-  }
-
   const sel = selectRomClip(f, motionCatalog);
   const clip = sel.clip ?? motionCatalog.bank1.get(VF1_BANK1_MOTIONS.idle);
   if (!clip) return;
 
   sampleRomMotionFrame(clip, sel.frameFloat, sel.loop, _romSample);
+
+  // Character Select 1P portrait pose: preserve EVERY fighter's original ROM fighting stance (hands visible!),
+  // and ONLY lower Jeffry's raised guard hands slightly so they stay visible while never obscuring his face!
+  if (f.state === 'char_select' && (f.fighterId === 'jeffry' || f.fighterId === 'jeffry-2p')) {
+    _romSample[14] += 0.58; // Lower Right Arm slightly below bearded chin while keeping fist in frame
+    _romSample[15] += 0.28; // Relax Right Elbow gently
+    _romSample[21] -= 0.30; // Lower Left Arm slightly below chin
+  }
   if (sel.addRootXZ) {
     _romSample[0] += sel.addRootXZ[0];
     _romSample[2] += sel.addRootXZ[1];
@@ -1432,6 +1409,17 @@ export function applyCombatRigPose(
               ? 0.65
               : 0.36;
 
+  const didGroundFeet =
+    !isSyncThrow &&
+    !isGroundedRingOut &&
+    !sel.allowNegativeRootY &&
+    sel.useRomY &&
+    f.state !== 'knockdown' &&
+    f.state !== 'ko' &&
+    f.state !== 'juggle' &&
+    _romSample[1] >= 0.35 &&
+    (f.state !== 'victory' || _romSample[1] < 1.15);
+
   applyRomChannelsToRig(rig, _romSample, timeSec, tgpSinLut, {
     // Getup rolls now integrate root X/Z per-frame directly into logical (f.x, f.z) in combatEngine.ts
     // (eliminates double-ownership visual/logical desync & end-of-roll warps!).
@@ -1439,23 +1427,15 @@ export function applyCombatRigPose(
     applyRootY: sel.useRomY,
     allowNegativeRootY: !!sel.allowNegativeRootY,
     blendAlpha,
-    groundFeet:
-      !isSyncThrow &&
-      !isGroundedRingOut &&
-      !sel.allowNegativeRootY &&
-      sel.useRomY &&
-      f.state !== 'knockdown' &&
-      f.state !== 'ko' &&
-      f.state !== 'juggle' &&
-      _romSample[1] >= 0.35 &&
-      (f.state !== 'victory' || _romSample[1] < 1.15),
+    groundFeet: didGroundFeet,
   });
 
   const [openL, openR, handRate] = computeCombatHandOpenness(rig, f, timeSec);
   setRigHandOpenness(rig, openL, openR, handRate);
   updateRigFacialExpression(rig, f.state, f.stateFrame, f.victoryVariant ?? 0, dtSec > 0 ? dtSec : 1 / 60);
   if (dtSec > 0) {
-    stepFighterHairPhysics(rig, dtSec);
+    // When groundFeet already refreshed rig.root.matrixWorld, skip redundant second full-hierarchy update!
+    stepFighterHairPhysics(rig, dtSec, didGroundFeet && Math.abs(rig.rootPose.position.y) > 0);
   }
 }
 
