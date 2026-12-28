@@ -102,8 +102,12 @@ interface MotionRef {
 export interface PairedThrowMeta {
   /** Native 30Hz total throw duration max(atk.frameCount, def.frameCount) */
   total30: number;
-  /** Native 30Hz frame when victim slams onto the ring floor */
+  /** Native 30Hz frame when victim slams onto the ring floor (or takes body-check impact per V60 0xFE/0xF4) */
   slam30: number;
+  /** True when V60 impact uses strike hit SFX (0xF4 0x0F, e.g. Akira B2#244 鷂子穿林 @ f30=13) instead of mat slam (0xF4 0x05) */
+  impactIsStrike?: boolean;
+  /** True when V60 defender clip ends standing upright (b[9]=0x78, y=1.00m, e.g. Akira B2#244 鷂子穿林) instead of knockdown */
+  defEndsStanding?: boolean;
   /** Optional native 30Hz frame for a follow-up strike inside the throw (e.g. Akira punch!) */
   extraHit30?: number;
   /** Optional ROM follow-up punch clip spliced cleanly after slam (Akira B2#572 + B2#503 downward ground punch!) */
@@ -234,7 +238,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     throwDef: { bank: 2, id: 573 },  // Paired victim motion (V60 u16@13 = vid 815)
     throwMeta: {
       total30: 32,
-      slam30: 16,
+      slam30: 19, // V60 B2#573 (vid=815): 13 f4 05 / 13 f4 0b (f30=19)
       atkEnd: [0.21, -0.02],
       defEnd: [-0.25, 0.85],
       defEndKdYawOffset: -1.222,
@@ -244,13 +248,23 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     cmdThrows: {
       throwB: {
         atk: { bank: 2, id: 243 }, // Cmd[46] (42f, dmg=30, cond[2]=guarding!) 鷂子穿林 Reverse Body Check (←↘+P+K)!
-        def: { bank: 2, id: 244 }, // Paired victim (47f)
-        meta: { total30: 47, slam30: 33, atkEnd: [0.10, 0.33], defEnd: [-1.48, 1.62], defEndKdYawOffset: -2.279, atkEndsGrounded: false, damage: 30 },
+        def: { bank: 2, id: 244 }, // Paired victim (47f, V60 vid=486: 0d fe 1f | 0d f4 0f @ f30=13, b[9]=0x78 ends standing!)
+        meta: {
+          total30: 47,
+          slam30: 13,
+          impactIsStrike: true,
+          defEndsStanding: true,
+          atkEnd: [0.10, 0.33],
+          defEnd: [-1.48, 1.62],
+          defEndKdYawOffset: -2.279,
+          atkEndsGrounded: false,
+          damage: 30,
+        },
       },
       throwBF: {
         atk: { bank: 2, id: 178 }, // Cmd[47] (55f, dmg=50, cond[2]=guarding!) 心意把 Push-Out (↙→+P)!
-        def: { bank: 2, id: 179 }, // Paired victim (44f, launched -2.54m back!)
-        meta: { total30: 55, slam30: 33, atkEnd: [0.00, 0.21], defEnd: [0.00, -2.54], defEndKdYawOffset: 0.0, atkEndsGrounded: false, damage: 50 },
+        def: { bank: 2, id: 179 }, // Paired victim (44f, V60 vid=421: 26 f4 05 @ f30=38, launched -2.54m back!)
+        meta: { total30: 55, slam30: 38, atkEnd: [0.00, 0.21], defEnd: [0.00, -2.54], defEndKdYawOffset: 0.0, atkEndsGrounded: false, damage: 50 },
       },
     },
     pounce: { bank: 2, id: 196 },    // k=130   (36f) 撃崩捶 Jumping Punch (↑+P 相手ダウン中)!

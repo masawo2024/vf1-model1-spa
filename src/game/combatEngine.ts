@@ -608,6 +608,8 @@ export class Vf1CombatEngine {
     duration60: number;
     slam60: number;
     slamDone: boolean;
+    impactIsStrike: boolean;
+    defEndsStanding: boolean;
     extraHit60: number;
     extraHitDone: boolean;
     atkEnd: [number, number];
@@ -3720,6 +3722,8 @@ export class Vf1CombatEngine {
       duration60: Math.max(30, meta.total30 * 2),
       slam60: Math.max(10, Math.min(meta.total30 * 2 - 4, meta.slam30 * 2)),
       slamDone: false,
+      impactIsStrike: !!meta.impactIsStrike,
+      defEndsStanding: !!meta.defEndsStanding,
       extraHit60: meta.extraHit30 ? meta.extraHit30 * 2 : -1,
       extraHitDone: false,
       atkEnd: meta.atkEnd,
@@ -3801,23 +3805,34 @@ export class Vf1CombatEngine {
       }
     }
 
-    // Exact ROM slam frame: deal throw damage, mat slam SFX, shake, and pop headgear off!
-    // If either victim OR grounded attacker (e.g. Neckbreaker Drop) lands OFF the ring deck, skip the ring-floor slam sound!
+    // Exact ROM impact/slam frame: deal throw damage, hit/slam SFX, shake, and pop headgear off!
+    // Strike-impact throws (V60 0xF4 0x0F, e.g. Akira B2#244 鷂子穿林 @ f30=13) hit & deal damage right on shoulder impact!
+    // Mat-slam throws (V60 0xF4 0x05) skip the ring-floor slam sound if landing off the ring deck.
     if (!t.slamDone && t.frame >= t.slam60) {
       t.slamDone = true;
-      const [endDefX, endDefZ] = hasLiveClips ? [liveDx, liveDz] : bakeWorld(t.defEnd[0], t.defEnd[1]);
-      const [endAtkX, endAtkZ] = hasLiveClips ? [liveAx, liveAz] : bakeWorld(t.atkEnd[0], t.atkEnd[1]);
-      const defOffRing = isOutside(endDefX, endDefZ);
-      const atkOffRing = t.atkEndsGrounded && isOutside(endAtkX, endAtkZ);
-      if (!defOffRing && !atkOffRing) {
-        const slamDmg = t.extraHit60 > 0 ? Math.round(t.damage * 0.55) : t.damage;
+      const slamDmg = t.extraHit60 > 0 ? Math.round(t.damage * 0.55) : t.damage;
+      if (t.impactIsStrike) {
         def.hp = Math.max(0, def.hp - slamDmg);
         this.cameraShake = 0.14;
-        this.sfxQueue.push({ kind: 'throwSlam', fighterId: def.fighterId });
-      } else if (!defOffRing) {
-        // Victim slammed on ring even though attacker flew off the edge (e.g. Neckbreaker Drop edge self-ringout!)
-        const slamDmg = t.extraHit60 > 0 ? Math.round(t.damage * 0.55) : t.damage;
-        def.hp = Math.max(0, def.hp - slamDmg);
+        this.sfxQueue.push({
+          kind: 'hitHeavy',
+          damage: slamDmg,
+          isKick: false,
+          defenderIsDural: def.fighterId.startsWith('dural'),
+        });
+      } else {
+        const [endDefX, endDefZ] = hasLiveClips ? [liveDx, liveDz] : bakeWorld(t.defEnd[0], t.defEnd[1]);
+        const [endAtkX, endAtkZ] = hasLiveClips ? [liveAx, liveAz] : bakeWorld(t.atkEnd[0], t.atkEnd[1]);
+        const defOffRing = isOutside(endDefX, endDefZ);
+        const atkOffRing = t.atkEndsGrounded && isOutside(endAtkX, endAtkZ);
+        if (!defOffRing && !atkOffRing) {
+          def.hp = Math.max(0, def.hp - slamDmg);
+          this.cameraShake = 0.14;
+          this.sfxQueue.push({ kind: 'throwSlam', fighterId: def.fighterId });
+        } else if (!defOffRing) {
+          // Victim slammed on ring even though attacker flew off the edge (e.g. Neckbreaker Drop edge self-ringout!)
+          def.hp = Math.max(0, def.hp - slamDmg);
+        }
       }
       const pushDirX = Math.sin(t.yaw);
       const pushDirZ = Math.cos(t.yaw);
@@ -3965,11 +3980,21 @@ export class Vf1CombatEngine {
       return;
     }
 
-    // Opponent remains naturally flat on their back (B1#116 f=0, atomic handoff with 0° spin / 0cm slide!)
-    def.state = 'knockdown';
-    def.stateFrame = 0;
-    def.postThrowDown = true;
-    def.downHitTaken = false;
+    // Opponent ends standing upright (V60 b[9]=0x78, e.g. Akira 鷂子穿林 B2#244 y=1.00m) OR remains flat on their back!
+    if (t.defEndsStanding) {
+      def.state = 'idle';
+      def.stateFrame = 0;
+      def.postThrowDown = false;
+      def.downHitTaken = false;
+      if (fdx * fdx + fdz * fdz > 0.002) {
+        def.facingYaw = Math.atan2(-fdx, -fdz);
+      }
+    } else {
+      def.state = 'knockdown';
+      def.stateFrame = 0;
+      def.postThrowDown = true;
+      def.downHitTaken = false;
+    }
   }
 
   /** Detach Pai's hat (#210) or Kage's headband (#107) cleanly on Knockdown / Throw / KO */
