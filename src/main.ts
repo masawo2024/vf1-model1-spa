@@ -710,7 +710,7 @@ class Vf1ViewerApp {
           <div id="top-chrome-bar" class="top-chrome-bar">
             <div class="top-chrome-left">
               <div class="hud-top-right">
-                <div class="hud-build-ts" id="hud-build-ts">v130 · ${__VF1_BUILD_TIME__}</div>
+                <div class="hud-build-ts" id="hud-build-ts">v131 · ${__VF1_BUILD_TIME__}</div>
                 <div class="hud-stat-row">
                   <span class="hud-fps" id="hud-fps">-- FPS</span>
                   <span id="hud-framems">-- ms</span>
@@ -793,10 +793,6 @@ class Vf1ViewerApp {
                 <canvas id="hud-banner-canvas" class="rom-font-canvas rom-font-banner"></canvas>
                 <div id="hud-banner-title" class="vf-banner-title" style="display:none;">ROUND 1</div>
                 <div id="hud-banner-sub" class="vf-banner-sub" style="display:none;"></div>
-                <div id="hud-match-end-actions" class="vf-match-end-actions">
-                  <button id="btn-hud-rematch" class="vf-rematch-btn">▶ REMATCH</button>
-                  <button id="btn-hud-exit-demo" class="vf-exit-demo-btn">⏹ 終了してデモへ</button>
-                </div>
               </div>
               <!-- 1993 VF1 Opening Attract Demo & Runtime ROM Title Logo Overlay -->
               <div id="attract-overlay" class="attract-overlay">
@@ -838,6 +834,12 @@ class Vf1ViewerApp {
           </div>
 
           <button id="btn-vpad-quick-edit" class="vpad-quick-edit-pill" title="仮想パッドの位置・サイズをスワイプ＆−/＋で調整">⚙ 配置</button>
+
+          <!-- Top-level Match End / Game Over Actions (above virtual pad & outside 4:3 overflow clipping!) -->
+          <div id="hud-match-end-actions" class="vf-match-end-actions">
+            <button type="button" id="btn-hud-rematch" class="vf-rematch-btn">▶ REMATCH</button>
+            <button type="button" id="btn-hud-exit-demo" class="vf-exit-demo-btn">⏹ 終了してデモへ</button>
+          </div>
 
           <!-- Startup TAP TO PLAY banner for mobile/browser Web Audio unlock -->
           <div id="tap-to-play-overlay" class="tap-to-play-overlay">
@@ -1099,20 +1101,48 @@ class Vf1ViewerApp {
         window.location.reload();
       }
     });
-    this.el('btn-hud-rematch').addEventListener('click', () => {
+    let lastMatchEndActionAt = 0;
+    const triggerHudRematch = () => {
+      const now = performance.now();
+      if (now - lastMatchEndActionAt < 300) return;
+      lastMatchEndActionAt = now;
+      this.el('hud-match-end-actions').classList.remove('visible');
       if (this.isPaused) this.togglePauseState();
       void this.audio.unlock().then((ok) => {
         if (ok) this.startPlayBgmIfReady();
         this.updateAudioPillUi();
       });
+      this.lastHudKey = '';
       this.combat.resetMatch();
-    });
-    this.el('btn-hud-exit-demo').addEventListener('click', () => {
+    };
+    const triggerHudExitDemo = () => {
+      const now = performance.now();
+      if (now - lastMatchEndActionAt < 300) return;
+      lastMatchEndActionAt = now;
+      this.el('hud-match-end-actions').classList.remove('visible');
       if (this.isPaused) this.togglePauseState();
       this.arcadeModeActive = false;
       this.spectateMode = false;
       this.el<HTMLInputElement>('chk-spectate-mode').checked = false;
       this.startAttractDemo(false);
+    };
+    this.el('btn-hud-rematch').addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      triggerHudRematch();
+    });
+    this.el('btn-hud-rematch').addEventListener('click', (e) => {
+      e.stopPropagation();
+      triggerHudRematch();
+    });
+    this.el('btn-hud-exit-demo').addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      triggerHudExitDemo();
+    });
+    this.el('btn-hud-exit-demo').addEventListener('click', (e) => {
+      e.stopPropagation();
+      triggerHudExitDemo();
     });
     this.el('btn-play-fullscreen').addEventListener('click', () => {
       void this.audio.unlock().then((ok) => {
@@ -2453,6 +2483,7 @@ class Vf1ViewerApp {
     }
 
     this.viewer.setPlayMode(true);
+    this.el('hud-match-end-actions').classList.remove('visible');
     this.lastHudKey = '';
     this.renderArcadeHud(this.combat.getHudSnapshot());
     this.startPlayBgmIfReady();
@@ -2596,6 +2627,7 @@ class Vf1ViewerApp {
     this.arcadeModeActive = false;
     this.viewer.setCharSelectView(false);
     this.el('char-select-overlay').classList.remove('visible');
+    this.el('hud-match-end-actions').classList.remove('visible');
     if (!this.isPlayMode || !this.viewer.getRigs().p1) {
       this.enterPlayMode(false);
     }
@@ -2644,6 +2676,7 @@ class Vf1ViewerApp {
     this.isPlayMode = true;
     this.el('attract-overlay').classList.remove('visible');
     this.el('attract-full-logo').classList.remove('visible');
+    this.el('hud-match-end-actions').classList.remove('visible');
     this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo');
     this.el('viewport-wrap').classList.add('playing', 'char-select-mode');
     this.el('char-select-overlay').classList.add('visible');
@@ -2929,6 +2962,7 @@ class Vf1ViewerApp {
       this.updateArcadeDebugButtonLabel();
     }
     this.isPlayMode = false;
+    this.el('hud-match-end-actions').classList.remove('visible');
     this.moveTester.stopAuto();
     this.bgm.stop();
     this.input.setEnabled(false);
@@ -3120,6 +3154,22 @@ class Vf1ViewerApp {
   }
 
   private renderArcadeHud(snap: MatchHudSnapshot): void {
+    const isArcadeGameOver =
+      this.arcadeModeActive && snap.phase === 'match_end' && snap.p1.wins < snap.p2.wins;
+    const isArcadeAutoAdvancing =
+      this.arcadeModeActive &&
+      snap.phase === 'match_end' &&
+      snap.p1.wins >= snap.p2.wins &&
+      this.arcadeStageIdx < ARCADE_STAGE_LADDER.length - 1;
+    // Always keep top-level REMATCH / 終了してデモへ overlay synchronized outside the HUD cache key!
+    const showEndChoices =
+      snap.phase === 'match_end' &&
+      !isArcadeAutoAdvancing &&
+      !this.spectateMode &&
+      !this.attractDemo.active &&
+      !this.charSelectActive;
+    this.el('hud-match-end-actions').classList.toggle('visible', showEndChoices);
+
     const p1Pct = Math.max(0, Math.min(100, (snap.p1.hp / snap.p1.maxHp) * 100));
     const p1Trail = Math.max(0, Math.min(100, (snap.p1.trailHp / snap.p1.maxHp) * 100));
     const p2Pct = Math.max(0, Math.min(100, (snap.p2.hp / snap.p2.maxHp) * 100));
@@ -3142,8 +3192,11 @@ class Vf1ViewerApp {
       snap.p1.lastMove,
       snap.p2.lastMove,
       snap.phase,
+      snap.isReplay ? 1 : 0,
       this.showMoveAndInputHud ? 1 : 0,
       this.arcadeModeActive ? 1 : 0,
+      this.arcadeStageIdx,
+      this.spectateMode ? 1 : 0,
     ].join('|');
     if (key === this.lastHudKey) return;
     this.lastHudKey = key;
@@ -3187,19 +3240,14 @@ class Vf1ViewerApp {
     this.el('hud-p1-callout').textContent = this.showMoveAndInputHud ? snap.calloutP1 : '';
     this.el('hud-p2-callout').textContent = this.showMoveAndInputHud ? snap.calloutP2 : '';
 
-    const isArcadeGameOver =
-      this.arcadeModeActive && snap.phase === 'match_end' && snap.p1.wins < snap.p2.wins;
-    const isArcadeAutoAdvancing =
-      this.arcadeModeActive &&
-      snap.phase === 'match_end' &&
-      snap.p1.wins >= snap.p2.wins &&
-      this.arcadeStageIdx < ARCADE_STAGE_LADDER.length - 1;
-
     const banner = this.el('hud-banner');
-    const showBanner = snap.bannerTitle.length > 0 && !snap.isReplay;
+    const fallbackTitle = isArcadeGameOver
+      ? 'GAME OVER'
+      : snap.bannerTitle || (snap.phase === 'match_end' ? `${snap.p1.wins >= snap.p2.wins ? snap.p1.name : snap.p2.name} WINS` : '');
+    const showBanner = fallbackTitle.length > 0 && !snap.isReplay;
     banner.classList.toggle('visible', showBanner);
     if (showBanner) {
-      const displayTitle = isArcadeGameOver ? 'GAME OVER' : snap.bannerTitle;
+      const displayTitle = fallbackTitle;
       const lines = snap.bannerSub ? [displayTitle, snap.bannerSub] : [displayTitle];
       const bannerCanvas = this.el<HTMLCanvasElement>('hud-banner-canvas');
       if (this.romFont && this.romFont.drawToCanvas(bannerCanvas, lines, 'yellow', 8)) {
@@ -3214,8 +3262,6 @@ class Vf1ViewerApp {
         this.el('hud-banner-sub').textContent = snap.bannerSub;
       }
     }
-    const showEndChoices = snap.phase === 'match_end' && !isArcadeAutoAdvancing && !this.spectateMode;
-    this.el('hud-match-end-actions').classList.toggle('visible', showEndChoices);
   }
 
   private updateAudioPillUi(): void {

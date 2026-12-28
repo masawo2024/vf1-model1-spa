@@ -878,6 +878,14 @@ export class Vf1CombatEngine {
     }
 
     if (this.phase === 'replay') {
+      if (this.replayClip.length === 0) {
+        this.replayDone = true;
+        this.phase = 'round_end';
+        this.phaseFrame = 86;
+        this.bannerTitle = '';
+        this.bannerSub = '';
+        return;
+      }
       // Allow player to skip Instant Replay cleanly after 18 frames (0.30s) via any action button!
       const skipPressed =
         this.phaseFrame >= 18 &&
@@ -1036,6 +1044,17 @@ export class Vf1CombatEngine {
     }
 
     if (this.phase === 'match_end') {
+      if (!this.bannerTitle) {
+        const w =
+          this.winnerSlot === 0
+            ? this.p1
+            : this.winnerSlot === 1
+              ? this.p2
+              : this.p1.wins >= this.p2.wins
+                ? this.p1
+                : this.p2;
+        this.bannerTitle = `${w.name} WINS`;
+      }
       this.p1.stateFrame++;
       this.p2.stateFrame++;
       this.stepFighterPhysicsOnly(this.p1);
@@ -2650,6 +2669,7 @@ export class Vf1CombatEngine {
   }
 
   private checkRingOut(): void {
+    if (this.phase !== 'fighting') return;
     const lim = this.ringHalfExtent;
     if (!this.ringOutEnabled) {
       // Soft invisible wall when no stage ring is loaded
@@ -2748,8 +2768,9 @@ export class Vf1CombatEngine {
     defRig: FighterRig | null
   ): void {
     if (att.state !== 'attack' || !att.moveId || att.moveHasHit) return;
-    // Allow authentic VF1 post-KO follow-up hits against a KO'd opponent during round_end!
-    const isPostKoFollowUp = this.phase === 'round_end' && this.roundEndCause === 'ko' && def.state === 'ko';
+    // Allow authentic VF1 post-KO follow-up hits against a KO'd or airborne-juggled opponent during round_end
+    // without EVER re-triggering triggerKo() or double-counting wins!
+    const isPostKoFollowUp = this.phase === 'round_end' && this.roundEndCause === 'ko';
     if (def.invulnFrames > 0 || def.state === 'ringout' || (def.state === 'ko' && !isPostKoFollowUp)) {
       return;
     }
@@ -3721,6 +3742,7 @@ export class Vf1CombatEngine {
   }
 
   private triggerKo(winner: FighterState, loser: FighterState, fromThrow = false): void {
+    if (this.phase !== 'fighting') return;
     winner.wins++;
     this.roundWinnerSlot = winner.slot;
     this.roundVictoryTriggered = false;

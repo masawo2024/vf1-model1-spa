@@ -109,7 +109,6 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     baseObjectIndex: 449,
     defaultPaletteId: 'vf1-arcade',
     description: 'Bank 0 #449–#464 + 白鉢巻(#465)・黒帯(#466–#467) — 八極拳',
-    neckYScale: 0.99,
     hairChains: [
       {
         attachTo: 'head',
@@ -206,13 +205,6 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     baseObjectIndex: 51,
     defaultPaletteId: 'vf1-arcade',
     description: 'Bank 0 #51–#66 + 辮髪チェーン(#67×5+#72) — 虎燕拳',
-    // ROM audit proved Lau's Bank 0 UpperArm #57(+6) & #58(+7) have inverted shoulder-cap Z slant
-    // relative to every other fighter (+0.0056 vs -0.004..-0.021). Swapping +6/+7 fixes his deltoid/sleeve!
-    partFallback: {
-      6: { bank: 0, obj: 58 },
-      7: { bank: 0, obj: 57 },
-    },
-    headZOffset: 0.02,
     hairChains: [
       {
         attachTo: 'head',
@@ -389,7 +381,6 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     baseObjectIndex: 222,
     defaultPaletteId: 'dural-chrome',
     description: 'Bank 0 #222–#237 — 全身クローム金属シェーディング（bit 18 / 0x105）',
-    headZOffset: 0.012,
     handMorphBank1: { rightStart: 598, leftStart: 614, frameCount: 16, forceChrome: true },
     stanceHandOpen: [0.85, 0.85],
   },
@@ -509,11 +500,6 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     baseObjectIndex: 383,
     defaultPaletteId: 'vf1-arcade',
     description: 'Bank 0 #383–#398 — 2P ゴールド＆ブラック衣装 + 辮髪チェーン',
-    partFallback: {
-      6: { bank: 0, obj: 390 },
-      7: { bank: 0, obj: 389 },
-    },
-    headZOffset: 0.02,
     hairChains: [
       {
         attachTo: 'head',
@@ -814,6 +800,8 @@ export interface FighterRig {
   faceRig: V60FaceRigState | null;
   /** Reference waist height (meters) for proportional RootY scaling across fighters */
   basePelvisY: number;
+  /** True when joint offsets were loaded 1:1 from NEC V60 ROM 0[R13] (0xFD2E8F -> TGP @ 0xFEAC62) */
+  useRomSkeleton: boolean;
   /** Sole depth below ankle joint (meters) for floor contact alignment */
   footSoleDepth: number;
   /** Smooth true SO(3) Quaternion cross-fade state for all 12 3-DOF joints + 4 hinges + root XYZ */
@@ -830,6 +818,79 @@ export interface FighterRig {
 }
 
 const HAND_MORPH_STEPS = 8; // 8 pre-decoded ROM keyframes per hand (0=clenched fist .. 7=fully spread fingers)
+
+/**
+ * Exact NEC V60 Master Character Table (0xFD2E8F) slot mapping for 1P/2P fighters.
+ * Each slot points to R13, whose 0[R13] pointer holds the exact 15-bone 3D skeleton
+ * offset table (15 × 3 IEEE-754 float32 = 180 bytes) uploaded verbatim to Sega Model 1 TGP
+ * hardware at 0xFEAC5B..0xFEAC7A:
+ *   [0] torso     [1] head       [2] shoulderL  [3] elbowL   [4] wristL
+ *   [5] shoulderR [6] elbowR     [7] wristR     [8] pelvis   [9] hipL
+ *   [10] kneeL    [11] ankleL    [12] hipR      [13] kneeR   [14] ankleR
+ */
+const V60_CHAR_SLOT_BY_ID: Record<string, number> = {
+  lau: 0,
+  jacky: 1,
+  kage: 2,
+  'siba-unused': 3,
+  wolf: 4,
+  dural: 5,
+  sarah: 6,
+  pai: 7,
+  jeffry: 8,
+  akira: 11,
+  'lau-2p': 12,
+  'jacky-2p': 13,
+  'kage-2p': 14,
+  'wolf-2p': 16,
+  'sarah-2p': 17,
+  'pai-2p': 18,
+  'jeffry-2p': 19,
+  'akira-2p': 22,
+};
+
+const V60_ROM_BASE = 0xfc0000;
+const V60_CHAR_TABLE_ADDR = 0xfd2e8f;
+
+/**
+ * Parse the authentic 1993 NEC V60 ROM 15-bone 3D skeleton offset table (0[R13]) directly
+ * from `romSet.mainCpuRom` (`epr-16080.4 + epr-16081.5`).
+ * Returns 15 `[x, y, z]` meter vectors in native Model 1 bone space, or `null` if unavailable.
+ */
+export function parseV60SkeletonOffsets(
+  romSet: Model1RomSet,
+  fighterId: string
+): [number, number, number][] | null {
+  const slot = V60_CHAR_SLOT_BY_ID[fighterId];
+  if (slot === undefined) return null;
+  const cpu = romSet.mainCpuRom;
+  if (!cpu || cpu.byteLength < 0x40000) return null;
+
+  const dv = new DataView(cpu.buffer, cpu.byteOffset, cpu.byteLength);
+  const readU32 = (addr: number): number => {
+    const off = addr - V60_ROM_BASE;
+    if (off < 0 || off + 4 > cpu.byteLength) return 0;
+    return dv.getUint32(off, true);
+  };
+
+  const r13 = readU32(V60_CHAR_TABLE_ADDR + slot * 4);
+  if (r13 < V60_ROM_BASE) return null;
+  const skelPtr = readU32(r13);
+  const skelOff = skelPtr - V60_ROM_BASE;
+  if (skelOff < 0 || skelOff + 15 * 12 > cpu.byteLength) return null;
+
+  const bones: [number, number, number][] = [];
+  for (let i = 0; i < 15; i++) {
+    const o = skelOff + i * 12;
+    const x = dv.getFloat32(o, true);
+    const y = dv.getFloat32(o + 4, true);
+    const z = dv.getFloat32(o + 8, true);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return null;
+    if (Math.abs(x) > 2.0 || Math.abs(y) > 2.0 || Math.abs(z) > 2.0) return null;
+    bones.push([x, y, z]);
+  }
+  return bones;
+}
 
 /**
  * Assemble a complete 15-part Sega Model 1 fighter in the EXACT native AM2 skeletal
@@ -1161,7 +1222,11 @@ export function buildFighterRig(
     return null;
   };
 
-  // Exact bone lengths from ROM bounding boxes
+  // Exact 1:1 NEC V60 ROM 15-bone 3D skeleton offsets (0xFD2E8F -> 0[R13] -> TGP @ 0xFEAC62)
+  // Fallback to Bank 0 bounding-box estimates ONLY for unused beta models not present in V60 table!
+  const v60Bones = parseV60SkeletonOffsets(romSet, def.id);
+  const useRomSkeleton = v60Bones !== null;
+
   const pelvisMeta = getPart(8)?.meta ?? null;
   const torsoMeta = getPart(11)?.meta ?? null;
   const thighMeta = getPart(9)?.meta ?? null;
@@ -1170,38 +1235,75 @@ export function buildFighterRig(
   const upperArmMeta = getPart(6)?.meta ?? null;
   const forearmMeta = getPart(14)?.meta ?? null;
 
-  // Pelvis (+8) spans X=0 (waist/belt) -> maxX (crotch); hip sockets sit at ~56% down Pelvis!
-  const hipDrop = pelvisMeta ? Math.max(0.11, pelvisMeta.maxX * 0.56) : 0.14;
-  const torsoTopY = torsoMeta ? torsoMeta.maxX : 0.40;
-  const torsoLen = torsoMeta ? Math.max(0.32, torsoMeta.maxX * 0.94) : 0.39;
-  // Exact ROM Bank 0 Shoulder Socket alignment:
-  //   Bank 0 UpperArm (+6/+7) has an upward deltoid cap of |minX| (~5.0..9.8cm above X=0 pivot),
-  //   while Torso (+11) includes the neck stub at maxX (shoulders sit ~5..8cm below neck top!).
-  //   Previously `torsoTopY * 0.85` pushed every fighter's deltoid 2..4cm ABOVE their neck (level with chin!).
-  //   Aligning shoulder pivot so deltoid top sits dead-flush with the torso's shoulder line (torsoTopY*0.92 + uaMinX):
-  const uaCapUp =
+  const fallbackHipDrop = pelvisMeta ? Math.max(0.11, pelvisMeta.maxX * 0.56) : 0.19;
+  const fallbackTorsoTopY = torsoMeta ? torsoMeta.maxX : 0.39;
+  const fallbackUaCapUp =
     upperArmMeta && upperArmMeta.minX < 0 && upperArmMeta.minX > -0.15
       ? upperArmMeta.minX
       : -0.075;
-  const shoulderX = torsoMeta
-    ? Math.max(torsoTopY * 0.66, Math.min(torsoTopY * 0.78, torsoTopY * 0.92 + uaCapUp))
+  const fallbackShoulderX = torsoMeta
+    ? Math.max(
+        fallbackTorsoTopY * 0.66,
+        Math.min(fallbackTorsoTopY * 0.78, fallbackTorsoTopY * 0.92 + fallbackUaCapUp)
+      )
     : 0.28;
-  const shoulderHalfW = torsoMeta ? Math.max(0.14, torsoMeta.sizeZ * 0.44) : 0.185;
-  const hipHalfW = pelvisMeta ? Math.max(0.085, pelvisMeta.sizeZ * 0.29) : 0.105;
-  const thighLen = thighMeta ? Math.max(0.35, thighMeta.maxX * 0.90) : 0.40;
-  const shinLen = shinMeta ? Math.max(0.38, shinMeta.maxX * 0.90) : 0.41;
-  const footSoleDepth = footMeta ? Math.max(0.08, footMeta.maxY + 0.015) : 0.115;
-  const faCapUp =
+  const fallbackShoulderHalfW = torsoMeta ? Math.max(0.14, torsoMeta.sizeZ * 0.44) : 0.185;
+  const fallbackHipHalfW = pelvisMeta ? Math.max(0.085, pelvisMeta.sizeZ * 0.29) : 0.09;
+  const fallbackThighLen = thighMeta ? Math.max(0.35, thighMeta.maxX * 0.90) : 0.39;
+  const fallbackShinLen = shinMeta ? Math.max(0.38, shinMeta.maxX * 0.90) : 0.44;
+  const fallbackFaCapUp =
     forearmMeta && forearmMeta.minX < 0 && forearmMeta.minX > -0.10
       ? forearmMeta.minX
       : -0.032;
-  const upperArmLen = upperArmMeta
-    ? Math.max(0.22, Math.min(0.30, upperArmMeta.maxX + faCapUp))
-    : 0.25;
-  const forearmLen = forearmMeta ? Math.max(0.18, forearmMeta.maxX * 0.88) : 0.20;
+  const fallbackUpperArmLen = upperArmMeta
+    ? Math.max(0.22, Math.min(0.30, upperArmMeta.maxX + fallbackFaCapUp))
+    : 0.26;
+  const fallbackForearmLen = forearmMeta ? Math.max(0.18, forearmMeta.maxX * 0.88) : 0.21;
 
-  // Standing hip height (hipDrop + thigh + shin + sole) for exact floor-grounded RootY scaling
-  const basePelvisY = hipDrop + thighLen + shinLen + footSoleDepth;
+  const headOff: [number, number, number] = v60Bones
+    ? v60Bones[1]
+    : [fallbackTorsoTopY - 0.008, 0, 0];
+  const shoulderLOff: [number, number, number] = v60Bones
+    ? v60Bones[2]
+    : [fallbackShoulderX, 0, -fallbackShoulderHalfW];
+  const elbowLOff: [number, number, number] = v60Bones
+    ? v60Bones[3]
+    : [fallbackUpperArmLen, 0, 0];
+  const wristLOff: [number, number, number] = v60Bones
+    ? v60Bones[4]
+    : [fallbackForearmLen, 0, 0];
+  const shoulderROff: [number, number, number] = v60Bones
+    ? v60Bones[5]
+    : [fallbackShoulderX, 0, +fallbackShoulderHalfW];
+  const elbowROff: [number, number, number] = v60Bones
+    ? v60Bones[6]
+    : [fallbackUpperArmLen, 0, 0];
+  const wristROff: [number, number, number] = v60Bones
+    ? v60Bones[7]
+    : [fallbackForearmLen, 0, 0];
+  const hipLOff: [number, number, number] = v60Bones
+    ? v60Bones[9]
+    : [fallbackHipDrop, 0, -fallbackHipHalfW];
+  const kneeLOff: [number, number, number] = v60Bones
+    ? v60Bones[10]
+    : [fallbackThighLen, 0, 0];
+  const ankleLOff: [number, number, number] = v60Bones
+    ? v60Bones[11]
+    : [fallbackShinLen, 0, 0];
+  const hipROff: [number, number, number] = v60Bones
+    ? v60Bones[12]
+    : [fallbackHipDrop, 0, +fallbackHipHalfW];
+  const kneeROff: [number, number, number] = v60Bones
+    ? v60Bones[13]
+    : [fallbackThighLen, 0, 0];
+  const ankleROff: [number, number, number] = v60Bones
+    ? v60Bones[14]
+    : [fallbackShinLen, 0, 0];
+
+  const footSoleDepth = footMeta ? Math.max(0.08, footMeta.maxY + 0.015) : 0.115;
+
+  // Standing hip height (hipDrop + thigh + shin + sole): 1:1 ROM meters = 0.19 + 0.39 + 0.44 + sole
+  const basePelvisY = hipLOff[0] + kneeLOff[0] + ankleLOff[0] + footSoleDepth;
 
   const root = new THREE.Group();
 
@@ -1245,11 +1347,10 @@ export function buildFighterRig(
   // Decoded Torso (+11) has +X=UP (waist at 0, neck at maxX), +Y=FRONT, +Z=LEFT -> Rx(PI) gives native +X=UP, -Y=FRONT, +Z=RIGHT!
   attachPart(torso, 11, Math.PI, 0, 0, 0, 0, 0);
 
-  // Head (+5) attached at top of torso along local +X
+  // Head (+5) attached at exact V60 ROM 0[R13][1] offset along torso local frame
   const head = new THREE.Group();
   head.rotation.order = 'XZY';
-  const computedHeadX = def.neckYScale ? torsoLen * def.neckYScale : torsoTopY - 0.008;
-  head.position.set(computedHeadX, -(def.headZOffset ?? 0.012), 0);
+  head.position.set(headOff[0], headOff[1], headOff[2]);
   torso.add(head);
   // Decoded Head (+5) already has +X=FACE, +Y=LEFT, +Z=UP = EXACT native Model 1 Head frame!
   attachPart(head, 5, 0, 0, 0, 0, 0, 0);
@@ -1325,39 +1426,39 @@ export function buildFighterRig(
     }
   }
 
-  // LEFT ARM (ArmA, ch12..18): attached cleanly at Torso shoulder line
+  // LEFT ARM (ArmB, ch19..25): exact V60 ROM 0[R13][2..4] joint offsets
   const shoulderL = new THREE.Group();
   shoulderL.rotation.order = 'XZY';
-  shoulderL.position.set(shoulderX, 0, -shoulderHalfW);
+  shoulderL.position.set(shoulderLOff[0], shoulderLOff[1], shoulderLOff[2]);
   torso.add(shoulderL);
   attachPart(shoulderL, 7, Math.PI, 0, 0);
 
   const elbowL = new THREE.Group();
-  elbowL.position.set(upperArmLen, 0, 0);
+  elbowL.position.set(elbowLOff[0], elbowLOff[1], elbowLOff[2]);
   shoulderL.add(elbowL);
   attachPart(elbowL, 15, Math.PI, 0, 0);
 
   const wristL = new THREE.Group();
   wristL.rotation.order = 'XZY';
-  wristL.position.set(forearmLen, 0, 0);
+  wristL.position.set(wristLOff[0], wristLOff[1], wristLOff[2]);
   elbowL.add(wristL);
   const handMorphL = attachAnimatedHand(wristL, 13, 'L');
 
-  // RIGHT ARM (ArmB, ch19..25): attached cleanly at Torso shoulder line
+  // RIGHT ARM (ArmA, ch12..18): exact V60 ROM 0[R13][5..7] joint offsets
   const shoulderR = new THREE.Group();
   shoulderR.rotation.order = 'XZY';
-  shoulderR.position.set(shoulderX, 0, +shoulderHalfW);
+  shoulderR.position.set(shoulderROff[0], shoulderROff[1], shoulderROff[2]);
   torso.add(shoulderR);
   attachPart(shoulderR, 6, Math.PI, 0, 0);
 
   const elbowR = new THREE.Group();
-  elbowR.position.set(upperArmLen, 0, 0);
+  elbowR.position.set(elbowROff[0], elbowROff[1], elbowROff[2]);
   shoulderR.add(elbowR);
   attachPart(elbowR, 14, Math.PI, 0, 0);
 
   const wristR = new THREE.Group();
   wristR.rotation.order = 'XZY';
-  wristR.position.set(forearmLen, 0, 0);
+  wristR.position.set(wristROff[0], wristROff[1], wristROff[2]);
   elbowR.add(wristR);
   const handMorphR = attachAnimatedHand(wristR, 12, 'R');
 
@@ -1488,15 +1589,15 @@ export function buildFighterRig(
     }
   }
 
-  // LEFT LEG (LegA, ch29..35): attached at true Pelvis hip socket (hipDrop, 0, -hipHalfW)
+  // LEFT LEG (LegB, ch36..42): exact V60 ROM 0[R13][9..11] joint offsets (hip=0.190, knee=0.390, ankle=0.440)
   const hipL = new THREE.Group();
   hipL.rotation.order = 'XZY';
-  hipL.position.set(hipDrop, 0, -hipHalfW);
+  hipL.position.set(hipLOff[0], hipLOff[1], hipLOff[2]);
   pelvis.add(hipL);
   attachPart(hipL, 10, Math.PI, 0, 0);
 
   const kneeL = new THREE.Group();
-  kneeL.position.set(thighLen, 0, 0);
+  kneeL.position.set(kneeLOff[0], kneeLOff[1], kneeLOff[2]);
   hipL.add(kneeL);
   attachPart(kneeL, 4, Math.PI, 0, 0);
 
@@ -1504,25 +1605,25 @@ export function buildFighterRig(
   // We apply ankle.quaternion = inv(q_knee_in_motionRoot) * q_foot_motionRoot, with Foot mesh at Rz(PI).
   const ankleL = new THREE.Group();
   ankleL.rotation.order = 'XZY';
-  ankleL.position.set(shinLen, 0, 0);
+  ankleL.position.set(ankleLOff[0], ankleLOff[1], ankleLOff[2]);
   kneeL.add(ankleL);
   attachPart(ankleL, 1, 0, 0, footMeshRotZ);
 
-  // RIGHT LEG (LegA, ch29..35): attached at true Pelvis hip socket (hipDrop, 0, +hipHalfW)
+  // RIGHT LEG (LegA, ch29..35): exact V60 ROM 0[R13][12..14] joint offsets (hip=0.190, knee=0.390, ankle=0.440)
   const hipR = new THREE.Group();
   hipR.rotation.order = 'XZY';
-  hipR.position.set(hipDrop, 0, +hipHalfW);
+  hipR.position.set(hipROff[0], hipROff[1], hipROff[2]);
   pelvis.add(hipR);
   attachPart(hipR, 9, Math.PI, 0, 0);
 
   const kneeR = new THREE.Group();
-  kneeR.position.set(thighLen, 0, 0);
+  kneeR.position.set(kneeROff[0], kneeROff[1], kneeROff[2]);
   hipR.add(kneeR);
   attachPart(kneeR, 3, Math.PI, 0, 0);
 
   const ankleR = new THREE.Group();
   ankleR.rotation.order = 'XZY';
-  ankleR.position.set(shinLen, 0, 0);
+  ankleR.position.set(ankleROff[0], ankleROff[1], ankleROff[2]);
   kneeR.add(ankleR);
   attachPart(ankleR, 0, 0, 0, footMeshRotZ);
 
@@ -1563,6 +1664,7 @@ export function buildFighterRig(
     handMorphR,
     faceRig,
     basePelvisY,
+    useRomSkeleton,
     footSoleDepth,
     blendChannels: new Float32Array(VF1_MOTION_CHANNELS),
     blendQuats: Array.from({ length: 12 }, () => new THREE.Quaternion()),
@@ -2043,8 +2145,8 @@ export function applyRomChannelsToRig(
     b.set(ch);
   }
 
-  // Scale ROM reference hip height (1.00m) proportionally to this fighter's exact ROM leg length
-  const heightScale = rig.basePelvisY / 1.15;
+  // With 1:1 NEC V60 ROM 0[R13] skeleton offsets, ROM rootY (ch[1]) is already in true Model 1 meters (1.0x)!
+  const heightScale = rig.useRomSkeleton ? 1.0 : rig.basePelvisY / 1.15;
   const rxPos = applyRootXZ ? b[0] : 0;
   const ryPos = applyRootY
     ? allowNegY

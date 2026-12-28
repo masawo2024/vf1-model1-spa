@@ -1595,13 +1595,28 @@ input[type='range'] {
 }
 
 .vf-match-end-actions {
-  margin-top: 14px;
+  position: absolute;
+  top: 59%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 44;
   pointer-events: auto;
   display: none;
   align-items: center;
   justify-content: center;
   gap: 12px;
   flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(5, 9, 20, 0.82);
+  border: 1px solid rgba(250, 204, 21, 0.48);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.68);
+  touch-action: manipulation;
+  max-width: calc(100% - 24px);
+}
+
+.viewport-wrap.portrait-43 .vf-match-end-actions {
+  top: calc(52px + 54vw);
 }
 
 .vf-match-end-actions.visible {
