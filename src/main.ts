@@ -710,7 +710,7 @@ class Vf1ViewerApp {
           <div id="top-chrome-bar" class="top-chrome-bar">
             <div class="top-chrome-left">
               <div class="hud-top-right">
-                <div class="hud-build-ts" id="hud-build-ts">v135 · ${__VF1_BUILD_TIME__}</div>
+                <div class="hud-build-ts" id="hud-build-ts">v136 · ${__VF1_BUILD_TIME__}</div>
                 <div class="hud-stat-row">
                   <span class="hud-fps" id="hud-fps">-- FPS</span>
                   <span id="hud-framems">-- ms</span>

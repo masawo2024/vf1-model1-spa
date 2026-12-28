@@ -981,7 +981,8 @@ export class Vf1CombatEngine {
       const winnerBusy =
         this.roundEndCause === 'ko' &&
         this.roundWinnerSlot !== -1 &&
-        ((this.roundWinnerSlot === 0 ? this.p1 : this.p2).state === 'attack' ||
+        (this.activeThrow !== null ||
+          (this.roundWinnerSlot === 0 ? this.p1 : this.p2).state === 'attack' ||
           (this.roundWinnerSlot === 0 ? this.p1 : this.p2).state === 'jump');
       const replayCutFrame = winnerBusy ? 128 : 90;
       if (
@@ -3829,6 +3830,10 @@ export class Vf1CombatEngine {
           isKick: false,
           defenderIsDural: def.fighterId.startsWith('dural'),
         });
+        // Exact V60 0xFEC7F7 (set1 #1B, -80[R25]) + 0xFCE259: trigger K.O. & Announcer "K.O.!" IMMEDIATELY on impact frame!
+        if (def.hp <= 0 && this.phase === 'fighting') {
+          this.triggerKo(att, def, true);
+        }
       } else {
         const [endDefX, endDefZ] = hasLiveClips ? [liveDx, liveDz] : bakeWorld(t.defEnd[0], t.defEnd[1]);
         const [endAtkX, endAtkZ] = hasLiveClips ? [liveAx, liveAz] : bakeWorld(t.atkEnd[0], t.atkEnd[1]);
@@ -3838,6 +3843,10 @@ export class Vf1CombatEngine {
           def.hp = Math.max(0, def.hp - slamDmg);
           this.cameraShake = 0.14;
           this.sfxQueue.push({ kind: 'throwSlam', fighterId: def.fighterId });
+          // Exact V60 0xFEC7F7 (set1 #1B, -80[R25]) + 0xFCE259: trigger K.O. & Announcer "K.O.!" IMMEDIATELY on slam frame!
+          if (def.hp <= 0 && this.phase === 'fighting') {
+            this.triggerKo(att, def, true);
+          }
         } else if (!defOffRing) {
           // Victim slammed on ring even though attacker flew off the edge (e.g. Neckbreaker Drop edge self-ringout!)
           def.hp = Math.max(0, def.hp - slamDmg);
@@ -3856,6 +3865,9 @@ export class Vf1CombatEngine {
         def.hp = Math.max(0, def.hp - punchDmg);
         this.cameraShake = 0.12;
         this.sfxQueue.push({ kind: 'hitHeavy', damage: punchDmg, isKick: false, defenderIsDural: def.fighterId.startsWith('dural') });
+        if (def.hp <= 0 && this.phase === 'fighting') {
+          this.triggerKo(att, def, true);
+        }
       }
     }
 
@@ -3901,11 +3913,11 @@ export class Vf1CombatEngine {
     def.throwAttackerId = undefined;
     def.activeThrowSlot = undefined;
 
-    // Check Ring Out FIRST if either attacker or defender went past the ring edge!
-    // (Handles Neckbreaker Drop where attacker crosses FIRST at z=+2.91m while defender is at +1.92m!)
+    // Check Ring Out FIRST if still fighting and either attacker or defender went past the ring edge!
+    // (If KO already triggered on the ring at slam60, do NOT overwrite K.O. or double-increment wins!)
     const attOutFinal = isOutside(att.x, att.z);
     const defOutFinal = isOutside(def.x, def.z);
-    if (attOutFinal || defOutFinal) {
+    if (this.phase === 'fighting' && (attOutFinal || defOutFinal)) {
       let loser: FighterState;
       let winner: FighterState;
       if (attOutFinal && !defOutFinal) {
@@ -3979,13 +3991,18 @@ export class Vf1CombatEngine {
     att.state = t.atkEndsGrounded ? 'getup' : 'idle';
     att.stateFrame = 0;
 
-    // Check KO first (no hitstop freeze!) — atomic B1#116 flat-supine handoff (stateFrame=0, postThrowDown=true)
-    // Pass fromThrow=true so KO plays ONLY Announcer "K.O.!" (zero phantom strike impact #30 after throw slam!)
+    // Check KO — atomic B1#116 handoff (triggerKo already fired at exact V60 slam60 frame!)
     if (def.hp <= 0) {
       def.state = 'ko';
       def.stateFrame = 0;
-      def.postThrowDown = true;
-      this.triggerKo(att, def, true);
+      def.postThrowDown = !t.defEndsStanding;
+      if (defOutFinal) {
+        def.y = Math.max(0.02, earlyOffRingRelease ? Math.max(0.02, liveDy - 0.12) : 0.02);
+        def.vy = -1.2;
+      }
+      if (this.phase === 'fighting') {
+        this.triggerKo(att, def, true);
+      }
       return;
     }
 
