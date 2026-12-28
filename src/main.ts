@@ -58,7 +58,7 @@ import {
 } from './model1/charSelectDecoder';
 import * as THREE from 'three';
 
-type VPadWidgetId = 'stick' | 'g' | 'p' | 'k';
+type VPadWidgetId = 'stick' | 'g' | 'p' | 'k' | 'editBtn';
 
 interface VPadWidgetGeom {
   x: number;     // % from left (2..98)
@@ -68,7 +68,7 @@ interface VPadWidgetGeom {
 
 type VPadLayout = Record<VPadWidgetId, VPadWidgetGeom>;
 
-const VPAD_WIDGET_IDS: VPadWidgetId[] = ['stick', 'g', 'p', 'k'];
+const VPAD_WIDGET_IDS: VPadWidgetId[] = ['stick', 'g', 'p', 'k', 'editBtn'];
 const VPAD_LAYOUT_STORAGE_KEY = 'vf1_vpad_layout_v2';
 const VPAD_LAYOUT_PORTRAIT_KEY = 'vf1_vpad_layout_portrait_v2';
 const VPAD_LAYOUT_LANDSCAPE_KEY = 'vf1_vpad_layout_landscape_v2';
@@ -89,12 +89,14 @@ const DEFAULT_VPAD_LAYOUT_PORTRAIT: VPadLayout = {
   g: { x: 71, y: 15, scale: 1.0 },
   p: { x: 81, y: 21, scale: 1.0 },
   k: { x: 91, y: 17, scale: 1.0 },
+  editBtn: { x: 50, y: 4, scale: 1.0 },
 };
 const DEFAULT_VPAD_LAYOUT_LANDSCAPE: VPadLayout = {
   stick: { x: 10, y: 28, scale: 0.9 },
   g: { x: 85, y: 18, scale: 0.9 },
   p: { x: 90, y: 38, scale: 0.9 },
   k: { x: 95, y: 22, scale: 0.9 },
+  editBtn: { x: 92, y: 4, scale: 1.0 },
 };
 
 function cloneDefaultVPadLayout(orient: 'portrait' | 'landscape' = 'portrait'): VPadLayout {
@@ -104,6 +106,7 @@ function cloneDefaultVPadLayout(orient: 'portrait' | 'landscape' = 'portrait'): 
     g: { ...src.g },
     p: { ...src.p },
     k: { ...src.k },
+    editBtn: { ...src.editBtn },
   };
 }
 
@@ -393,6 +396,7 @@ class Vf1ViewerApp {
                 <button type="button" class="btn btn-sm secondary" data-vpad-select="g">G</button>
                 <button type="button" class="btn btn-sm secondary" data-vpad-select="p">P</button>
                 <button type="button" class="btn btn-sm secondary" data-vpad-select="k">K</button>
+                <button type="button" class="btn btn-sm secondary" data-vpad-select="editBtn">⚙配置</button>
               </div>
               <div class="vpad-fine-grid">
                 <span class="vf-lbl">横位置 (X)</span>
@@ -710,7 +714,7 @@ class Vf1ViewerApp {
           <div id="top-chrome-bar" class="top-chrome-bar">
             <div class="top-chrome-left">
               <div class="hud-top-right">
-                <div class="hud-build-ts" id="hud-build-ts">v136 · ${__VF1_BUILD_TIME__}</div>
+                <div class="hud-build-ts" id="hud-build-ts">v137 · ${__VF1_BUILD_TIME__}</div>
                 <div class="hud-stat-row">
                   <span class="hud-fps" id="hud-fps">-- FPS</span>
                   <span id="hud-framems">-- ms</span>
@@ -861,6 +865,7 @@ class Vf1ViewerApp {
                   <button type="button" class="btn btn-sm secondary" data-vpad-select="g">G</button>
                   <button type="button" class="btn btn-sm secondary" data-vpad-select="p">P</button>
                   <button type="button" class="btn btn-sm secondary" data-vpad-select="k">K</button>
+                  <button type="button" class="btn btn-sm secondary" data-vpad-select="editBtn">⚙配置</button>
                   <button type="button" id="btn-et-reset" class="btn btn-sm secondary">↺ 初期化</button>
                   <button type="button" id="btn-et-done" class="btn btn-sm">✓ 完了</button>
                 </div>
@@ -3841,6 +3846,7 @@ class Vf1ViewerApp {
   // =========================================================
   private getVPadWidgetElement(id: VPadWidgetId): HTMLElement {
     if (id === 'stick') return this.el('vpad-stick-zone');
+    if (id === 'editBtn') return this.el('btn-vpad-quick-edit');
     return this.el(`vpad-btn-${id}`);
   }
 
@@ -3952,8 +3958,15 @@ class Vf1ViewerApp {
   }
 
   private bindVPadLayoutEditor(): void {
+    let suppressQuickEditClick = false;
     this.el('btn-vpad-edit').addEventListener('click', () => this.setVPadEditMode(!this.vpadEditMode));
-    this.el('btn-vpad-quick-edit').addEventListener('click', () => this.setVPadEditMode(!this.vpadEditMode));
+    this.el('btn-vpad-quick-edit').addEventListener('click', () => {
+      if (suppressQuickEditClick) {
+        suppressQuickEditClick = false;
+        return;
+      }
+      this.setVPadEditMode(!this.vpadEditMode);
+    });
     this.el('btn-et-done').addEventListener('click', () => this.setVPadEditMode(false));
 
     // 2-step confirmation on Reset so rapid tapping near SIZE + can NEVER accidentally wipe all positions!
@@ -4041,6 +4054,7 @@ class Vf1ViewerApp {
       startRadius: number;
       dirX: number;
       dirY: number;
+      moved: boolean;
     } = null;
 
     for (const target of VPAD_WIDGET_IDS) {
@@ -4049,7 +4063,10 @@ class Vf1ViewerApp {
         'pointerdown',
         (e) => {
           if (!this.vpadEditMode) return;
-          e.preventDefault();
+          // Allow short tap on editBtn to still fire click (to exit edit mode) while CSS touch-action:none handles drag
+          if (target !== 'editBtn') {
+            e.preventDefault();
+          }
           e.stopPropagation();
           this.selectVPadEditTarget(target);
           try {
@@ -4058,7 +4075,7 @@ class Vf1ViewerApp {
             // ignore if synthetic/unsupported
           }
 
-          const isResize = !!(e.target as HTMLElement)?.closest('[data-vpad-resize]');
+          const isResize = target !== 'editBtn' && !!(e.target as HTMLElement)?.closest('[data-vpad-resize]');
           const rect = widgetEl.getBoundingClientRect();
           const cx = rect.left + rect.width * 0.5;
           const cy = rect.top + rect.height * 0.5;
@@ -4082,6 +4099,7 @@ class Vf1ViewerApp {
             startRadius: r0,
             dirX: len > 1 ? vx / len : Math.SQRT1_2,
             dirY: len > 1 ? vy / len : Math.SQRT1_2,
+            moved: false,
           };
         },
         { passive: false }
@@ -4092,6 +4110,16 @@ class Vf1ViewerApp {
       'pointermove',
       (e) => {
         if (!dragMode || dragMode.pointerId !== e.pointerId) return;
+        const distMoved = Math.hypot(e.clientX - dragMode.startClientX, e.clientY - dragMode.startClientY);
+        if (dragMode.target === 'editBtn' && !dragMode.moved && distMoved < 6) {
+          return;
+        }
+        if (distMoved >= 6) {
+          dragMode.moved = true;
+          if (dragMode.target === 'editBtn') {
+            suppressQuickEditClick = true;
+          }
+        }
         const padRect = vpadRoot.getBoundingClientRect();
         const padW = Math.max(1, padRect.width);
         const padH = Math.max(1, padRect.height);
@@ -4122,8 +4150,15 @@ class Vf1ViewerApp {
 
     const endDrag = (e: PointerEvent) => {
       if (!dragMode || dragMode.pointerId !== e.pointerId) return;
+      const wasEditDrag = dragMode.target === 'editBtn' && dragMode.moved;
       dragMode = null;
       this.saveVPadLayout();
+      if (wasEditDrag) {
+        // Guard against any trailing click event immediately following pointerup after dragging editBtn
+        window.setTimeout(() => {
+          suppressQuickEditClick = false;
+        }, 120);
+      }
     };
     window.addEventListener('pointerup', endDrag);
     window.addEventListener('pointercancel', endDrag);
