@@ -66,6 +66,8 @@ export interface CombatSfxEvent {
   defenderIsDural?: boolean;
   hitSfxIdx?: number;
   winnerSlot?: 0 | 1;
+  /** True during Instant Replay playback of a KO impact so Announcer "K.O.!"/"EXCELLENT!" are NOT repeated! */
+  suppressAnnouncer?: boolean;
   /** True when KO came from a throw slam (plays ONLY Announcer K.O., zero extra strike impact!) */
   fromThrow?: boolean;
   roundNumber?: number;
@@ -1187,11 +1189,15 @@ export class Vf1CombatEngine {
         }
       }
 
-      // Hold long enough after Victory Pose starts so V60 f30 (60f) voice + mouth + "YOU WIN!" finish cleanly!
+      // Exact V60 0xFE268C (90f@30Hz = 3.0s) / BGM #07 (3.42s) pacing:
+      // Victory voice fires at stateFrame=60 (1.0s) and finishes by ~2.2-2.5s;
+      // advance promptly without dead silence (138f = 2.30s on Round 1 win, 168f = 2.80s on Stage Clear win -> +0.60s in main.ts = 3.40s!)
+      const isDecidingRound = this.p1.wins >= ROUNDS_TO_WIN || this.p2.wins >= ROUNDS_TO_WIN;
+      const victoryHoldFrames = isDecidingRound ? 168 : 138;
       const victoryDone =
         rw !== null && rw.state === 'victory'
-          ? rw.stateFrame >= 156
-          : this.phaseFrame >= 246;
+          ? rw.stateFrame >= victoryHoldFrames
+          : this.phaseFrame >= victoryHoldFrames + 60;
       if (allowVictoryNow && victoryDone) {
         if (this.p1.wins >= ROUNDS_TO_WIN || this.p2.wins >= ROUNDS_TO_WIN) {
           this.phase = 'match_end';
@@ -5329,19 +5335,30 @@ export class Vf1CombatEngine {
 
   private recordReplayFrame(): void {
     if (!this.replayEnabled || this.autoTestLongDown) return;
-    // Snapshot all combat SFX emitted during this simulation tick so Instant Replay plays full audio!
+    // Snapshot ONLY combat SFX for Instant Replay (V60 bit #1D of 501272):
+    // Original 1993 VF1 Replay NEVER repeats Announcer "K.O.!", "EXCELLENT!", "RING OUT!", or "TIME OVER!" voices!
+    // Keep only the finishing strike impact (#30 via suppressAnnouncer: true) + combat hits/whooshes/fighter kiai/mat thuds.
     const tickSfx: CombatSfxEvent[] = [];
     for (let i = this.frameSfxStartIdx; i < this.sfxQueue.length; i++) {
       const ev = this.sfxQueue[i];
       if (
-        ev.kind !== 'roundStart' &&
-        ev.kind !== 'roundReady' &&
-        ev.kind !== 'roundGo' &&
-        ev.kind !== 'victory' &&
-        ev.kind !== 'stageClearFanfare'
+        ev.kind === 'roundStart' ||
+        ev.kind === 'roundReady' ||
+        ev.kind === 'roundGo' ||
+        ev.kind === 'victory' ||
+        ev.kind === 'stageClearFanfare' ||
+        ev.kind === 'ringOut' ||
+        ev.kind === 'timeOver'
       ) {
-        tickSfx.push({ ...ev });
+        continue;
       }
+      if (ev.kind === 'ko') {
+        if (!ev.fromThrow) {
+          tickSfx.push({ ...ev, isExcellent: false, suppressAnnouncer: true });
+        }
+        continue;
+      }
+      tickSfx.push({ ...ev });
     }
     this.replayRing.push({
       p1: this.snapFighterForReplay(this.p1),

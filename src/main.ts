@@ -260,7 +260,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v152 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v153 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1982,7 +1982,8 @@ class Vf1ViewerApp {
           this.arcadeStageIdx < ARCADE_STAGE_LADDER.length - 1
         ) {
           this.arcadeAdvanceTimer++;
-          if (this.arcadeAdvanceTimer >= 200) {
+          // Advance promptly right as the 3.42s BGM #07 Victory Fanfare finishes (2.80s round_end + 0.65s = 3.45s!)
+          if (this.arcadeAdvanceTimer >= 39) {
             this.arcadeAdvanceTimer = 0;
             this.startArcadeStage(this.arcadeStageIdx + 1);
           }
@@ -1993,7 +1994,7 @@ class Vf1ViewerApp {
 
       if (this.spectateMode && this.combat.phase === 'match_end') {
         this.spectateNextTimer++;
-        if (this.spectateNextTimer >= 210) {
+        if (this.spectateNextTimer >= 48) {
           this.spectateNextTimer = 0;
           this.startRandomSpectateBout();
         }
@@ -2002,7 +2003,13 @@ class Vf1ViewerApp {
       }
 
       const rigs = this.viewer.getRigs();
-      const p1FacingRight = this.combat.p2.x >= this.combat.p1.x;
+      // Compute left/right facing strictly in CAMERA SCREEN SPACE (right vector = (+cos(camYaw), -sin(camYaw)))
+      // so controls NEVER invert when fighters circle around the 3D ring!
+      const camYaw = this.viewer.getPlayCameraYaw();
+      const screenDx =
+        (this.combat.p2.x - this.combat.p1.x) * Math.cos(camYaw) -
+        (this.combat.p2.z - this.combat.p1.z) * Math.sin(camYaw);
+      const p1FacingRight = screenDx >= 0;
       const isFighting = this.combat.phase === 'fighting';
       const autoIn = isFighting ? this.moveTester.produceAutoInput(this.combat) : null;
       const cpuP1In =
@@ -3790,14 +3797,16 @@ class Vf1ViewerApp {
         }
         break;
       case 'ko':
-        // Strike KO plays heavy impact (#30) + Announcer "K.O.!" (#165);
-        // Throw KO already played throwSlam -> play ONLY Announcer "K.O.!" (#165) with ZERO phantom strike hit!
+        // Strike KO plays heavy impact (#30) + Announcer "K.O.!" (#165) (ONLY on live KO, NEVER during Instant Replay!);
+        // Throw KO already played throwSlam -> play ONLY Announcer "K.O.!" (#165) on live KO!
         if (!ev.fromThrow) {
           triggerChip1(30, RATE_REG3_00, 1.0, 0);
         }
-        triggerChip1(165, RATE_REG3_00, 0.96, 0);
-        if (ev.isExcellent) {
-          window.setTimeout(() => triggerChip1(181, RATE_REG3_F6, 0.95, 0), 750);
+        if (!ev.suppressAnnouncer) {
+          triggerChip1(165, RATE_REG3_00, 0.96, 0);
+          if (ev.isExcellent) {
+            window.setTimeout(() => triggerChip1(181, RATE_REG3_F6, 0.95, 0), 750);
+          }
         }
         break;
       case 'ringOut':

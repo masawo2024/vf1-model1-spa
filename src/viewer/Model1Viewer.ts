@@ -166,6 +166,8 @@ export class Model1Viewer {
   private camSmoothedDist = 5.7725;
   private camCurrentYaw = 0;
   private camCurrentHeight = 1.333;
+  // Exact V60 0xFF2082..0xFF22B9 yaw-freeze cooldown (FF[R25] = 15f@30Hz = 0.50s) during jumps/throws/close swaps!
+  private camYawLockSec = 0;
   private stageVerticalOffsetPct = 0;
   private currentStageThemeId: ArcadeStageThemeId = 'akira';
   private charSelectMode = false;
@@ -403,6 +405,10 @@ export class Model1Viewer {
 
   public onCombatStep(cb: (() => PlayCameraFrame | null) | null): void {
     this.combatStepCallback = cb;
+  }
+
+  public getPlayCameraYaw(): number {
+    return this.camCurrentYaw;
   }
 
   public getRigs(): { p1: FighterRig | null; p2: FighterRig | null } {
@@ -1310,10 +1316,12 @@ export class Model1Viewer {
     const dz = p2z - p1z;
     const dist = Math.hypot(dx, dz);
 
-    // Exact V60 0xFF205F..0xFF213B polar broadcast yaw:
-    // - NEVER flip based on fixed +Z world axis (which caused 180° teleports & straight-line lerp zoom-ins through fighters!).
-    // - Hold camera yaw steady when dist <= 1.00m (V60 0xFF205F: cmpf.s #1.0, R0; ble) OR during throws (0xFF206A: test1 #1B).
-    // - Always pick the perpendicular hemisphere within ±90° of current camera yaw (V60 0xFF212C..0xFF213B)!
+    // Exact V60 0xFF205F..0xFF22BD polar broadcast yaw:
+    // - Hold camera yaw completely steady during jumps/airborne crossovers (V60 0xFF2082: test1 #3, -36[R18/19]),
+    //   throws (0xFF206A: test1 #1B, -80[R18/19]), and close clinch dist <= 1.00m (0xFF205F: cmpf.s #1.0, R0; ble),
+    //   with V60's 15f@30Hz (0.50s) cooldown (0xFF22A4: mov.b #F, FF[R25]) so the camera NEVER swings into a
+    //   rear-view angle while fighters swap left/right sides!
+    // - Always pick the perpendicular broadside hemisphere within ±90° of current camera yaw (V60 0xFF212C..0xFF213B).
     const wrapAngle = (a: number): number => {
       let r = a;
       while (r > Math.PI) r -= Math.PI * 2;
@@ -1325,6 +1333,13 @@ export class Model1Viewer {
       p1.state === 'thrown' ||
       p2.state === 'throw_exec' ||
       p2.state === 'thrown';
+    const eitherAirborne =
+      p1.y > 0.08 ||
+      p2.y > 0.08 ||
+      p1.state === 'jump' ||
+      p2.state === 'jump' ||
+      p1.state === 'juggle' ||
+      p2.state === 'juggle';
     let targetYaw = this.camCurrentYaw;
     if (snapTracker) {
       let perpX0 = 0;
@@ -1339,7 +1354,17 @@ export class Model1Viewer {
       }
       targetYaw = Math.atan2(perpX0, perpZ0);
       this.camCurrentYaw = targetYaw;
-    } else if (dist > 1.0 && !inThrow) {
+      this.camYawLockSec = 0;
+    } else if (inThrow || eitherAirborne) {
+      // Exact V60 0xFF22A4: freeze camera yaw and arm 15f@30Hz (0.50s) cooldown across jump-overs & throws!
+      this.camYawLockSec = 0.5;
+    } else if (dist <= 1.0) {
+      // Exact V60 0xFF205F..0xFF22B9: hold yaw steady at close range <= 1.00m
+      if (this.camYawLockSec > 0) this.camYawLockSec = Math.max(0, this.camYawLockSec - dtSec);
+    } else if (this.camYawLockSec > 0) {
+      // Exact V60 0xFF20AB..0xFF20B6: finish 0.50s cooldown after landing from crossover before rotating yaw
+      this.camYawLockSec = Math.max(0, this.camYawLockSec - dtSec);
+    } else {
       let candYaw = Math.atan2(-dz, dx);
       if (Math.abs(wrapAngle(candYaw - this.camCurrentYaw)) > Math.PI * 0.5) {
         candYaw = wrapAngle(candYaw + Math.PI);
@@ -1575,12 +1600,13 @@ export class Model1Viewer {
       }
     } else if (usePolarCombatOrbit) {
       // Polar orbit interpolation around camCurrentLook: mathematically locks horizontal radius === camDist (>= 5.77m)
-      // EVERY frame so the camera can NEVER cut a chord through the fighters or suddenly zoom into their faces!
-      const lookRate = 1 - Math.exp(-7.5 * dtSec);
+      // EVERY frame so the camera can NEVER cut a chord through the fighters, while tracking broadside yaw tightly
+      // (V60 0xFF21E0) so fighters NEVER end up in an awkward rear-view angle!
+      const lookRate = 1 - Math.exp(-8.5 * dtSec);
       this.camCurrentLook.lerp(this.camDesiredLook, lookRate);
       const yawDiff = wrapAngle(targetYaw - this.camCurrentYaw);
-      const maxYawStep = 3.0 * dtSec;
-      const yawStep = yawDiff * (1 - Math.exp(-5.0 * dtSec));
+      const maxYawStep = 6.0 * dtSec;
+      const yawStep = yawDiff * (1 - Math.exp(-10.0 * dtSec));
       this.camCurrentYaw = wrapAngle(
         this.camCurrentYaw + Math.max(-maxYawStep, Math.min(maxYawStep, yawStep))
       );
