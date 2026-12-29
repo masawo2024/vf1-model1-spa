@@ -2815,14 +2815,14 @@ export class Vf1CombatEngine {
    */
   private static readonly V60_MOVE_VOICE_ROW: Record<string, Partial<Record<MoveId, number>>> = {
     akira:  { bp: 4, dfP: 1, dashP: 1, throw: 0, throwB: 0, throwBF: 0, pounce: 1 },
-    pai:    { pppk: 4, throw: 0, throwF: 0, throwB: 0, throwBF: 0, pounce: 1 },
-    lau:    { pppk: 4, throw: 0, throwB: 0, throwBF: 0, pounce: 1 },
-    wolf:   { bp: 4, throw: 2, throwF: 0, throwB: 2, throwBF: 0, pounce: 1 },
-    jeffry: { throwF: 0, throwB: 0, throwBF: 0, pounce: 4 },
+    pai:    { pppk: 4, pppkLow: 4, throw: 0, throwF: 0, throwB: 0, throwBF: 0, pounce: 1 },
+    lau:    { pppk: 4, pppkLow: 4, throw: 0, throwB: 0, throwBF: 0, pounce: 1 },
+    wolf:   { bp: 4, dashP: 1, throw: 2, throwF: 0, throwB: 2, throwBF: 0, pounce: 1 },
+    jeffry: { throw: 2, throwF: 0, throwB: 0, throwBF: 0, pounce: 4 },
     kage:   { throw: 0, throwF: 0, throwB: 2, throwBF: 0, pounce: 4 },
-    sarah:  { p1: 1, dashP: 1, throw: 0, throwF: 0, pounce: 1 },
+    sarah:  { throw: 0, throwF: 0, pounce: 1 },
     jacky:  { throw: 0, throwF: 0, pounce: 1 },
-    dural:  {}, // Silent in VF1 ROM (all columns --- in 0x1a6f3)
+    dural:  {}, // Silent in VF1 ROM (all columns 0x0 in 0xFDA6D7)
   };
 
   private static readonly V60_MOVE_HIT_SFX_IDX: Record<string, Partial<Record<MoveId, number>>> = {
@@ -2837,9 +2837,14 @@ export class Vf1CombatEngine {
     dural:  { dfP: 1, sigPK: 2, somersault: 9, jk: 5 },
   };
 
-  private getV60MoveVoiceRow(fighterId: string, moveId: MoveId): number | undefined {
+  private getV60MoveVoiceRow(fighterId: string, moveId: MoveId, isHighPounce = false): number | undefined {
     const base = fighterId.replace(/-2p$/, '');
     const key = base.startsWith('akira') ? 'akira' : base;
+    // Exact V60 ROM high-leap pounce (278[R17]): Jeffry B2#85 (vid=327) & Kage B2#197 (vid=439) emit 0xF7 row 1
+    // (whereas their short pounces B2#504 vid=746 & B2#508 vid=750 emit 0xF7 row 4!)
+    if (moveId === 'pounce' && isHighPounce && (key === 'jeffry' || key === 'kage')) {
+      return 1;
+    }
     return Vf1CombatEngine.V60_MOVE_VOICE_ROW[key]?.[moveId];
   }
 
@@ -2862,7 +2867,7 @@ export class Vf1CombatEngine {
       if (f.moveFrame < whooshFrame) return;
     }
     f.moveWhooshPlayed = true;
-    const voiceRow = this.getV60MoveVoiceRow(f.fighterId, f.moveId);
+    const voiceRow = this.getV60MoveVoiceRow(f.fighterId, f.moveId, f.pounceIsHigh);
     this.sfxQueue.push({
       kind: 'whoosh',
       whooshTier: this.getMoveWhooshTier(f.moveId),

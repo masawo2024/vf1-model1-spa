@@ -259,7 +259,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v143 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v144 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -3573,7 +3573,7 @@ class Vf1ViewerApp {
 
     // 100% NEC V60 Hardware-Exact Per-Fighter Voice Matrix via 0xFDA6D7 row pointer table (rows 0..6):
     //   Row 0 (0xfda6f3): Throw / Grab kiai
-    //   Row 1 (0xfda723): Special Strike / Pounce kiai (Akira Mouko/Rimon/Pounce #214, Sarah P1/Pounce #233...)
+    //   Row 1 (0xfda723): Special Strike / Pounce kiai (Akira Mouko/Rimon/Pounce #214, Wolf Shoulder/Pounce #207, Sarah/Jacky Pounce #233/#218...)
     //   Row 2 (0xfda753): Heavy Throw kiai (Wolf #208, Kage Tenfoot #255...)
     //   Row 3 (0xfda7e3): Victory B voice (Akira #212...)
     //   Row 4 (0xfda783): Power Finisher kiai (Akira Tetsuzanko #215, Pai/Lau PPPK #231/#224, Wolf Lariat #211...)
@@ -3683,7 +3683,7 @@ class Vf1ViewerApp {
         triggerChip1(8, RATE_REG3_00, 0.88, 0);
         break;
       case 'throw':
-        // Exact V60 0xF7 throw kiai row (e.g. Akira/Pai/Lau/Sarah/Jacky row 0, Wolf row 2, Jeffry normal silent!)
+        // Exact V60 0xF7 throw kiai row (Akira/Pai/Lau/Sarah/Jacky/Kage row 0, Wolf/Jeffry normal row 2!)
         if (ev.voiceRow !== undefined) {
           triggerV60VoiceRow(ev.fighterId, ev.voiceRow, 0.88);
         }
