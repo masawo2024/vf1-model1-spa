@@ -290,10 +290,18 @@ function setFaceActive(rig: V60FaceRigState, active: boolean): void {
   }
 }
 
-function applyAllFaceParts(rig: V60FaceRigState): void {
+function applyAllFaceParts(rig: V60FaceRigState, headPropDetached = false): void {
+  // Exact 1:1 port of NEC V60 0xFF070B..0xFF073F:
+  //   cmp.b #2, C[R13]        ; Kage (1P slot 2 / 2P slot 14)
+  //   mov.w #200, R9          ; R9 = 0x0200 -> ONLY bit 9 (part 0 = skull/hood) may vary;
+  //   ...                     ; parts 1..8 (eyes, brows, AND mouth part 8) are FORCED to variant 0
+  //                           ; while Kage's ninja mask is on, so his masked mouth NEVER opens!
+  const isKageMasked =
+    (rig.def.fighterId === 'kage' || rig.def.fighterId === 'kage-2p') && !headPropDetached;
   for (let p = 0; p < 9; p++) {
     if (!rig.def.parts[p]) continue;
-    showPartVariant(rig, p, rig.partFrameIdx[p]);
+    const variantIdx = isKageMasked && p >= 1 ? 0 : rig.partFrameIdx[p];
+    showPartVariant(rig, p, variantIdx);
   }
 }
 
@@ -411,5 +419,5 @@ export function stepV60FaceRig(
 
   // 3. Always render the 9-part ROM head (V60 0xFF06FF) so 1P/2P colors & Pai's hat stay 100% authentic!
   setFaceActive(rig, true);
-  applyAllFaceParts(rig);
+  applyAllFaceParts(rig, headPropDetached);
 }

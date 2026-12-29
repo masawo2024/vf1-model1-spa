@@ -747,6 +747,20 @@ export function resolveAttackRomClip(
   if (moveId === 'ppbpK') return getMotion(catalog, tbl.ppbpK ?? tbl.ppk);
   if (moveId === 'kk') return getMotion(catalog, tbl.kk);
   if (moveId === 'lowDown') return getMotion(catalog, tbl.lowDown ?? tbl.cp);
+  if (moveId === 'turnP') {
+    // Exact V60 0xFEA3D0 -> 0x5C[R17] Turn-Around Punch (when opponent is behind, bit #1E of 156D[R19])
+    const baseId = normalizeFighterBaseId(fighterId);
+    if (baseId === 'pai' || baseId === 'lau' || baseId === 'dural') return catalog.bank1.get(4);
+    if (baseId === 'kage') return catalog.bank2.get(36) ?? catalog.bank1.get(4);
+    return catalog.bank2.get(35) ?? catalog.bank1.get(4);
+  }
+  if (moveId === 'turnK') {
+    // Exact V60 0xFEA522 -> 0x60[R17] Turn-Around Spin Kick (振り向き回し蹴り when opponent is behind!)
+    const baseId = normalizeFighterBaseId(fighterId);
+    if (baseId === 'sarah' || baseId === 'jacky') return catalog.bank2.get(39) ?? catalog.bank1.get(5);
+    if (baseId === 'wolf' || baseId === 'jeffry') return catalog.bank2.get(522) ?? catalog.bank1.get(5);
+    return catalog.bank1.get(5);
+  }
   return undefined;
 }
 

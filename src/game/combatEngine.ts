@@ -1335,14 +1335,23 @@ export class Vf1CombatEngine {
   private static readonly V60_TRACK_CONE_RAD   = (0x2aa8 / 0x10000) * Math.PI * 2;       // ±60° cone (0x2AA8)
 
   private updateFacing(me: FighterState, opp: FighterState): void {
+    // Exact V60 0xFECE77..0xFED037: auto-facing runs in ALL grounded neutral/mobile/recovering states
+    // (including dash_fwd, backstep, hitstun, and final rising phase of getup after wake-up rolls!)
+    // so fighters never stay stuck facing parallel off-axis!
+    const getupDur = me.state === 'getup' ? V60_WAKEUP_DUR_60HZ[me.getupKind ?? 'normal'] : 0;
     const isNeutral =
       me.state === 'idle' ||
       me.state === 'walk_fwd' ||
       me.state === 'walk_back' ||
       me.state === 'crouch' ||
       me.state === 'guard_high' ||
-      me.state === 'guard_low';
-    const isTrackingAttack = me.state === 'attack' && me.moveFrame <= 10;
+      me.state === 'guard_low' ||
+      me.state === 'dash_fwd' ||
+      me.state === 'backstep' ||
+      me.state === 'hitstun' ||
+      (me.state === 'getup' && me.stateFrame >= Math.floor(getupDur * 0.55));
+    const isBackTurnMove = me.moveId === 'turnP' || me.moveId === 'turnK';
+    const isTrackingAttack = me.state === 'attack' && !isBackTurnMove && me.moveFrame <= 10;
     if (!isNeutral && !isTrackingAttack) return;
 
     const dx = opp.x - me.x;
@@ -1355,15 +1364,40 @@ export class Vf1CombatEngine {
     while (delta < -Math.PI) delta += Math.PI * 2;
 
     if (isTrackingAttack) {
-      // V60 fecfb0: outside ±60° (0x2AA8), skip turning entirely
+      // V60 fecfb0: outside ±60° (0x2AA8), skip turning entirely;
+      // V60 fecf1d/fecf57/fecf9f: square up cleanly on early windup (f1..4 @ ±5°/60Hz), then fine-track (±1°/60Hz)
       if (Math.abs(delta) > Vf1CombatEngine.V60_TRACK_CONE_RAD) return;
-      const maxStep = Vf1CombatEngine.V60_TURN_TRACK_60HZ;
+      const maxStep =
+        me.moveFrame <= 4
+          ? Vf1CombatEngine.V60_TURN_NORMAL_60HZ
+          : Vf1CombatEngine.V60_TURN_TRACK_60HZ;
       me.facingYaw += Math.abs(delta) > maxStep ? Math.sign(delta) * maxStep : delta;
     } else {
       // V60 fed020..fed037: clamp yaw step to ±0x071C (±10°/30Hz = ±5°/60Hz)
       const maxStep = Vf1CombatEngine.V60_TURN_NORMAL_60HZ;
       me.facingYaw += Math.abs(delta) > maxStep ? Math.sign(delta) * maxStep : delta;
     }
+  }
+
+  /**
+   * Exact V60 0xFF0360..0xFF0375 (`sub.h -1C[R19], R0; add.h #3FFC, R0; bp skip; set1 #1E, R10`):
+   * Returns true when opponent is behind me (|deltaYaw| > 90°, i.e. fwdDot < 0), triggering
+   * V60 0x5C[R17] Turn-Around Punch (`turnP`) or 0x60[R17] Turn-Around Spin Kick (`turnK`).
+   */
+  private isOpponentBehind(me: FighterState, opp: FighterState): boolean {
+    const dx = opp.x - me.x;
+    const dz = opp.z - me.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist <= 0.10) return false;
+    const fwdDot = (dx * Math.sin(me.facingYaw) + dz * Math.cos(me.facingYaw)) / dist;
+    return fwdDot < 0;
+  }
+
+  private flipFacingYaw180(f: FighterState): void {
+    let next = f.facingYaw + Math.PI;
+    while (next > Math.PI) next -= Math.PI * 2;
+    while (next < -Math.PI) next += Math.PI * 2;
+    f.facingYaw = next;
   }
 
   /**
@@ -2240,6 +2274,14 @@ export class Vf1CombatEngine {
       }
       if (f.moveFrame >= pounceEnd60) {
         const endedMove = f.moveId;
+        // Exact V60 b[5]=0x61 / 0xFE back-turn completion: flip facingYaw by 180° to match clip end orientation!
+        // (Sarah/Jacky turnK B2#39 already flipped on frame 0 because its clip starts at rYaw=172°->0°.)
+        if (
+          endedMove === 'turnP' ||
+          (endedMove === 'turnK' && fKey0 !== 'sarah' && fKey0 !== 'jacky')
+        ) {
+          this.flipFacingYaw180(f);
+        }
         // Authentic 1993 VF1 V60 script header bitflag (b[9] & 0x18 === 0x18 -> ends grounded -> transition to getup!)
         if (getV60RomMoveData(f.fighterId, endedMove)?.endsGrounded) {
           f.state = 'getup';
@@ -2466,6 +2508,11 @@ export class Vf1CombatEngine {
         }
         return;
       }
+      // Exact V60 0xFEA3D0 (`test1 #1E, 156D[R19]`): Opponent behind me -> Turn-Around Punch 0x5C[R17]!
+      if (!effInp.down && this.isOpponentBehind(f, opp)) {
+        this.startAttack(f, 'turnP');
+        return;
+      }
       if (dashAvail && fKey0 !== 'akira') {
         this.recentDashFwdFrames[sIdx] = 0;
         this.startAttack(f, 'dashP');
@@ -2502,6 +2549,11 @@ export class Vf1CombatEngine {
     }
 
     if (effInp.kPressed) {
+      // Exact V60 0xFEA522 (`test1 #1E, 156D[R19]`): Opponent behind me -> Turn-Around Spin Kick 0x60[R17] (振り向き回し蹴り)!
+      if (!effInp.up && !effInp.down && this.isOpponentBehind(f, opp)) {
+        this.startAttack(f, 'turnK');
+        return;
+      }
       if (dashAvail && fKey0 !== 'akira') {
         this.recentDashFwdFrames[sIdx] = 0;
         this.startAttack(f, 'dashK');
@@ -2622,6 +2674,11 @@ export class Vf1CombatEngine {
 
   private stepFighterPhysicsOnly(f: FighterState): void {
     f.stateFrame++;
+    // Keep supine down-hit recoil advancing during round_end / KO so a down-attack KO settles flat onto B1#116
+    // instead of freezing permanently on B1#26 frame 27 with neck/head lifted off the mat!
+    if (f.downHitReactFrames > 0) {
+      f.downHitReactFrames--;
+    }
 
     // Keep winner's in-progress attack / dash / getup animating naturally during Ring Out & KO
     // instead of freezing mid-kick like a statue!
@@ -2645,6 +2702,14 @@ export class Vf1CombatEngine {
           ? 66
           : this.getPounceEndFrame60(f, timing.total60);
       if (f.moveFrame >= pounceEnd60) {
+        const endedMove = f.moveId;
+        const fKeyPhys = f.fighterId.replace(/-2p$/, '');
+        if (
+          endedMove === 'turnP' ||
+          (endedMove === 'turnK' && fKeyPhys !== 'sarah' && fKeyPhys !== 'jacky')
+        ) {
+          this.flipFacingYaw180(f);
+        }
         f.state = f.y > 0.01 ? 'jump' : 'idle';
         f.moveId = null;
         f.stateFrame = 0;
@@ -2662,13 +2727,23 @@ export class Vf1CombatEngine {
 
     if (f.state === 'ringout') {
       // Grounded Ring-Out uses authentic ROM B2#590 (fwd), B1#72 (back), B1#83 (downFwd), or B1#73 (downBack)
-      // with applyRootXZ=true so the ROM animation itself tips/steps completely past the ±4.00m pedestal onto -0.50m!
-      if (
-        f.ringoutKind === 'fwd' ||
-        f.ringoutKind === 'back' ||
-        f.ringoutKind === 'downFwd' ||
-        f.ringoutKind === 'downBack'
-      ) {
+      // with applyRootXZ=true!
+      // Exact V60 0xFED815..0xFED933 (171D/1721 = 1/15 @ 30Hz -> 30f @ 60Hz): downed overhang drops (B1#83/B1#73)
+      // apply smooth outward edge-clearance velocity over the first 30 frames so the full 1.75m supine body
+      // (head to ankles) lands completely outside the 50cm stone ring pedestal with ZERO wall clipping!
+      if (f.ringoutKind === 'downFwd' || f.ringoutKind === 'downBack') {
+        if (f.stateFrame <= 30) {
+          f.x += f.vx * DT;
+          f.z += f.vz * DT;
+        } else {
+          f.vx = 0;
+          f.vz = 0;
+        }
+        f.y = 0;
+        f.vy = 0;
+        return;
+      }
+      if (f.ringoutKind === 'fwd' || f.ringoutKind === 'back') {
         f.vx = 0;
         f.vz = 0;
         f.y = 0;
@@ -2682,18 +2757,18 @@ export class Vf1CombatEngine {
       f.y += f.vy * DT;
       f.z += f.vz * DT;
       // Clear the raised ring pedestal completely on ANY ring size (8m/12m/etc.)
-      // so the lying 1.7m body lands cleanly on the outer arena ground (V60 #BF000000 = -0.50m)!
-      const clearDist = this.ringHalfExtent + 0.95;
+      // so the lying 1.75m body lands cleanly on the outer arena ground (V60 #BF000000 = -0.50m) with ZERO clipping!
+      const clearDist = this.ringHalfExtent + 1.15;
       if (Math.abs(f.x) >= Math.abs(f.z)) {
         const sx = Math.sign(f.x) || 1;
         if (Math.abs(f.x) < clearDist && f.y < 0.05) {
-          f.x += sx * 4.2 * DT;
+          f.x += sx * 4.6 * DT;
           if (Math.abs(f.x) > clearDist) f.x = sx * clearDist;
         }
       } else {
         const sz = Math.sign(f.z) || 1;
         if (Math.abs(f.z) < clearDist && f.y < 0.05) {
-          f.z += sz * 4.2 * DT;
+          f.z += sz * 4.6 * DT;
           if (Math.abs(f.z) > clearDist) f.z = sz * clearDist;
         }
       }
@@ -3054,6 +3129,13 @@ export class Vf1CombatEngine {
     const opp = f.slot === 0 ? this.p2 : this.p1;
     f.p1IsFar = moveId === 'p1' && Math.hypot(opp.x - f.x, opp.z - f.z) > 1.50;
 
+    // Exact V60 B2#39 (vid=281, Sarah/Jacky 0x60[R17] turnK): b[8]=0x01, clip rYaw starts at +172.2° -> 0.0°,
+    // so flip facingYaw by 180° immediately on frame 0 so visual start matches current back-turned stance!
+    const fBaseStart = f.fighterId.replace(/-2p$/, '');
+    if (moveId === 'turnK' && (fBaseStart === 'sarah' || fBaseStart === 'jacky')) {
+      this.flipFacingYaw180(f);
+    }
+
     // V60 0xFED337 & 0xFEE098..0xFEE0BA: drive grounded attack displacement from exact ROM channels[0,2]!
     f.attackUseRomRoot = false;
     f.attackPrevRootX = 0;
@@ -3215,12 +3297,12 @@ export class Vf1CombatEngine {
     const dist = Math.hypot(dx, dz);
 
     // Exact V60 0xFFA12B..0xFFA147 (156[R25]): signed separation along fight-axis (-41[R25])!
-    // Prevents fast-lunging moves (e.g. Akira 鉄山靠 vid=246 +1.34m) from ever crossing past
-    // the opponent and inverting the push normal (nx, nz)!
+    // Only apply crossedOver push-normal fallback at actual close-body crossover (dist < 0.45m),
+    // NEVER when fighters are separated but turned off-axis (which previously shoved fighters sideways off-axis!).
     const faceX = Math.sin(this.p1.facingYaw);
     const faceZ = Math.cos(this.p1.facingYaw);
     const signedFwdSep = dx * faceX + dz * faceZ;
-    const crossedOver = signedFwdSep < 0.20;
+    const crossedOver = dist < 0.45 && signedFwdSep < 0.20;
     const nx = crossedOver ? faceX : dist > 0.001 ? dx / dist : faceX;
     const nz = crossedOver ? faceZ : dist > 0.001 ? dz / dist : faceZ;
 
@@ -3325,8 +3407,11 @@ export class Vf1CombatEngine {
       // - Clean hit (bit 1/2 -> 0xFFC071): 0.5x (#3F000000)
       // - Guard (bit #C -> 0xFFC052) or neutral/walk: 1.0x (#3F800000)
       const scale = this.tickContactKind === 'hit' ? 0.5 : 1.0;
-      // V60 0xFFA12B..0xFFC15C: signed fight-axis pelvis floor 0.20m (#3E4CCCCD) + 30-sphere penetration
-      overlap = Math.max(Math.max(0, 0.20 - signedFwdSep), maxPen * scale);
+      // V60 0xFFA12B..0xFFC15C: pelvis floor 0.20m (#3E4CCCCD) + 30-sphere penetration
+      // CRITICAL: Use scalar pelvis distance `dist` (NOT signedFwdSep!), because when a fighter's back is turned
+      // to the opponent (signedFwdSep < 0), `0.20 - signedFwdSep` would create a huge phantom overlap (> 1.0m)
+      // and teleport the opponent completely out of back-turn kick/punch range!
+      overlap = Math.max(Math.max(0, 0.20 - dist), maxPen * scale);
     } else {
       const minSep =
         p1Down || p2Down
@@ -3419,15 +3504,32 @@ export class Vf1CombatEngine {
             loser.vy = Math.min(loser.vy, 0.4);
           }
         } else if (isDowned) {
-          // V60 0xFED663 / 0xFED680: Dedicated supine overhang-drop Bank 1 clips!
-          // B1#83 (downFwd: rY 0.10->-0.41, rZ +0.76m) / B1#73 (downBack: rY 0.10->-0.39, rZ -0.76m)
+          // Exact V60 0xFED663 / 0xFED680 + 0xFED815..0xFED933 (FD1263/FD1233 + #3ECCCCCD + #3D88888D = 1/15):
+          // Dedicated supine overhang-drop Bank 1 clips B1#83 (downFwd: rY 0.10->-0.41, rZ +0.76m) /
+          // B1#73 (downBack: rY 0.10->-0.39, rZ -0.76m) PLUS smooth 30f@60Hz (15f@30Hz) outward slide velocity
+          // so the anchor advances to lim + 0.56m -> final pelvis at lim + 1.32m (clearing ALL 1.75m of body+legs
+          // outside the ±lim 50cm stone ring pedestal with ZERO clipping!).
           loser.ringoutKind = fwdDot >= 0 ? 'downFwd' : 'downBack';
           const outwardYaw = Math.atan2(edgeOutX, edgeOutZ);
           loser.facingYaw = loser.ringoutKind === 'downFwd' ? outwardYaw : outwardYaw + Math.PI;
-          if (edgeOutX !== 0) loser.x = edgeOutX * (lim - 0.02);
-          if (edgeOutZ !== 0) loser.z = edgeOutZ * (lim - 0.02);
-          loser.vx = 0;
-          loser.vz = 0;
+          const pushTarget = lim + 0.56;
+          const pushDurSec = 30 * DT; // 15f @ 30Hz (V60 #3D88888D = 1/15)
+          if (edgeOutX !== 0) {
+            const startX = Math.abs(loser.x) < lim - 0.02 ? edgeOutX * (lim - 0.02) : loser.x;
+            loser.x = startX;
+            const remX = Math.max(0, pushTarget - Math.abs(startX));
+            loser.vx = edgeOutX * (remX / pushDurSec);
+            loser.vz = 0;
+          } else if (edgeOutZ !== 0) {
+            const startZ = Math.abs(loser.z) < lim - 0.02 ? edgeOutZ * (lim - 0.02) : loser.z;
+            loser.z = startZ;
+            const remZ = Math.max(0, pushTarget - Math.abs(startZ));
+            loser.vx = 0;
+            loser.vz = edgeOutZ * (remZ / pushDurSec);
+          } else {
+            loser.vx = 0;
+            loser.vz = 0;
+          }
           loser.y = 0;
           loser.vy = 0;
         } else {
@@ -3602,8 +3704,10 @@ export class Vf1CombatEngine {
       def.vx = pushX * (spec.isPounce ? 1.1 : 0.7);
       def.vz = pushZ * (spec.isPounce ? 1.1 : 0.7);
       def.downHitReactFrames = 26;
-      def.airLandBounce = true;
-      def.postThrowDown = false;
+      // Settle smoothly into flat supine B1#116 (postThrowDown=true) once the 26f recoil finishes,
+      // so a down-attack KO rests with head/neck completely flat on the ring mat (never frozen raised!).
+      def.airLandBounce = false;
+      def.postThrowDown = true;
       this.sparkQueue.push({ x: def.x, y: 0.25, z: def.z, kind: 'heavy' });
       const pounceTbl = spec.isPounce ? this.getPounceTbl(att.fighterId) : undefined;
       const downRom = getV60RomMoveData(att.fighterId, att.moveId);
@@ -3696,8 +3800,11 @@ export class Vf1CombatEngine {
     }
 
     // Non-360° attacks cannot phantom-hit an opponent standing behind the attacker's back!
+    // V60 0x5C/0x60 back-turn attacks (turnP / turnK) specifically spin 180° to strike behind!
     const is360SpinMove =
       att.moveId === 'bk' ||
+      att.moveId === 'turnP' ||
+      att.moveId === 'turnK' ||
       att.moveId === 'pppk' ||
       att.moveId === 'pppkLow' ||
       att.moveId === 'dfK' ||
@@ -3823,8 +3930,12 @@ export class Vf1CombatEngine {
         if (hitConnected) break;
       }
     } else {
-      const fx = Math.sin(att.facingYaw);
-      const fz = Math.cos(att.facingYaw);
+      const isBackTurn = att.moveId === 'turnP' || att.moveId === 'turnK';
+      const toDefX = def.x - att.x;
+      const toDefZ = def.z - att.z;
+      const toDefDist = Math.hypot(toDefX, toDefZ);
+      const fx = isBackTurn && toDefDist > 0.01 ? toDefX / toDefDist : Math.sin(att.facingYaw);
+      const fz = isBackTurn && toDefDist > 0.01 ? toDefZ / toDefDist : Math.cos(att.facingYaw);
       const isKick = spec.activeLimb === 'ankleL' || spec.activeLimb === 'ankleR';
       const fwdReach =
         romMove && romMove.romReachM > 0
@@ -3854,8 +3965,12 @@ export class Vf1CombatEngine {
       ((def.state === 'guard_high' && (effHitLevel === 'high' || effHitLevel === 'mid')) ||
         (def.state === 'guard_low' && effHitLevel === 'low'));
 
-    const pushDirX = Math.sin(att.facingYaw);
-    const pushDirZ = Math.cos(att.facingYaw);
+    const isBackTurnHit = att.moveId === 'turnP' || att.moveId === 'turnK';
+    const bdx = def.x - att.x;
+    const bdz = def.z - att.z;
+    const bDist = Math.hypot(bdx, bdz);
+    const pushDirX = isBackTurnHit && bDist > 0.01 ? bdx / bDist : Math.sin(att.facingYaw);
+    const pushDirZ = isBackTurnHit && bDist > 0.01 ? bdz / bDist : Math.cos(att.facingYaw);
 
     if (blocked) {
       // === EXACT 1993 VF1 V60 GUARD HANDLER (0xFFB550..0xFFB827 + 0xFFBA78..0xFFBB7F + FD8D19) ===
@@ -4077,7 +4192,45 @@ export class Vf1CombatEngine {
     const meta = pair.meta;
     const dx = def.x - att.x;
     const dz = def.z - att.z;
-    const yaw = dx * dx + dz * dz > 0.0004 ? Math.atan2(dx, dz) : att.facingYaw;
+    const normalYaw = dx * dx + dz * dz > 0.0004 ? Math.atan2(dx, dz) : att.facingYaw;
+
+    const atkClip = this.motionCatalog
+      ? (pair.atk.bank === 1 ? this.motionCatalog.bank1.get(pair.atk.id) : this.motionCatalog.bank2.get(pair.atk.id))
+      : undefined;
+    const defClip = this.motionCatalog
+      ? (pair.def.bank === 1 ? this.motionCatalog.bank1.get(pair.def.id) : this.motionCatalog.bank2.get(pair.def.id))
+      : undefined;
+
+    // Exact V60 ROM paired-throw coordinate origin check:
+    // Most throws are authored in attacker-origin space (atk starts at z≈0, yaw≈0°; def starts at z≈+1.3m, yaw≈180°).
+    // Three Bank 2 pairs — Akira 心意把 (B2#178/179), Akira 鷂子穿林 (B2#243/244), and Pai 旋風投げ (B2#42/43) —
+    // are authored in DEFENDER-origin space (atk starts at yaw≈180° facing -Z toward def at yaw≈0° facing +Z)!
+    // Flip throw yaw by 180° and offset (originX, originZ) by -R(yaw)*(aX0, aZ0) so BOTH fighters stay at their
+    // exact pre-throw world positions on frame 0 and move in the exact ROM direction (ZERO position swap!).
+    let isDefOrigin = false;
+    let aX0 = 0;
+    let aZ0 = 0;
+    if (atkClip && atkClip.frameCount > 0) {
+      const Ta = atkClip.frameCount;
+      const aYaw0 = atkClip.channels[4 * Ta];
+      if (Math.abs(aYaw0) > Math.PI * 0.5) {
+        isDefOrigin = true;
+        aX0 = atkClip.channels[0];
+        aZ0 = atkClip.channels[2 * Ta];
+      }
+    } else if (pair.atk.bank === 2 && (pair.atk.id === 178 || pair.atk.id === 243 || pair.atk.id === 42)) {
+      isDefOrigin = true;
+      aX0 = pair.atk.id === 243 ? 0.04 : 0;
+      aZ0 = pair.atk.id === 178 ? 1.30 : pair.atk.id === 243 ? 1.20 : -0.19;
+    }
+
+    let yaw = isDefOrigin ? normalYaw + Math.PI : normalYaw;
+    while (yaw > Math.PI) yaw -= Math.PI * 2;
+    while (yaw < -Math.PI) yaw += Math.PI * 2;
+    const cosY0 = Math.cos(yaw);
+    const sinY0 = Math.sin(yaw);
+    const originX = isDefOrigin ? att.x - (-aX0 * cosY0 + aZ0 * sinY0) : att.x;
+    const originZ = isDefOrigin ? att.z - (aX0 * sinY0 + aZ0 * cosY0) : att.z;
 
     att.state = 'throw_exec';
     att.stateFrame = 0;
@@ -4088,6 +4241,8 @@ export class Vf1CombatEngine {
     att.bufferedChain = null;
     att.nextBufferedChain = null;
     att.activeThrowSlot = throwSlot;
+    att.x = originX;
+    att.z = originZ;
     att.y = 0;
     att.vx = 0;
     att.vy = 0;
@@ -4105,8 +4260,8 @@ export class Vf1CombatEngine {
     def.nextBufferedChain = null;
     def.throwAttackerId = att.fighterId;
     def.activeThrowSlot = throwSlot;
-    def.x = att.x;
-    def.z = att.z;
+    def.x = originX;
+    def.z = originZ;
     def.y = 0;
     def.vx = 0;
     def.vy = 0;
@@ -4137,20 +4292,13 @@ export class Vf1CombatEngine {
       this.calloutTimerP2 = 72;
     }
 
-    const atkClip = this.motionCatalog
-      ? (pair.atk.bank === 1 ? this.motionCatalog.bank1.get(pair.atk.id) : this.motionCatalog.bank2.get(pair.atk.id))
-      : undefined;
-    const defClip = this.motionCatalog
-      ? (pair.def.bank === 1 ? this.motionCatalog.bank1.get(pair.def.id) : this.motionCatalog.bank2.get(pair.def.id))
-      : undefined;
-
     this.activeThrow = {
       attackerSlot: att.slot,
       defenderSlot: def.slot,
       attackerId: att.fighterId,
       throwSlot,
-      originX: att.x,
-      originZ: att.z,
+      originX,
+      originZ,
       yaw,
       frame: 0,
       duration60: Math.max(30, meta.total30 * 2),

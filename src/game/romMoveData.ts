@@ -58,6 +58,8 @@ export const V60_ROM_MOVE_DATA: Record<string, Partial<Record<MoveId, V60RomMove
     throw: { vid: 814, bank: 2, id: 572, dur30: 32, hitA30: 10, hitB30: 32, hitLevel: 'throw', romDamage: 50, endsGrounded: false, romReachM: 1.20, limb: 0, kbIdx: 0, kdE: false, reactIdx: 0 },
     pounce: { vid: 438, bank: 2, id: 196, dur30: 36, hitA30: 22, hitB30: 23, hitLevel: 'down', romDamage: 20, endsGrounded: false, romReachM: 1.10, limb: 5, kbIdx: 0, kdE: true, reactIdx: 18 },
     lowDown: { vid: 745, bank: 2, id: 503, dur30: 25, hitA30: 9, hitB30: 10, hitLevel: 'low', romDamage: 15, endsGrounded: false, romReachM: 1.00, limb: 6, kbIdx: 0, kdE: true, reactIdx: 18 },
+    turnP: { vid: 277, bank: 2, id: 35, dur30: 20, hitA30: 6, hitB30: 7, hitLevel: 'high', romDamage: 12, endsGrounded: false, romReachM: 0.90, limb: 5, kbIdx: 0, kdE: false, reactIdx: 1 },
+    turnK: { vid: 6, bank: 1, id: 5, dur30: 25, hitA30: 8, hitB30: 9, hitLevel: 'high', romDamage: 36, endsGrounded: false, romReachM: 1.20, limb: 9, kbIdx: 0, kdE: false, reactIdx: 3 },
   },
   pai: {
     p1: { vid: 571, bank: 2, id: 329, dur30: 15, hitA30: 4, hitB30: 5, hitLevel: 'high', romDamage: 10, endsGrounded: false, romReachM: 0.70, limb: 5, kbIdx: 0, kdE: false, reactIdx: 1 },
@@ -88,6 +90,8 @@ export const V60_ROM_MOVE_DATA: Record<string, Partial<Record<MoveId, V60RomMove
     throw: { vid: 248, bank: 2, id: 6, dur30: 60, hitA30: 10, hitB30: 60, hitLevel: 'throw', romDamage: 50, endsGrounded: false, romReachM: 1.20, limb: 0, kbIdx: 0, kdE: false, reactIdx: 0 },
     pounce: { vid: 488, bank: 2, id: 246, dur30: 41, hitA30: 19, hitB30: 21, hitLevel: 'down', romDamage: 30, endsGrounded: false, romReachM: 1.10, limb: 7, kbIdx: 0, kdE: true, reactIdx: 18 },
     lowDown: { vid: 837, bank: 2, id: 595, dur30: 25, hitA30: 9, hitB30: 12, hitLevel: 'low', romDamage: 10, endsGrounded: false, romReachM: 1.00, limb: 5, kbIdx: 0, kdE: true, reactIdx: 18 },
+    turnP: { vid: 5, bank: 1, id: 4, dur30: 20, hitA30: 6, hitB30: 7, hitLevel: 'high', romDamage: 12, endsGrounded: false, romReachM: 0.90, limb: 5, kbIdx: 0, kdE: false, reactIdx: 3 },
+    turnK: { vid: 6, bank: 1, id: 5, dur30: 25, hitA30: 8, hitB30: 9, hitLevel: 'high', romDamage: 36, endsGrounded: false, romReachM: 1.20, limb: 9, kbIdx: 0, kdE: false, reactIdx: 3 },
   },
   lau: {
     p1: { vid: 303, bank: 2, id: 61, dur30: 16, hitA30: 5, hitB30: 6, hitLevel: 'high', romDamage: 12, endsGrounded: false, romReachM: 0.70, limb: 5, kbIdx: 0, kdE: false, reactIdx: 1 },
@@ -116,6 +120,8 @@ export const V60_ROM_MOVE_DATA: Record<string, Partial<Record<MoveId, V60RomMove
     kk: { vid: 87, bank: 1, id: 86, dur30: 28, hitA30: 8, hitB30: 9, hitLevel: 'mid', romDamage: 24, endsGrounded: false, romReachM: 0.90, limb: 9, kbIdx: 0, kdE: false, reactIdx: 5 },
     throw: { vid: 489, bank: 2, id: 247, dur30: 58, hitA30: 10, hitB30: 58, hitLevel: 'throw', romDamage: 40, endsGrounded: false, romReachM: 1.20, limb: 0, kbIdx: 0, kdE: false, reactIdx: 0 },
     pounce: { vid: 381, bank: 2, id: 139, dur30: 35, hitA30: 19, hitB30: 20, hitLevel: 'down', romDamage: 30, endsGrounded: false, romReachM: 1.10, limb: 11, kbIdx: 0, kdE: true, reactIdx: 18 },
+    turnP: { vid: 5, bank: 1, id: 4, dur30: 20, hitA30: 6, hitB30: 7, hitLevel: 'high', romDamage: 12, endsGrounded: false, romReachM: 0.90, limb: 5, kbIdx: 0, kdE: false, reactIdx: 3 },
+    turnK: { vid: 6, bank: 1, id: 5, dur30: 25, hitA30: 8, hitB30: 9, hitLevel: 'high', romDamage: 36, endsGrounded: false, romReachM: 1.20, limb: 9, kbIdx: 0, kdE: false, reactIdx: 3 },
   },
   wolf: {
     p1: { vid: 582, bank: 2, id: 340, dur30: 13, hitA30: 6, hitB30: 7, hitLevel: 'high', romDamage: 14, endsGrounded: false, romReachM: 0.70, limb: 5, kbIdx: 0, kdE: false, reactIdx: 1 },
@@ -142,6 +148,8 @@ export const V60_ROM_MOVE_DATA: Record<string, Partial<Record<MoveId, V60RomMove
     kk: { vid: 630, bank: 2, id: 388, dur30: 26, hitA30: 9, hitB30: 10, hitLevel: 'high', romDamage: 36, endsGrounded: false, romReachM: 0.90, limb: 10, kbIdx: 0, kdE: false, reactIdx: 3 },
     throw: { vid: 449, bank: 2, id: 207, dur30: 70, hitA30: 10, hitB30: 70, hitLevel: 'throw', romDamage: 70, endsGrounded: true, romReachM: 1.20, limb: 0, kbIdx: 0, kdE: false, reactIdx: 0 },
     pounce: { vid: 469, bank: 2, id: 227, dur30: 37, hitA30: 18, hitB30: 19, hitLevel: 'down', romDamage: 30, endsGrounded: true, romReachM: 1.10, limb: 24, kbIdx: 0, kdE: true, reactIdx: 18 },
+    turnP: { vid: 277, bank: 2, id: 35, dur30: 20, hitA30: 6, hitB30: 7, hitLevel: 'high', romDamage: 12, endsGrounded: false, romReachM: 0.90, limb: 5, kbIdx: 0, kdE: false, reactIdx: 1 },
+    turnK: { vid: 764, bank: 2, id: 522, dur30: 25, hitA30: 8, hitB30: 9, hitLevel: 'high', romDamage: 28, endsGrounded: false, romReachM: 1.20, limb: 9, kbIdx: 0, kdE: false, reactIdx: 3 },
   },
   jeffry: {
     p1: { vid: 589, bank: 2, id: 347, dur30: 13, hitA30: 6, hitB30: 7, hitLevel: 'high', romDamage: 14, endsGrounded: false, romReachM: 0.70, limb: 5, kbIdx: 0, kdE: false, reactIdx: 1 },
@@ -168,6 +176,8 @@ export const V60_ROM_MOVE_DATA: Record<string, Partial<Record<MoveId, V60RomMove
     kk: { vid: 625, bank: 2, id: 383, dur30: 26, hitA30: 9, hitB30: 10, hitLevel: 'high', romDamage: 36, endsGrounded: false, romReachM: 0.90, limb: 10, kbIdx: 0, kdE: false, reactIdx: 3 },
     throw: { vid: 290, bank: 2, id: 48, dur30: 89, hitA30: 10, hitB30: 89, hitLevel: 'throw', romDamage: 60, endsGrounded: true, romReachM: 1.20, limb: 0, kbIdx: 0, kdE: false, reactIdx: 0 },
     pounce: { vid: 746, bank: 2, id: 504, dur30: 56, hitA30: 15, hitB30: 16, hitLevel: 'down', romDamage: 30, endsGrounded: false, romReachM: 1.10, limb: 20, kbIdx: 0, kdE: true, reactIdx: 18 },
+    turnP: { vid: 277, bank: 2, id: 35, dur30: 20, hitA30: 6, hitB30: 7, hitLevel: 'high', romDamage: 12, endsGrounded: false, romReachM: 0.90, limb: 5, kbIdx: 0, kdE: false, reactIdx: 1 },
+    turnK: { vid: 764, bank: 2, id: 522, dur30: 25, hitA30: 8, hitB30: 9, hitLevel: 'high', romDamage: 28, endsGrounded: false, romReachM: 1.20, limb: 9, kbIdx: 0, kdE: false, reactIdx: 3 },
   },
   kage: {
     p1: { vid: 560, bank: 2, id: 318, dur30: 11, hitA30: 4, hitB30: 5, hitLevel: 'high', romDamage: 10, endsGrounded: false, romReachM: 0.70, limb: 5, kbIdx: 0, kdE: false, reactIdx: 1 },
@@ -196,6 +206,8 @@ export const V60_ROM_MOVE_DATA: Record<string, Partial<Record<MoveId, V60RomMove
     kk: { vid: 518, bank: 2, id: 276, dur30: 39, hitA30: 14, hitB30: 18, hitLevel: 'low', romDamage: 30, endsGrounded: false, romReachM: 1.10, limb: 14, kbIdx: 0, kdE: false, reactIdx: 0 },
     throw: { vid: 37, bank: 1, id: 36, dur30: 40, hitA30: 10, hitB30: 40, hitLevel: 'throw', romDamage: 60, endsGrounded: false, romReachM: 1.20, limb: 0, kbIdx: 0, kdE: false, reactIdx: 0 },
     pounce: { vid: 750, bank: 2, id: 508, dur30: 45, hitA30: 25, hitB30: 26, hitLevel: 'down', romDamage: 40, endsGrounded: false, romReachM: 1.10, limb: 21, kbIdx: 0, kdE: true, reactIdx: 18 },
+    turnP: { vid: 278, bank: 2, id: 36, dur30: 20, hitA30: 6, hitB30: 7, hitLevel: 'high', romDamage: 12, endsGrounded: false, romReachM: 0.90, limb: 5, kbIdx: 0, kdE: false, reactIdx: 3 },
+    turnK: { vid: 6, bank: 1, id: 5, dur30: 25, hitA30: 8, hitB30: 9, hitLevel: 'high', romDamage: 36, endsGrounded: false, romReachM: 1.20, limb: 9, kbIdx: 0, kdE: false, reactIdx: 3 },
   },
   sarah: {
     p1: { vid: 549, bank: 2, id: 307, dur30: 11, hitA30: 4, hitB30: 5, hitLevel: 'high', romDamage: 10, endsGrounded: false, romReachM: 0.70, limb: 5, kbIdx: 0, kdE: false, reactIdx: 1 },
@@ -225,6 +237,8 @@ export const V60_ROM_MOVE_DATA: Record<string, Partial<Record<MoveId, V60RomMove
     kk: { vid: 874, bank: 2, id: 632, dur30: 21, hitA30: 11, hitB30: 12, hitLevel: 'high', romDamage: 8, endsGrounded: false, romReachM: 0.70, limb: 5, kbIdx: 0, kdE: false, reactIdx: 1 },
     throw: { vid: 238, bank: 1, id: 237, dur30: 57, hitA30: 7, hitB30: 57, hitLevel: 'throw', romDamage: 50, endsGrounded: false, romReachM: 1.20, limb: 0, kbIdx: 0, kdE: false, reactIdx: 0 },
     pounce: { vid: 470, bank: 2, id: 228, dur30: 43, hitA30: 19, hitB30: 20, hitLevel: 'down', romDamage: 30, endsGrounded: false, romReachM: 1.10, limb: 28, kbIdx: 0, kdE: true, reactIdx: 18 },
+    turnP: { vid: 277, bank: 2, id: 35, dur30: 20, hitA30: 6, hitB30: 7, hitLevel: 'high', romDamage: 12, endsGrounded: false, romReachM: 0.90, limb: 5, kbIdx: 0, kdE: false, reactIdx: 1 },
+    turnK: { vid: 281, bank: 2, id: 39, dur30: 28, hitA30: 6, hitB30: 7, hitLevel: 'high', romDamage: 36, endsGrounded: false, romReachM: 1.20, limb: 9, kbIdx: 0, kdE: false, reactIdx: 3 },
   },
   jacky: {
     p1: { vid: 389, bank: 2, id: 147, dur30: 12, hitA30: 5, hitB30: 6, hitLevel: 'high', romDamage: 12, endsGrounded: false, romReachM: 0.70, limb: 5, kbIdx: 0, kdE: false, reactIdx: 1 },
@@ -255,6 +269,8 @@ export const V60_ROM_MOVE_DATA: Record<string, Partial<Record<MoveId, V60RomMove
     kk: { vid: 467, bank: 2, id: 225, dur30: 32, hitA30: 10, hitB30: 11, hitLevel: 'mid', romDamage: 30, endsGrounded: false, romReachM: 1.50, limb: 9, kbIdx: 0, kdE: false, reactIdx: 14 },
     throw: { vid: 275, bank: 2, id: 33, dur30: 78, hitA30: 10, hitB30: 78, hitLevel: 'throw', romDamage: 60, endsGrounded: true, romReachM: 1.20, limb: 0, kbIdx: 0, kdE: false, reactIdx: 0 },
     pounce: { vid: 470, bank: 2, id: 228, dur30: 43, hitA30: 19, hitB30: 20, hitLevel: 'down', romDamage: 30, endsGrounded: false, romReachM: 1.10, limb: 28, kbIdx: 0, kdE: true, reactIdx: 18 },
+    turnP: { vid: 277, bank: 2, id: 35, dur30: 20, hitA30: 6, hitB30: 7, hitLevel: 'high', romDamage: 12, endsGrounded: false, romReachM: 0.90, limb: 5, kbIdx: 0, kdE: false, reactIdx: 1 },
+    turnK: { vid: 281, bank: 2, id: 39, dur30: 28, hitA30: 6, hitB30: 7, hitLevel: 'high', romDamage: 36, endsGrounded: false, romReachM: 1.20, limb: 9, kbIdx: 0, kdE: false, reactIdx: 3 },
   },
   dural: {
     p1: { vid: 1, bank: 1, id: 0, dur30: 12, hitA30: 5, hitB30: 6, hitLevel: 'high', romDamage: 12, endsGrounded: false, romReachM: 0.70, limb: 5, kbIdx: 0, kdE: false, reactIdx: 1 },
@@ -284,6 +300,8 @@ export const V60_ROM_MOVE_DATA: Record<string, Partial<Record<MoveId, V60RomMove
     throw: { vid: 449, bank: 2, id: 207, dur30: 70, hitA30: 10, hitB30: 70, hitLevel: 'throw', romDamage: 70, endsGrounded: true, romReachM: 1.20, limb: 0, kbIdx: 0, kdE: false, reactIdx: 0 },
     pounce: { vid: 439, bank: 2, id: 197, dur30: 65, hitA30: 25, hitB30: 26, hitLevel: 'down', romDamage: 30, endsGrounded: false, romReachM: 1.10, limb: 7, kbIdx: 0, kdE: true, reactIdx: 18 },
     lowDown: { vid: 837, bank: 2, id: 595, dur30: 25, hitA30: 9, hitB30: 12, hitLevel: 'low', romDamage: 10, endsGrounded: false, romReachM: 1.00, limb: 5, kbIdx: 0, kdE: true, reactIdx: 18 },
+    turnP: { vid: 5, bank: 1, id: 4, dur30: 20, hitA30: 6, hitB30: 7, hitLevel: 'high', romDamage: 12, endsGrounded: false, romReachM: 0.90, limb: 5, kbIdx: 0, kdE: false, reactIdx: 3 },
+    turnK: { vid: 6, bank: 1, id: 5, dur30: 25, hitA30: 8, hitB30: 9, hitLevel: 'high', romDamage: 36, endsGrounded: false, romReachM: 1.20, limb: 9, kbIdx: 0, kdE: false, reactIdx: 3 },
   },
 };
 

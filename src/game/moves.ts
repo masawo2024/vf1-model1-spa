@@ -36,6 +36,8 @@ export type MoveId =
   | 'somersault'
   | 'jp'
   | 'jk'
+  | 'turnP'
+  | 'turnK'
   | 'throw'
   | 'throwF'
   | 'throwB'
@@ -705,6 +707,45 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     hitRadius: 0.18,
     lungeSpeed: 0,
     isAir: true,
+    sfxHeavy: true,
+  },
+  turnP: {
+    id: 'turnP',
+    label: '振り向きパンチ Turn Punch (背後P)',
+    startup: 12,
+    active: 4,
+    recovery: 24,
+    damage: 12,
+    hitLevel: 'high',
+    knockback: 1.2,
+    blockPush: 1.0,
+    launchY: 0,
+    hitstun: 20,
+    blockstun: 11,
+    hitstop: 3,
+    activeLimb: 'wristR',
+    reachOffset: 0.14,
+    hitRadius: 0.18,
+    lungeSpeed: 0,
+  },
+  turnK: {
+    id: 'turnK',
+    label: '振り向き回し蹴り Turn Spin Kick (背後K)',
+    startup: 16,
+    active: 4,
+    recovery: 30,
+    damage: 36,
+    hitLevel: 'high',
+    knockback: 3.4,
+    blockPush: 2.0,
+    launchY: 3.2,
+    hitstun: 26,
+    blockstun: 14,
+    hitstop: 7,
+    activeLimb: 'ankleL',
+    reachOffset: 0.18,
+    hitRadius: 0.22,
+    lungeSpeed: 0,
     sfxHeavy: true,
   },
   throw: {
