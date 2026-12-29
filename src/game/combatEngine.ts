@@ -701,6 +701,8 @@ export class Vf1CombatEngine {
   public hitstopFrames = 0;
   public slowMoCounter = 0;
   public ringHalfExtent = 5.72;
+  /** Visual & physical solid stone ring deck outer edge (Model1Viewer: 4.02m * scaleXZ -> 4.02 / 6.03 / 8.04m, V60 501276) */
+  public ringDeckHalfExtent = 6.03;
   public ringOutEnabled = true;
   public difficulty: CpuDifficulty = 'normal';
   /** When true (during Run-All Auto-Test), keep knocked-down 2P lying on the floor for ~4 seconds so down attacks can be clearly verified! */
@@ -801,12 +803,22 @@ export class Vf1CombatEngine {
     if (this.ringOutDisabledByUser) {
       this.ringOutEnabled = false;
       this.ringHalfExtent = 8.0;
+      this.ringDeckHalfExtent = 8.31;
     } else if (this.ringHalfOverride !== null) {
       this.ringOutEnabled = hasStageRing;
       this.ringHalfExtent = this.ringHalfOverride;
+      this.ringDeckHalfExtent =
+        this.ringHalfOverride <= 4.0
+          ? 4.02
+          : this.ringHalfOverride <= 6.0
+            ? 6.03
+            : this.ringHalfOverride <= 7.8
+              ? 8.04
+              : this.ringHalfOverride + 0.31;
     } else {
       this.ringOutEnabled = hasStageRing;
       this.ringHalfExtent = hasStageRing ? 5.72 : 6.5;
+      this.ringDeckHalfExtent = hasStageRing ? 6.03 : 6.81;
     }
   }
 
@@ -823,12 +835,15 @@ export class Vf1CombatEngine {
       this.ringHalfOverride = 8.0;
       this.ringOutEnabled = false;
       this.ringHalfExtent = 8.0;
+      this.ringDeckHalfExtent = 8.31;
     } else {
       this.ringOutDisabledByUser = false;
       const half = mode === '8' ? 3.72 : mode === '12' ? 5.72 : 7.72;
+      const deckHalf = mode === '8' ? 4.02 : mode === '12' ? 6.03 : 8.04;
       this.ringHalfOverride = half;
       this.ringOutEnabled = hasStageRing;
       this.ringHalfExtent = half;
+      this.ringDeckHalfExtent = deckHalf;
     }
   }
 
@@ -1567,12 +1582,13 @@ export class Vf1CombatEngine {
     const fwdX = Math.sin(f.facingYaw);
     const fwdZ = Math.cos(f.facingYaw);
 
-    // Airborne states: jump, juggle, or air attack — including descending below y=0 outside the ring toward OUTER_GROUND_Y (-0.50m)!
-    // Exact V60 0xFED536..0xFED7B9: airborne fighters NEVER ring out in mid-air; they keep falling under gravity until touching -0.50m!
+    // Airborne states: jump, juggle, or air attack — including descending below y=0 outside the solid stone deck toward OUTER_GROUND_Y (-0.50m)!
+    // Exact V60 0xFED6A9..0xFED79C: floor drops to -0.50m ONLY beyond visual stone edge ringDeckHalfExtent (4.02 / 6.03 / 8.04m = V60 501276);
+    // landing on the 31cm stone rim (ringHalfExtent < |x| <= ringDeckHalfExtent) lands SOLIDLY at y=0 and then loses balance off the edge (0xFED558)!
     const isOutsideDescending =
       this.ringOutEnabled &&
       f.y > OUTER_GROUND_Y + 0.005 &&
-      (Math.abs(f.x) > this.ringHalfExtent || Math.abs(f.z) > this.ringHalfExtent) &&
+      (Math.abs(f.x) > this.ringDeckHalfExtent || Math.abs(f.z) > this.ringDeckHalfExtent) &&
       (f.y < -0.005 || f.vy < -0.05);
     if (
       f.state !== 'knockdown' &&
@@ -1727,10 +1743,10 @@ export class Vf1CombatEngine {
 
       const isOutsideNow =
         this.ringOutEnabled &&
-        (Math.abs(f.x) > this.ringHalfExtent || Math.abs(f.z) > this.ringHalfExtent);
+        (Math.abs(f.x) > this.ringDeckHalfExtent || Math.abs(f.z) > this.ringDeckHalfExtent);
       // Prevent descending outside-ring fighters from clipping back sideways into the 50cm stone ring pedestal
       if (isOutsideNow && f.y < -0.02) {
-        const wallPad = this.ringHalfExtent + 0.16;
+        const wallPad = this.ringDeckHalfExtent + 0.16;
         if (Math.abs(f.x) < wallPad && Math.abs(f.z) < wallPad) {
           if (Math.abs(f.x) >= Math.abs(f.z)) {
             const sx = Math.sign(f.x) || 1;
@@ -1743,8 +1759,9 @@ export class Vf1CombatEngine {
           }
         }
       }
-      // V60 0xfed6a9..0xfed7a1 / 0xff0d59: outside ringHalfExtent, floor height drops to OUTER_GROUND_Y (-0.50m)
-      // for ALL airborne states (juggle, jump, AND self-attack / pounce ring-outs — NEVER clamp to y=0!)
+      // V60 0xfed6a9..0xfed7a1 / 0xff0d59: ONLY outside the solid stone edge (ringDeckHalfExtent = V60 501276)
+      // does floor height drop to OUTER_GROUND_Y (-0.50m)! Landing anywhere on the stone rim (<= ringDeckHalfExtent)
+      // lands solidly at y=0 (zero sinking through stone!), then triggers V60 0xFED558 rim balance-loss Ring-Out!
       const floorY = isOutsideNow ? OUTER_GROUND_Y : 0;
 
       if (f.y <= floorY && f.vy <= 0) {
@@ -1885,7 +1902,7 @@ export class Vf1CombatEngine {
           f.vy = 0;
           const isOutsideRing =
             this.ringOutEnabled &&
-            (Math.abs(f.x) > this.ringHalfExtent || Math.abs(f.z) > this.ringHalfExtent);
+            (Math.abs(f.x) > this.ringDeckHalfExtent || Math.abs(f.z) > this.ringDeckHalfExtent);
           if (!isOutsideRing) {
             this.sfxQueue.push({ kind: 'matLand', fighterId: f.fighterId, isOutside: false });
           } else {
@@ -2897,7 +2914,7 @@ export class Vf1CombatEngine {
       f.z += f.vz * DT;
       const isOutsideNow =
         this.ringOutEnabled &&
-        (Math.abs(f.x) > this.ringHalfExtent || Math.abs(f.z) > this.ringHalfExtent);
+        (Math.abs(f.x) > this.ringDeckHalfExtent || Math.abs(f.z) > this.ringDeckHalfExtent);
       if (isOutsideNow && f.y < -0.02) {
         const isLying = f.state === 'knockdown' || f.state === 'ko' || f.state === 'juggle' || f.airLandBounce;
         this.enforceOuterRingBodyClearance(f, isLying);
@@ -2929,7 +2946,7 @@ export class Vf1CombatEngine {
       if (
         this.ringOutEnabled &&
         f.y < -0.02 &&
-        (Math.abs(f.x) > this.ringHalfExtent || Math.abs(f.z) > this.ringHalfExtent)
+        (Math.abs(f.x) > this.ringDeckHalfExtent || Math.abs(f.z) > this.ringDeckHalfExtent)
       ) {
         const isLying = f.state === 'knockdown' || f.state === 'ko' || f.airLandBounce;
         this.enforceOuterRingBodyClearance(f, isLying);
@@ -2940,11 +2957,11 @@ export class Vf1CombatEngine {
   /**
    * Exact V60 0xFED980..0xFED9F5 outer-ring pedestal wall clearance:
    * Ensures NO part of a fighter outside the ring (full 1.84m lying head-to-feet span along facingYaw,
-   * or 0.36m standing radius) can clip inside the ±ringHalfExtent 50cm stone ring pedestal!
+   * or 0.36m standing radius) can clip inside the ±ringDeckHalfExtent (4.02 / 6.03 / 8.04m) 50cm stone ring pedestal!
    */
   private enforceOuterRingBodyClearance(f: FighterState, isLyingBody: boolean): void {
     if (!this.ringOutEnabled) return;
-    const lim = this.ringHalfExtent;
+    const lim = this.ringDeckHalfExtent;
     const sinY = Math.abs(Math.sin(f.facingYaw));
     const cosY = Math.abs(Math.cos(f.facingYaw));
     // Full lying body extends ~0.92m along facingYaw (head/feet) and ~0.35m laterally; standing extends ~0.32m
@@ -3702,7 +3719,7 @@ export class Vf1CombatEngine {
           loser.ringoutKind = fwdDot >= 0 ? 'downFwd' : 'downBack';
           const outwardYaw = Math.atan2(edgeOutX, edgeOutZ);
           loser.facingYaw = loser.ringoutKind === 'downFwd' ? outwardYaw : outwardYaw + Math.PI;
-          const pushTarget = lim + 0.56;
+          const pushTarget = this.ringDeckHalfExtent + 0.56;
           const pushDurSec = 30 * DT; // 15f @ 30Hz (V60 #3D88888D = 1/15)
           if (edgeOutX !== 0) {
             const startX = Math.abs(loser.x) < lim - 0.02 ? edgeOutX * (lim - 0.02) : loser.x;
@@ -4710,8 +4727,9 @@ export class Vf1CombatEngine {
       loser.ringoutKind = 'air';
       loser.postThrowDown = true;
       loser.airLandBounce = false;
-      if (edgeOutX !== 0 && Math.abs(loser.x) < lim + 0.45) loser.x = edgeOutX * (lim + 0.45);
-      if (edgeOutZ !== 0 && Math.abs(loser.z) < lim + 0.45) loser.z = edgeOutZ * (lim + 0.45);
+      const deckLim = this.ringDeckHalfExtent;
+      if (edgeOutX !== 0 && Math.abs(loser.x) < deckLim + 0.45) loser.x = edgeOutX * (deckLim + 0.45);
+      if (edgeOutZ !== 0 && Math.abs(loser.z) < deckLim + 0.45) loser.z = edgeOutZ * (deckLim + 0.45);
       loser.y = Math.max(0.02, earlyOffRingRelease ? Math.max(0.02, (loser === att ? liveAy : liveDy) - 0.12) : 0.02);
       loser.vx = edgeOutX * 2.2;
       loser.vz = edgeOutZ * 2.2;
