@@ -60,10 +60,12 @@ export interface PoseInputState {
   airLandBounce?: boolean;
   /** Remaining 60Hz frames of physical mat-bounce recoil after taking a down attack */
   downHitReactFrames?: number;
-  /** High-leap pounce (V60 278[R17]) sync metadata so landing pose never plays in mid-air */
+  /** High-leap pounce (V60 278[R17] + 0xFECE4E) sync metadata so landing pose never plays early in mid-air */
   pounceIsHigh?: boolean;
   pounceLandedAtFrame?: number;
   pounceHitFrame60?: number;
+  pounceHold66F?: number;
+  pounceImpact670?: number;
   /** V60 0xFE9D1B..0xFEA009 jump attack variant */
   jumpAttackKind?: 'short' | 'shortBack' | 'highRise' | 'highFwd' | 'highBack' | 'highMid' | 'highLow';
   /** Optional direct Bank 1/2 ROM clip override (used by V60 Attract Demo exact choreography playback!) */
@@ -989,8 +991,23 @@ export function selectRomClip(
       clip = clip ?? getMotion(catalog, tbl.p1) ?? b1.get(VF1_BANK1_MOTIONS.p1);
       // Play ALL Sega AM2 attack, combo, jump-kick & down-attack clips at exact 1:1 NATIVE 30Hz (0.5 ROM frames/tick)!
       // V60 0xFFB73C..0xFFB827: normal strikes are NEVER halted or reversed on guard — attacker completes full ROM motion!
+      // V60 0xFECE35..0xFECE76: during high-leap pounce (278[R17]), hold clip at sec[2] 66F while airborne so the
+      // attacker's ground-impact frame (670) & post-hit reaction trigger on the EXACT touchdown/hit frame!
       const isGroundedLandingKick = moveId === 'jk' && f.jumpAttackKind === 'highBack' && f.y <= 0.05;
-      const frameFloat = clip ? Math.min(clip.frameCount - 1, f.moveFrame * 0.5) : 0;
+      let frameFloat = clip ? Math.min(clip.frameCount - 1, f.moveFrame * 0.5) : 0;
+      if (clip && moveId === 'pounce' && f.pounceIsHigh) {
+        const hold66F = f.pounceHold66F ?? 18;
+        const impact670 = f.pounceImpact670 ?? 19;
+        if (f.pounceLandedAtFrame && f.pounceLandedAtFrame > 0) {
+          const postLand30 = Math.max(0, (f.moveFrame - f.pounceLandedAtFrame) * 0.5);
+          frameFloat = Math.min(clip.frameCount - 1, impact670 + postLand30);
+        } else {
+          const flightEnd60 = f.pounceHitFrame60 ?? impact670 * 2;
+          const remaining30 = Math.max(0, (flightEnd60 - f.moveFrame) * 0.5);
+          const airCap30 = Math.min(impact670 - 0.5, Math.max(hold66F, impact670 - remaining30));
+          frameFloat = Math.min(clip.frameCount - 1, Math.min(f.moveFrame * 0.5, airCap30));
+        }
+      }
       return {
         clip,
         frameFloat,

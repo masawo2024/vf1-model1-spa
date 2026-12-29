@@ -205,6 +205,7 @@ class Vf1ViewerApp {
   private gamepadCaptureAction: GamepadActionKey | null = null;
   private triggerHudRematchFn: (() => void) | null = null;
   private triggerHudExitDemoFn: (() => void) | null = null;
+  private safeInsetProbeEl: HTMLDivElement | null = null;
 
   // Arena / Fighter state
   private arenaVersus = true;
@@ -258,7 +259,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v138 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v139 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1694,7 +1695,9 @@ class Vf1ViewerApp {
     // Defer off-screen sidebar DOM rebuilds on mobile/tablet while sidebar drawer is closed (zero frame hitch on moves!)
     this.moveTester.onStatusChange = () => {
       const isDrawerLayout =
-        window.innerWidth <= 820 || this.el('app-layout').classList.contains('landscape-43');
+        window.innerWidth <= 820 ||
+        this.el('app-layout').classList.contains('landscape-43') ||
+        this.el('app-layout').classList.contains('landscape-169');
       if (isDrawerLayout && !this.el('sidebar').classList.contains('open')) return;
       this.renderMoveTesterList();
     };
@@ -1728,8 +1731,9 @@ class Vf1ViewerApp {
     this.viewer.onCombatStep(() => {
       if (!this.isPlayMode) return null;
 
-      // Always poll connected Xbox / Android / iOS gamepads (UI nav, button remap capture, pause, demo start)
+      // Always poll connected Xbox / Android / iOS gamepads & Virtual Pad UI nav
       const gpSys = this.input.pollGamepadSystem();
+      const vpNav = this.input.pollVirtualPadUiNav();
       if (this.uiNavCooldownFrames > 0) {
         this.uiNavCooldownFrames--;
       }
@@ -1745,7 +1749,7 @@ class Vf1ViewerApp {
         }
       }
 
-      // Physical controller support for startup TAP TO PLAY overlay!
+      // Physical & virtual controller support for startup TAP TO PLAY overlay!
       if (this.waitingInitialTap) {
         document
           .getElementById('btn-tap-to-play')
@@ -1753,20 +1757,30 @@ class Vf1ViewerApp {
         if (
           this.gamepadCaptureAction === null &&
           this.uiNavCooldownFrames === 0 &&
-          (gpSys.anyPressed || gpSys.confirmPressed || gpSys.startPressed)
+          (gpSys.anyPressed || gpSys.confirmPressed || gpSys.startPressed || vpNav.confirmPressed)
         ) {
           this.uiNavCooldownFrames = 22;
           this.beginOpeningDemoAfterInitialTap();
         }
       }
 
-      // Physical controller D-pad / Stick navigation & selection on REMATCH / 終了してデモへ!
+      // Physical & virtual controller D-pad / Stick navigation & selection on REMATCH / 終了してデモへ!
       if (this.matchEndWasVisible && this.gamepadCaptureAction === null) {
-        if (gpSys.leftPressed || gpSys.rightPressed || gpSys.upPressed || gpSys.downPressed) {
+        const navMove =
+          gpSys.leftPressed ||
+          gpSys.rightPressed ||
+          gpSys.upPressed ||
+          gpSys.downPressed ||
+          vpNav.leftPressed ||
+          vpNav.rightPressed ||
+          vpNav.upPressed ||
+          vpNav.downPressed;
+        const navConfirm = gpSys.confirmPressed || gpSys.startPressed || vpNav.confirmPressed;
+        if (navMove) {
           this.matchEndFocusIdx = this.matchEndFocusIdx === 0 ? 1 : 0;
           this.syncMatchEndFocusUi();
           this.playCombatSfx({ kind: 'whoosh', fighterId: this.p1FighterId, whooshTier: 'light' });
-        } else if (this.uiNavCooldownFrames === 0 && (gpSys.confirmPressed || gpSys.startPressed)) {
+        } else if (this.uiNavCooldownFrames === 0 && navConfirm) {
           this.uiNavCooldownFrames = 20;
           if (this.matchEndFocusIdx === 0) {
             this.triggerHudRematchFn?.();
@@ -2610,15 +2624,35 @@ class Vf1ViewerApp {
     return window.innerWidth > window.innerHeight ? 'landscape' : 'portrait';
   }
 
+  private probeSafeAreaHorizontalInsets(): { left: number; right: number } {
+    if (typeof document === 'undefined') return { left: 0, right: 0 };
+    if (!this.safeInsetProbeEl) {
+      const el = document.createElement('div');
+      el.style.cssText =
+        'position:fixed;top:0;left:0;width:0;height:0;visibility:hidden;pointer-events:none;padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px);';
+      document.body.appendChild(el);
+      this.safeInsetProbeEl = el;
+    }
+    const cs = window.getComputedStyle(this.safeInsetProbeEl);
+    return {
+      left: Number.parseFloat(cs.paddingLeft) || 0,
+      right: Number.parseFloat(cs.paddingRight) || 0,
+    };
+  }
+
   private applyViewportAspectLayout(): void {
     const w = window.innerWidth;
     const h = window.innerHeight;
     const isPortrait = h > w;
     const isPortraitNarrow = h > w * 1.05;
-    // Compact smartphone landscape (no top camera punch-hole -> full vertical height 4:3!)
+    // Compact smartphone landscape (height <= 600px) or notched camera phone in landscape
     const isLandscapePhone = w > h * 1.1 && h <= 600;
+    const safeH = this.probeSafeAreaHorizontalInsets();
+    const hasCameraSideInset = safeH.left > 1 || safeH.right > 1;
+    const isWideCameraPhone = !isPortrait && (hasCameraSideInset || (isLandscapePhone && w / Math.max(1, h) > 1.79));
     const usePortrait43 = isPortraitNarrow && !this.fullScreenAspect;
     const useLandscape43 = isLandscapePhone && !this.fullScreenAspect;
+    const useLandscape169 = this.fullScreenAspect && isWideCameraPhone;
 
     const wrap = this.el('viewport-wrap');
     const layout = this.el('app-layout');
@@ -2630,6 +2664,8 @@ class Vf1ViewerApp {
     layout.classList.toggle('portrait-43', usePortrait43);
     wrap.classList.toggle('landscape-43', useLandscape43);
     layout.classList.toggle('landscape-43', useLandscape43);
+    wrap.classList.toggle('landscape-169', useLandscape169);
+    layout.classList.toggle('landscape-169', useLandscape169);
 
     // Automatically swap between saved Portrait and Landscape virtual pad layouts on orientation change!
     const nextOrient = this.detectVPadOrientation();
@@ -3098,12 +3134,15 @@ class Vf1ViewerApp {
 
   private updatePlayBottomHint(): void {
     const bar = this.el('hud-bottom');
+    const wrap = this.el('viewport-wrap');
     // Hide bottom hint bar when physical controller is connected, when virtual pad is active, or when Move HUD is OFF!
     if (!this.showMoveAndInputHud || this.connectedGamepadCount > 0 || this.showTouchPad) {
       bar.style.display = 'none';
+      wrap.classList.add('no-bottom-hint');
       return;
     }
     bar.style.display = 'flex';
+    wrap.classList.remove('no-bottom-hint');
     bar.textContent =
       this.cpuDifficulty === 'human'
         ? '1P: WASD + J(P)/K(K)/L(G) · 投げ: J+L / U · 2P: Arrows + N/M/, · 投げ: N+, / .'

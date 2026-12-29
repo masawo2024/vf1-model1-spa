@@ -310,6 +310,7 @@ export class Vf1InputController {
   private prevGpUp = false;
   private prevGpDown = false;
   private prevGpRawBtns: boolean[] = new Array(16).fill(false);
+  private prevVpUi = { left: false, right: false, up: false, down: false, confirm: false };
   private lastGpCount = -1;
   private lastGpLabel = '';
   private gpIdleProbeTick = 0;
@@ -582,6 +583,56 @@ export class Vf1InputController {
       rawPressedButtonIdx,
       count,
     };
+  }
+
+  /**
+   * Poll virtual Astro City stick & virtual G/P/K buttons for UI navigation (REMATCH / 終了してデモへ / TAP TO PLAY).
+   * Returns rising-edge directional & confirm events cleanly without interfering with layout edit mode.
+   */
+  public pollVirtualPadUiNav(): {
+    leftPressed: boolean;
+    rightPressed: boolean;
+    upPressed: boolean;
+    downPressed: boolean;
+    confirmPressed: boolean;
+  } {
+    if (this.editMode) {
+      this.prevVpUi.left = false;
+      this.prevVpUi.right = false;
+      this.prevVpUi.up = false;
+      this.prevVpUi.down = false;
+      this.prevVpUi.confirm = false;
+      return {
+        leftPressed: false,
+        rightPressed: false,
+        upPressed: false,
+        downPressed: false,
+        confirmPressed: false,
+      };
+    }
+    const left = this.stickDirs.left;
+    const right = this.stickDirs.right;
+    const up = this.stickDirs.up;
+    const down = this.stickDirs.down;
+    const confirm =
+      this.activeActions.p ||
+      this.activeActions.k ||
+      this.activeActions.g ||
+      this.activeActions.throw;
+
+    const out = {
+      leftPressed: left && !this.prevVpUi.left,
+      rightPressed: right && !this.prevVpUi.right,
+      upPressed: up && !this.prevVpUi.up,
+      downPressed: down && !this.prevVpUi.down,
+      confirmPressed: confirm && !this.prevVpUi.confirm,
+    };
+    this.prevVpUi.left = left;
+    this.prevVpUi.right = right;
+    this.prevVpUi.up = up;
+    this.prevVpUi.down = down;
+    this.prevVpUi.confirm = confirm;
+    return out;
   }
 
   public setEnabled(enabled: boolean): void {

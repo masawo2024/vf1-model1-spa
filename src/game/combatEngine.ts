@@ -179,6 +179,9 @@ export interface FighterState extends PoseInputState {
   pounceGravity: number;
   /** MoveFrame at which a high-leap pounce actually touched down (0 while still airborne) */
   pounceLandedAtFrame: number;
+  /** V60 sec[2] 66F airborne hold frame & 670 ground-impact frame for 0xFECE4E high-leap pounce sync */
+  pounceHold66F: number;
+  pounceImpact670: number;
   /** V60 639[R19] jump duration flag (0 = short hop, 0x24=36f / Kage 0x2C=44f = high jump) */
   jumpDur60: number;
   /** Remaining 60Hz frames of physical mat-bounce recoil after taking a down attack */
@@ -557,6 +560,8 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     pounceIsHigh: false,
     pounceGravity: 0,
     pounceLandedAtFrame: 0,
+    pounceHold66F: 18,
+    pounceImpact670: 19,
     jumpDur60: 0,
     downHitReactFrames: 0,
     postThrowDown: false,
@@ -1910,11 +1915,8 @@ export class Vf1CombatEngine {
         this.applyAttackRootAdvance(f, spec, timing, fwdX, fwdZ, 1.0);
       }
 
-      const pounceRecoveryExtra =
-        f.moveId === 'pounce' && f.pounceIsHigh && f.pounceLandedAtFrame > 0
-          ? Math.max(0, f.pounceLandedAtFrame - timing.startup60)
-          : 0;
-      if (f.moveFrame >= timing.total60 + pounceRecoveryExtra) {
+      const pounceEnd60 = this.getPounceEndFrame60(f, timing.total60);
+      if (f.moveFrame >= pounceEnd60) {
         const endedMove = f.moveId;
         // Authentic 1993 VF1 V60 script header bitflag (b[9] & 0x18 === 0x18 -> ends grounded -> transition to getup!)
         if (getV60RomMoveData(f.fighterId, endedMove)?.endsGrounded) {
@@ -2243,11 +2245,8 @@ export class Vf1CombatEngine {
           f.z = Math.max(-lim, Math.min(lim, f.z));
         }
       }
-      const pounceRecoveryExtra =
-        f.moveId === 'pounce' && f.pounceIsHigh && f.pounceLandedAtFrame > 0
-          ? Math.max(0, f.pounceLandedAtFrame - timing.startup60)
-          : 0;
-      if (f.moveFrame >= timing.total60 + pounceRecoveryExtra) {
+      const pounceEnd60 = this.getPounceEndFrame60(f, timing.total60);
+      if (f.moveFrame >= pounceEnd60) {
         f.state = f.y > 0.01 ? 'jump' : 'idle';
         f.moveId = null;
         f.stateFrame = 0;
@@ -2687,7 +2686,7 @@ export class Vf1CombatEngine {
     }
   }
 
-  /** Authentic 1993 VF1 V60 0xFF5F6F pounce scripts: 208[R17] (short) vs 278[R17] (high-leap) + sec[6] (669, 170A, 1702, 1706) */
+  /** Authentic 1993 VF1 V60 0xFF5F6F pounce scripts: 208[R17] (short) vs 278[R17] (high-leap) + sec[2] (66F/670) + sec[6] (669, 170A, 1702, 1706) */
   private static readonly V60_POUNCE_208_278: Record<
     string,
     {
@@ -2697,24 +2696,42 @@ export class Vf1CombatEngine {
       highHit30: number;
       shortDur30: number;
       highDur30: number;
+      highHold66F: number;
+      highImpact670: number;
       highG669: number;
       high170A: number;
       highOffX1702: number;
       highOffZ1706: number;
     }
   > = {
-    akira:  { shortDmg: 20, highDmg: 20, shortHit30: 5,  highHit30: 5,  shortDur30: 36, highDur30: 36, highG669: 1.0, high170A: 20, highOffX1702: 0.00, highOffZ1706: 0.60 }, // 0x1b6 (278=NONE)
-    pai:    { shortDmg: 30, highDmg: 40, shortHit30: 7,  highHit30: 7,  shortDur30: 41, highDur30: 41, highG669: 2.0, high170A: 18, highOffX1702: 0.00, highOffZ1706: 0.14 }, // 0x1e8 / 0x326
-    lau:    { shortDmg: 30, highDmg: 25, shortHit30: 11, highHit30: 11, shortDur30: 35, highDur30: 35, highG669: 1.0, high170A: 22, highOffX1702: 0.00, highOffZ1706: 0.15 }, // 0x17d / 0x333
-    wolf:   { shortDmg: 30, highDmg: 40, shortHit30: 24, highHit30: 24, shortDur30: 37, highDur30: 37, highG669: 3.0, high170A: 20, highOffX1702: 0.50, highOffZ1706: 0.26 }, // 0x1d5 / 0x325
-    jeffry: { shortDmg: 30, highDmg: 40, shortHit30: 20, highHit30: 18, shortDur30: 56, highDur30: 50, highG669: 1.0, high170A: 25, highOffX1702: 0.00, highOffZ1706: 0.32 }, // 0x2ea / 0x147
-    kage:   { shortDmg: 40, highDmg: 30, shortHit30: 21, highHit30: 7,  shortDur30: 45, highDur30: 65, highG669: 1.0, high170A: 26, highOffX1702: 0.00, highOffZ1706: 0.00 }, // 0x2ee / 0x1b7
-    sarah:  { shortDmg: 30, highDmg: 40, shortHit30: 28, highHit30: 28, shortDur30: 43, highDur30: 43, highG669: 2.0, high170A: 20, highOffX1702: 0.26, highOffZ1706: 0.25 }, // 0x1d6 / 0x327
-    jacky:  { shortDmg: 30, highDmg: 40, shortHit30: 28, highHit30: 28, shortDur30: 43, highDur30: 43, highG669: 2.0, high170A: 20, highOffX1702: 0.26, highOffZ1706: 0.25 }, // 0x1d6 / 0x327
-    dural:  { shortDmg: 30, highDmg: 30, shortHit30: 7,  highHit30: 7,  shortDur30: 65, highDur30: 65, highG669: 1.0, high170A: 26, highOffX1702: 0.00, highOffZ1706: 0.00 }, // 0x1b7 / 0x1b7
+    akira:  { shortDmg: 20, highDmg: 20, shortHit30: 5,  highHit30: 5,  shortDur30: 36, highDur30: 36, highHold66F: 18, highImpact670: 19, highG669: 1.0, high170A: 20, highOffX1702: 0.00, highOffZ1706: 0.60 }, // 0x1b6 (278=NONE)
+    pai:    { shortDmg: 30, highDmg: 40, shortHit30: 7,  highHit30: 7,  shortDur30: 41, highDur30: 41, highHold66F: 18, highImpact670: 19, highG669: 2.0, high170A: 18, highOffX1702: 0.00, highOffZ1706: 0.14 }, // 0x1e8 / 0x326
+    lau:    { shortDmg: 30, highDmg: 25, shortHit30: 11, highHit30: 11, shortDur30: 35, highDur30: 35, highHold66F: 11, highImpact670: 19, highG669: 1.0, high170A: 22, highOffX1702: 0.00, highOffZ1706: 0.15 }, // 0x17d / 0x333
+    wolf:   { shortDmg: 30, highDmg: 40, shortHit30: 24, highHit30: 24, shortDur30: 37, highDur30: 37, highHold66F: 17, highImpact670: 18, highG669: 3.0, high170A: 20, highOffX1702: 0.50, highOffZ1706: 0.26 }, // 0x1d5 / 0x325
+    jeffry: { shortDmg: 30, highDmg: 40, shortHit30: 20, highHit30: 18, shortDur30: 56, highDur30: 50, highHold66F: 15, highImpact670: 17, highG669: 1.0, high170A: 25, highOffX1702: 0.00, highOffZ1706: 0.32 }, // 0x2ea / 0x147
+    kage:   { shortDmg: 40, highDmg: 30, shortHit30: 21, highHit30: 7,  shortDur30: 45, highDur30: 65, highHold66F: 24, highImpact670: 25, highG669: 1.0, high170A: 26, highOffX1702: 0.00, highOffZ1706: 0.00 }, // 0x2ee / 0x1b7
+    sarah:  { shortDmg: 30, highDmg: 40, shortHit30: 28, highHit30: 28, shortDur30: 43, highDur30: 43, highHold66F: 18, highImpact670: 19, highG669: 2.0, high170A: 20, highOffX1702: 0.26, highOffZ1706: 0.25 }, // 0x1d6 / 0x327
+    jacky:  { shortDmg: 30, highDmg: 40, shortHit30: 28, highHit30: 28, shortDur30: 43, highDur30: 43, highHold66F: 18, highImpact670: 19, highG669: 2.0, high170A: 20, highOffX1702: 0.26, highOffZ1706: 0.25 }, // 0x1d6 / 0x327
+    dural:  { shortDmg: 30, highDmg: 30, shortHit30: 7,  highHit30: 7,  shortDur30: 65, highDur30: 65, highHold66F: 24, highImpact670: 25, highG669: 1.0, high170A: 26, highOffX1702: 0.00, highOffZ1706: 0.00 }, // 0x1b7 / 0x1b7
   };
 
-  /** Authentic 1993 VF1 Leaping Down Attack (↑+P Pounce — 1:1 port of V60 0xFEBDC3..0xFECCC2!) */
+  private getPounceTbl(fighterId: string) {
+    const base = fighterId.replace(/-2p$/, '');
+    const key = base.startsWith('akira') ? 'akira' : base;
+    return Vf1CombatEngine.V60_POUNCE_208_278[key];
+  }
+
+  private getPounceEndFrame60(f: FighterState, fallbackTotal60: number): number {
+    if (f.moveId === 'pounce' && f.pounceIsHigh && f.pounceLandedAtFrame > 0) {
+      const pTbl = this.getPounceTbl(f.fighterId);
+      const dur30 = pTbl ? pTbl.highDur30 : Math.round(fallbackTotal60 * 0.5);
+      const impact30 = f.pounceImpact670 || (pTbl ? pTbl.highImpact670 : 19);
+      return f.pounceLandedAtFrame + Math.max(8, (dur30 - impact30) * 2);
+    }
+    return fallbackTotal60;
+  }
+
+  /** Authentic 1993 VF1 Leaping Down Attack (↑+P Pounce — 1:1 port of V60 0xFEC889..0xFECAF2 + 0xFECE4E!) */
   private startPounceAttack(f: FighterState, opp: FighterState, startY = 0): void {
     this.startAttack(f, 'pounce');
     const timing = getFighterMoveTiming(f.fighterId, 'pounce');
@@ -2731,15 +2748,17 @@ export class Vf1CombatEngine {
     const targetZ = opp.z - uz * 0.45;
     const dx = targetX - f.x;
     const dz = targetZ - f.z;
-    const pTbl = Vf1CombatEngine.V60_POUNCE_208_278[f.fighterId];
+    const pTbl = this.getPounceTbl(f.fighterId);
+    f.pounceHold66F = pTbl?.highHold66F ?? 18;
+    f.pounceImpact670 = pTbl?.highImpact670 ?? 19;
     if (isHigh && pTbl) {
-      // Exact 1:1 port of V60 fe01f9 (0x3C32675B = 9.80001 m/s^2) + febdc3..febe81:
+      // Exact 1:1 port of V60 fe01f9 (0x3C32675B = 9.80001 m/s^2) + fec966..feca19:
       //   eff_g = 669[R25] * 9.80001 m/s^2    (1.0 / 2.0 / 3.0 from sec[6]!)
-      //   T     = (170A[R25] + 2) / 30 s      (exact 30Hz flight duration from sec[6]!)
+      //   T     = 170A[R25] / 30 s            (exact 30Hz high-leap pounce flight duration @ 0xFEC966!)
       //   vy    = 0.5 * eff_g * T + (0 - startY) / T
       const V60_G = 9.80001;
       const effG = pTbl.highG669 * V60_G;
-      const tFrames30 = pTbl.high170A + 2;
+      const tFrames30 = pTbl.high170A;
       const flightTime = tFrames30 / 30;
       const flightFrames60 = tFrames30 * 2;
       f.y = startY;
@@ -3053,9 +3072,10 @@ export class Vf1CombatEngine {
       spec.isPounce && att.pounceIsHigh
         ? (att.pounceLandedAtFrame > 0 ? att.pounceLandedAtFrame : att.pounceHitFrame60)
         : 0;
+    // V60 0xFECE4E: High-leap pounce triggers hit & impact pose (670) right ON touchdown (never 3f early in mid-air!)
     const hitStart =
       highLandAnchor > 0
-        ? Math.max(8, highLandAnchor - 3)
+        ? highLandAnchor
         : timing.startup60;
     const activeEnd =
       highLandAnchor > 0
@@ -3077,8 +3097,8 @@ export class Vf1CombatEngine {
         (def.state === 'juggle' && def.y < 0.35));
     if (isLandingDownHit) {
       if (!spec.hitsDowned) return;
-      // On high-leap pounce, attacker MUST actually be descending close to the opponent's body (not 1m up in the air!)
-      if (spec.isPounce && att.pounceIsHigh && att.y > 0.45) return;
+      // On high-leap pounce, attacker MUST have actually touched down (y <= 0.12) so hit & animation frame 670 align 1:1!
+      if (spec.isPounce && att.pounceIsHigh && att.y > 0.12) return;
       const isAkira2Hit =
         att.fighterId.startsWith('akira') &&
         (att.moveId === 'lowDown' || att.moveId === 'pounce');
@@ -3205,7 +3225,7 @@ export class Vf1CombatEngine {
       def.airLandBounce = true;
       def.postThrowDown = false;
       this.sparkQueue.push({ x: def.x, y: 0.25, z: def.z, kind: 'heavy' });
-      const pounceTbl = spec.isPounce ? Vf1CombatEngine.V60_POUNCE_208_278[att.fighterId] : undefined;
+      const pounceTbl = spec.isPounce ? this.getPounceTbl(att.fighterId) : undefined;
       const downRom = getV60RomMoveData(att.fighterId, att.moveId);
       const rawDownDmg = pounceTbl
         ? (att.pounceIsHigh ? pounceTbl.highDmg : pounceTbl.shortDmg)
