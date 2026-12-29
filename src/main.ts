@@ -259,7 +259,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v147 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v148 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -3508,6 +3508,11 @@ class Vf1ViewerApp {
       const lines = snap.bannerSub ? [displayTitle, snap.bannerSub] : [displayTitle];
       const bannerCanvas = this.el<HTMLCanvasElement>('hud-banner-canvas');
       if (this.romFont && this.romFont.drawToCanvas(bannerCanvas, lines, 'yellow', 8)) {
+        const isGiant = lines.length === 1 && displayTitle.length <= 4; // K.O., GO!
+        const isTwoLine = lines.length >= 2; // ROUND 1 / READY
+        bannerCanvas.classList.toggle('banner-giant', isGiant);
+        bannerCanvas.classList.toggle('banner-2line', isTwoLine);
+        bannerCanvas.classList.toggle('banner-1line', !isGiant && !isTwoLine);
         bannerCanvas.style.display = 'block';
         this.el('hud-banner-title').style.display = 'none';
         this.el('hud-banner-sub').style.display = 'none';
@@ -3615,22 +3620,21 @@ class Vf1ViewerApp {
       }
     };
 
-    // Exact V60 0xFFB86B..0xFFB915 + 68k 0x0582C Hit Impact Dispatcher:
+    // Exact V60 0xFFB842..0xFFB915 + 68k 0x0582C Hit Impact Dispatcher:
+    //   - Counter-Hit multiplies R16 damage by 1.5x (0xFFB847), and does NOT force #23 on light punches!
     //   - Custom FDA83F[hitSfxIdx]: Akira Mouko (#48+#53), Tetsuzanko/Rimon (#50+#53), Somersault (#41+#43)...
-    //   - Normal damage tier:
+    //   - Normal damage tier (post-counter R16):
     //       Fist (limb 5/6 -> 0xFFBFD7): <20:#21, 20..39:#22, >=40:#23
     //       Non-fist / Kick / Elbow / Knee (0xFFBFCB): <20:#18, 20..39:#19, >=40:#20
-    //   - Counter Hit: rings Chip 1 #23 (383ms metallic "GAKIIN!" ring!)
+    //     (So a 10..12 dmg counter jab = 15..18 < 20 stays crisp light #21, while a 30 dmg counter = 45 >= 40
+    //      naturally hits Tier 2 #20/#23 heavy counter smash!)
     //   - Defender is Dural (0xFFB903 / 0xFFB8EE): Fist=#14 (#9E0E7F), Non-fist=#15 (#9E0F7F)!
-    const triggerV60HitSfx = (isCounter: boolean) => {
+    const triggerV60HitSfx = () => {
       const dmg = ev.damage ?? (ev.kind === 'hitHeavy' ? 24 : 12);
       const isKick = !!ev.isKick;
       const sfxIdx = ev.hitSfxIdx ?? 0;
 
-      if (isCounter) {
-        // Authentic 1993 VF1 Counter-Hit metallic "GAKIIN!" (#23 @ 24kHz, 383ms ring)
-        triggerChip1(23, RATE_REG3_00, 1.0, 0);
-      } else if (sfxIdx === 1) {
+      if (sfxIdx === 1) {
         triggerChip1(48, RATE_REG3_00, 0.96, 0);
         triggerChip1(53, RATE_REG3_00, 0.78, 0);
       } else if (sfxIdx === 2 || sfxIdx === 3) {
@@ -3670,13 +3674,9 @@ class Vf1ViewerApp {
         break;
       }
       case 'hitLight':
-        triggerV60HitSfx(false);
-        break;
       case 'hitHeavy':
-        triggerV60HitSfx(false);
-        break;
       case 'hitCounter':
-        triggerV60HitSfx(true);
+        triggerV60HitSfx();
         break;
       case 'guard':
         // Exact V60 0xFFB7F3 (#9E077F) -> 68k 0x0582C + 7*4 = 0x05848 -> Chip 1 #8 (209ms, 1854Hz crisp guard block!)

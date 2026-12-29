@@ -245,7 +245,8 @@ export function getVictoryExpressionCue(
   victoryVariant: number
 ): { triggerFrame60: number; exprId: number } {
   const baseId = fighterId.replace(/-2p$/, '');
-  const isVarA = victoryVariant === 0;
+  // Matches combatPose.ts: variant 1 plays Victory B (0x1DC[R17]); variants 0 & 2 play Victory A (0x1D8[R17])!
+  const isVarA = victoryVariant !== 1;
   if (baseId === 'akira' && isVarA) {
     // 0x5b (Akira Victory A "十年早いんだよ！"): 0x28 (40f @ 30Hz = 80f @ 60Hz) -> EXPR 1 (wide red shouting mouth!)
     return { triggerFrame60: 80, exprId: 1 };

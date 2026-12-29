@@ -768,6 +768,8 @@ export class Vf1CombatEngine {
 
   private roundWinnerSlot: 0 | 1 | -1 = -1;
   private roundVictoryTriggered = false;
+  private victoryVoiceEmitted = false;
+  private postKoActionEndFrame = 0;
   private roundEndCause: 'ko' | 'ringout' | 'timeover' = 'ko';
 
   /** Authentic 1993 VF1 Post-Round Slow-Motion Instant Replay state (zero-GC scratch render states) */
@@ -901,6 +903,8 @@ export class Vf1CombatEngine {
     this.phaseFrame = 0;
     this.roundWinnerSlot = -1;
     this.roundVictoryTriggered = false;
+    this.victoryVoiceEmitted = false;
+    this.postKoActionEndFrame = 0;
     this.roundEndCause = 'ko';
     this.replayRing.length = 0;
     this.replayClip.length = 0;
@@ -1094,20 +1098,27 @@ export class Vf1CombatEngine {
         this.stepFighterPhysicsOnly(this.p2);
       }
 
-      // Record post-KO / Ring-Out frames (including any post-KO follow-up hit!) into Instant Replay!
-      if (!this.replayDone && this.roundEndCause !== 'timeover' && this.phaseFrame <= 80) {
+      // Record ALL post-KO / Ring-Out frames continuously until Replay cuts (NEVER stop at phaseFrame <= 80!),
+      // so post-KO down attacks / combos running past 80f are captured completely from start to finish!
+      if (!this.replayDone && this.roundEndCause !== 'timeover') {
         this.recordReplayFrame();
       }
 
-      // Authentic 1993 Sega Model 1 Post-Round Instant Replay cut (~1.4s after K.O. / Ring Out,
-      // waiting briefly if winner is currently mid-pounce/mid-attack so the post-KO hit lands cleanly!)
+      // Authentic 1993 Sega Model 1 Post-Round Instant Replay cut (V60 0xFE3097..0xFE30AA):
+      // Wait for any in-progress post-KO attack / pounce / jump / throw to COMPLETE + 18f follow-through
+      // (up to 210f = 3.5s ceiling) so Replay NEVER cuts off a down attack mid-move!
+      const rw = this.roundWinnerSlot === 0 ? this.p1 : this.roundWinnerSlot === 1 ? this.p2 : null;
       const winnerBusy =
         this.roundEndCause === 'ko' &&
-        this.roundWinnerSlot !== -1 &&
+        rw !== null &&
         (this.activeThrow !== null ||
-          (this.roundWinnerSlot === 0 ? this.p1 : this.p2).state === 'attack' ||
-          (this.roundWinnerSlot === 0 ? this.p1 : this.p2).state === 'jump');
-      const replayCutFrame = winnerBusy ? 128 : 90;
+          rw.state === 'attack' ||
+          rw.state === 'jump' ||
+          rw.state === 'throw_exec');
+      if (winnerBusy) {
+        this.postKoActionEndFrame = Math.max(this.postKoActionEndFrame, this.phaseFrame + 18);
+      }
+      const replayCutFrame = Math.min(210, Math.max(90, this.postKoActionEndFrame));
       if (
         !this.replayDone &&
         this.replayEnabled &&
@@ -1115,7 +1126,7 @@ export class Vf1CombatEngine {
         this.roundEndCause !== 'timeover' &&
         this.phaseFrame >= replayCutFrame
       ) {
-        const clipLen = Math.min(130, this.replayRing.length);
+        const clipLen = Math.min(180, this.replayRing.length);
         if (clipLen >= 16) {
           this.replayClip = this.replayRing.slice(this.replayRing.length - clipLen);
           this.replaySubTick = 0;
@@ -1128,7 +1139,9 @@ export class Vf1CombatEngine {
         this.replayDone = true;
       }
 
-      // Trigger Winner's ROM Victory Pose & Victory Voice (after replay when replay is active, or immediately when disabled / Time Over!)
+      // Trigger Winner's ROM Victory Pose (V60 0x1D8/0x1DC[R17]); its 0xF7 03 Victory Voice is emitted
+      // inside stepFighterPhysicsOnly at exact V60 frame 30@30Hz (stateFrame === 60) in perfect lip-sync
+      // with 0xF8 mouth opening (f25=50f / Akira VicA f40=80f)!
       const allowVictoryNow =
         this.replayDone ||
         !this.replayEnabled ||
@@ -1142,21 +1155,22 @@ export class Vf1CombatEngine {
           roundWinner.y <= 0.01;
         if ((this.phaseFrame >= 44 && winnerFinishedAction) || this.phaseFrame >= 84) {
           this.roundVictoryTriggered = true;
+          this.victoryVoiceEmitted = false;
           roundWinner.state = 'victory';
           roundWinner.stateFrame = 0;
           roundWinner.moveId = null;
           roundWinner.victoryVariant = ((roundWinner.victoryVariant + 1) % 3) as 0 | 1 | 2;
           roundWinner.vx = 0;
           roundWinner.vz = 0;
-          this.sfxQueue.push({
-            kind: 'victory',
-            fighterId: roundWinner.fighterId,
-            victoryVariant: roundWinner.victoryVariant,
-          });
         }
       }
 
-      if (allowVictoryNow && this.phaseFrame >= 188) {
+      // Hold long enough after Victory Pose starts so V60 f30 (60f) voice + mouth + "YOU WIN!" finish cleanly!
+      const victoryDone =
+        rw !== null && rw.state === 'victory'
+          ? rw.stateFrame >= 156
+          : this.phaseFrame >= 246;
+      if (allowVictoryNow && victoryDone) {
         if (this.p1.wins >= ROUNDS_TO_WIN || this.p2.wins >= ROUNDS_TO_WIN) {
           this.phase = 'match_end';
           this.phaseFrame = 0;
@@ -1165,13 +1179,9 @@ export class Vf1CombatEngine {
           this.bannerTitle = `${winner.name} WINS`;
           this.bannerSub = '';
           if (winner.state !== 'victory') {
+            this.victoryVoiceEmitted = false;
             winner.state = 'victory';
             winner.stateFrame = 0;
-            this.sfxQueue.push({
-              kind: 'victory',
-              fighterId: winner.fighterId,
-              victoryVariant: winner.victoryVariant,
-            });
           }
         } else {
           this.roundNumber++;
@@ -1193,8 +1203,7 @@ export class Vf1CombatEngine {
                 : this.p2;
         this.bannerTitle = `${w.name} WINS`;
       }
-      this.p1.stateFrame++;
-      this.p2.stateFrame++;
+      // NOTE: stepFighterPhysicsOnly ALREADY increments stateFrame++ (do NOT double-increment!)
       this.stepFighterPhysicsOnly(this.p1);
       this.stepFighterPhysicsOnly(this.p2);
       return;
@@ -2678,6 +2687,18 @@ export class Vf1CombatEngine {
     // instead of freezing permanently on B1#26 frame 27 with neck/head lifted off the mat!
     if (f.downHitReactFrames > 0) {
       f.downHitReactFrames--;
+    }
+
+    // Exact V60 0x1D8/0x1DC[R17] Victory Script opcode `0x1E 0xF7 0x03`:
+    // ALL 16 Victory A & B scripts fire Victory Voice at f30 @ 30Hz = stateFrame 60 (1.00s into pose),
+    // synchronized directly with 0xF8 mouth opening (f25=50f / Akira VicA f40=80f)!
+    if (f.state === 'victory' && !this.victoryVoiceEmitted && f.stateFrame >= 60) {
+      this.victoryVoiceEmitted = true;
+      this.sfxQueue.push({
+        kind: 'victory',
+        fighterId: f.fighterId,
+        victoryVariant: f.victoryVariant,
+      });
     }
 
     // Keep winner's in-progress attack / dash / getup animating naturally during Ring Out & KO
@@ -4613,6 +4634,8 @@ export class Vf1CombatEngine {
     winner.wins++;
     this.roundWinnerSlot = winner.slot;
     this.roundVictoryTriggered = false;
+    this.victoryVoiceEmitted = false;
+    this.postKoActionEndFrame = 0;
     this.roundEndCause = 'ko';
     this.replayDone = false;
     this.phase = 'round_end';
@@ -4638,14 +4661,11 @@ export class Vf1CombatEngine {
     winner.state = 'victory';
     winner.stateFrame = 0;
     this.roundVictoryTriggered = true;
+    this.victoryVoiceEmitted = false;
+    this.postKoActionEndFrame = 0;
     this.bannerTitle = 'TIME OVER';
     this.bannerSub = '';
     this.sfxQueue.push({ kind: 'timeOver' });
-    this.sfxQueue.push({
-      kind: 'victory',
-      fighterId: winner.fighterId,
-      victoryVariant: winner.victoryVariant,
-    });
   }
 
   /**
@@ -5284,7 +5304,7 @@ export class Vf1CombatEngine {
       cameraShake: this.cameraShake,
       sfx: tickSfx,
     });
-    if (this.replayRing.length > 180) {
+    if (this.replayRing.length > 240) {
       this.replayRing.shift();
     }
   }
