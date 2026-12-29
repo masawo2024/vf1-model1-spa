@@ -304,6 +304,7 @@ export interface CombatRenderFrame {
   replayProgress: number;
   replayWinnerSlot: 0 | 1 | -1;
   introProgress?: number;
+  roundNumber?: number;
 }
 
 // Authentic 1993 Virtua Fighter 1 physics tuning (60 Hz fixed timestep)
@@ -740,6 +741,11 @@ export class Vf1CombatEngine {
     atkClip?: DecodedRomMotion;
     defClip?: DecodedRomMotion;
     firstOutSlot: -1 | 0 | 1;
+    /** Live V60 0xFED2D0..0xFED4DF vertical drop velocity when attacker/defender crosses solid ringDeckHalfExtent */
+    atkDropVy: number;
+    defDropVy: number;
+    atkTouchedOuter: boolean;
+    defTouchedOuter: boolean;
   } | null = null;
   private motionCatalog: RomMotionCatalog | null = null;
   public cameraShake = 0;
@@ -4524,6 +4530,10 @@ export class Vf1CombatEngine {
       atkClip,
       defClip,
       firstOutSlot: -1,
+      atkDropVy: 0,
+      defDropVy: 0,
+      atkTouchedOuter: false,
+      defTouchedOuter: false,
     };
 
     // Play attacker's exact V60 0xF7 throw kiai row right when the throw locks in!
@@ -4560,12 +4570,16 @@ export class Vf1CombatEngine {
       t.originX + -rx * cosY + rz * sinY,
       t.originZ + rx * sinY + rz * cosY,
     ];
-    const lim = this.ringHalfExtent;
-    const isOutside = (wx: number, wz: number) =>
-      this.ringOutEnabled && (Math.abs(wx) > lim || Math.abs(wz) > lim);
+    const deckLim = this.ringDeckHalfExtent;
+    const rimLim = this.ringHalfExtent;
+    const isOffDeck = (wx: number, wz: number) =>
+      this.ringOutEnabled && (Math.abs(wx) > deckLim || Math.abs(wz) > deckLim);
+    const isOverRim = (wx: number, wz: number) =>
+      this.ringOutEnabled && (Math.abs(wx) > rimLim || Math.abs(wz) > rimLim);
 
-    // Track live world positions of BOTH thrower & victim per frame so Neckbreaker Drop (B2#13/14)
-    // and all throws know EXACTLY who crossed the ring edge FIRST (e.g. attacker at z=+2.91m before defender at +1.92m)!
+    // Track live world positions of BOTH thrower & victim per frame AND integrate real V60 gravity
+    // (0xFED2D0..0xFED4DF) onto att.y / def.y whenever a fighter moves past the solid stone ringDeckHalfExtent!
+    // Prevents Sarah →+P+G (B2#13) or Pai ←→+P+G from ever landing/floating at ring height Y=0 outside the ring!
     let liveAx = t.originX;
     let liveAy = 1.0;
     let liveAz = t.originZ;
@@ -4582,15 +4596,48 @@ export class Vf1CombatEngine {
       [liveDx, liveDz] = bakeWorld(drx, drz);
       liveAy = ary;
       liveDy = dry;
-      if (t.firstOutSlot === -1 && this.ringOutEnabled && t.frame >= t.slam60 - 4) {
-        const aOut = isOutside(liveAx, liveAz) && liveAy <= 0.55;
-        const dOut = isOutside(liveDx, liveDz) && liveDy <= 0.55;
-        if (aOut && !dOut) t.firstOutSlot = att.slot;
-        else if (dOut && !aOut) t.firstOutSlot = def.slot;
-        else if (aOut && dOut) {
-          const aEx = Math.max(Math.abs(liveAx), Math.abs(liveAz));
-          const dEx = Math.max(Math.abs(liveDx), Math.abs(liveDz));
-          t.firstOutSlot = aEx >= dEx ? att.slot : def.slot;
+
+      if (this.ringOutEnabled) {
+        const dropStartFrame = Math.max(8, t.slam60 - 20);
+        // Attacker live gravity off solid stone deck (V60 -5E[R25] / -28[R25]):
+        const attOffNow = isOffDeck(liveAx, liveAz);
+        if (attOffNow && (att.y < -0.001 || t.frame >= dropStartFrame || liveAy < 0.72)) {
+          if (!t.atkTouchedOuter) {
+            t.atkDropVy += VF1_V60_GRAVITY * DT;
+            att.y += t.atkDropVy * DT;
+            if (att.y <= OUTER_GROUND_Y) {
+              att.y = OUTER_GROUND_Y;
+              t.atkDropVy = 0;
+              // Grounded-ending attacker touches outer floor when body reaches mat (liveAy <= 0.35);
+              // standing-ending attacker touches outer floor on feet immediately at att.y === OUTER_GROUND_Y!
+              if (!t.atkEndsGrounded || liveAy <= 0.35) {
+                t.atkTouchedOuter = true;
+                if (t.firstOutSlot === -1) t.firstOutSlot = att.slot;
+                if (t.atkEndsGrounded) {
+                  this.sfxQueue.push({ kind: 'matLand', fighterId: att.fighterId, isOutside: true });
+                }
+              }
+            }
+          }
+        }
+        // Defender live gravity off solid stone deck:
+        const defOffNow = isOffDeck(liveDx, liveDz);
+        if (defOffNow && (def.y < -0.001 || t.frame >= dropStartFrame || liveDy < 0.72)) {
+          if (!t.defTouchedOuter) {
+            t.defDropVy += VF1_V60_GRAVITY * DT;
+            def.y += t.defDropVy * DT;
+            if (def.y <= OUTER_GROUND_Y) {
+              def.y = OUTER_GROUND_Y;
+              t.defDropVy = 0;
+              if (t.defEndsStanding || liveDy <= 0.35) {
+                t.defTouchedOuter = true;
+                if (t.firstOutSlot === -1) t.firstOutSlot = def.slot;
+                if (!t.defEndsStanding) {
+                  this.sfxQueue.push({ kind: 'matLand', fighterId: def.fighterId, isOutside: true });
+                }
+              }
+            }
+          }
         }
       }
     }
@@ -4616,10 +4663,8 @@ export class Vf1CombatEngine {
         }
       } else {
         const [endDefX, endDefZ] = hasLiveClips ? [liveDx, liveDz] : bakeWorld(t.defEnd[0], t.defEnd[1]);
-        const [endAtkX, endAtkZ] = hasLiveClips ? [liveAx, liveAz] : bakeWorld(t.atkEnd[0], t.atkEnd[1]);
-        const defOffRing = isOutside(endDefX, endDefZ);
-        const atkOffRing = t.atkEndsGrounded && isOutside(endAtkX, endAtkZ);
-        if (!defOffRing && !atkOffRing) {
+        const defOffRing = isOffDeck(endDefX, endDefZ);
+        if (!defOffRing) {
           def.hp = Math.max(0, def.hp - slamDmg);
           this.cameraShake = 0.14;
           this.sfxQueue.push({ kind: 'throwSlam', fighterId: def.fighterId });
@@ -4627,9 +4672,6 @@ export class Vf1CombatEngine {
           if (def.hp <= 0 && this.phase === 'fighting') {
             this.triggerKo(att, def, true);
           }
-        } else if (!defOffRing) {
-          // Victim slammed on ring even though attacker flew off the edge (e.g. Neckbreaker Drop edge self-ringout!)
-          def.hp = Math.max(0, def.hp - slamDmg);
         }
       }
       const pushDirX = Math.sin(t.yaw);
@@ -4651,21 +4693,20 @@ export class Vf1CombatEngine {
       }
     }
 
-    // V60 0xFED6A9..0xFED7A1: If a fighter landed/flew OFF the ring pedestal during the throw,
-    // release right after slam when their body reaches ring-deck height so they drop naturally onto OUTER_GROUND_Y (-0.50m)
-    // instead of lying suspended on thin air at Y=0 until duration60!
-    const earlyOffRingRelease =
+    // Exact V60 0xFED536..0xFED7B9: Release throw into Ring Out as soon as EITHER fighter has actually
+    // touched OUTER_GROUND_Y (-0.50m) after the slam frame (NEVER floating at Y=0 and NEVER re-launching
+    // into a second mid-air knockdown after landing!).
+    const outerTouchRelease =
       this.ringOutEnabled &&
       t.slamDone &&
-      t.frame >= t.slam60 + 2 &&
       hasLiveClips &&
-      ((isOutside(liveAx, liveAz) && liveAy <= 0.45) || (isOutside(liveDx, liveDz) && liveDy <= 0.45));
+      (t.atkTouchedOuter || t.defTouchedOuter);
 
-    if (t.frame < t.duration60 && !earlyOffRingRelease) return;
+    if (t.frame < t.duration60 && !outerTouchRelease) return;
 
-    // Bake exact final (or release-moment) ROM (X, Z) coordinates into world space!
-    const [ax, az] = earlyOffRingRelease ? [liveAx, liveAz] : bakeWorld(t.atkEnd[0], t.atkEnd[1]);
-    const [dxPos, dzPos] = earlyOffRingRelease ? [liveDx, liveDz] : bakeWorld(t.defEnd[0], t.defEnd[1]);
+    // Bake exact final (or outer-touchdown) ROM (X, Z) coordinates into world space!
+    const [ax, az] = outerTouchRelease ? [liveAx, liveAz] : bakeWorld(t.atkEnd[0], t.atkEnd[1]);
+    const [dxPos, dzPos] = outerTouchRelease ? [liveDx, liveDz] : bakeWorld(t.defEnd[0], t.defEnd[1]);
 
     // Apply authentic baked ROM world positions directly (no invented pull-back clamp when ring-out is enabled!)
     if (this.ringOutEnabled) {
@@ -4679,11 +4720,14 @@ export class Vf1CombatEngine {
     def.x = dxPos;
     def.z = dzPos;
 
-    // Face attacker toward defender, and align defender's knockdown yaw to match throwDef's EXACT final head direction!
-    // (Prevents 180° head-flip on Lau / Jacky / Wolf / Jeffry throws when transitioning thrown -> knockdown!)
+    // Determine off-deck status BEFORE clearing activeThrow so grounded-ending attackers (e.g. Sarah B2#13)
+    // keep their exact t.yaw orientation instead of flipping 180° head-over-feet on outer-ground landing!
+    const attOffDeck = isOffDeck(att.x, att.z) || t.atkTouchedOuter;
+    const defOffDeck = isOffDeck(def.x, def.z) || t.defTouchedOuter;
+
     const fdx = def.x - att.x;
     const fdz = def.z - att.z;
-    if (fdx * fdx + fdz * fdz > 0.002) {
+    if (!(t.atkEndsGrounded && (attOffDeck || isOverRim(att.x, att.z))) && fdx * fdx + fdz * fdz > 0.002) {
       att.facingYaw = Math.atan2(fdx, fdz);
     }
     def.facingYaw = t.yaw + t.defEndKdYawOffset;
@@ -4693,23 +4737,24 @@ export class Vf1CombatEngine {
     def.throwAttackerId = undefined;
     def.activeThrowSlot = undefined;
 
-    // Check Ring Out FIRST if still fighting and either attacker or defender went past the ring edge!
-    // (If KO already triggered on the ring at slam60, do NOT overwrite K.O. or double-increment wins!)
-    const attOutFinal = isOutside(att.x, att.z);
-    const defOutFinal = isOutside(def.x, def.z);
-    if (this.phase === 'fighting' && (attOutFinal || defOutFinal)) {
+    // Case 1: Either fighter went PAST the solid stone ringDeckHalfExtent (truly outside the ring!)
+    // Exact V60 0xFED536..0xFED7B9: whoever touched OUTER_GROUND_Y (-0.50m) FIRST loses!
+    // - Grounded-ending loser already at -0.50m -> settles seamlessly into B1#116 flat supine rest (ZERO fake re-launch!)
+    // - Standing-ending loser -> lands STANDING ON FEET (ringoutKind = 'landStand') at -0.50m (NEVER knocked down!)
+    // - Still-descending loser -> continues falling smoothly from exact current (y, vy) under gravity!
+    if (this.phase === 'fighting' && (attOffDeck || defOffDeck)) {
       let loser: FighterState;
       let winner: FighterState;
-      if (attOutFinal && !defOutFinal) {
-        loser = att;
-        winner = def;
-      } else if (defOutFinal && !attOutFinal) {
-        loser = def;
-        winner = att;
-      } else if (t.firstOutSlot === att.slot) {
+      if (t.firstOutSlot === att.slot) {
         loser = att;
         winner = def;
       } else if (t.firstOutSlot === def.slot) {
+        loser = def;
+        winner = att;
+      } else if (attOffDeck && !defOffDeck) {
+        loser = att;
+        winner = def;
+      } else if (defOffDeck && !attOffDeck) {
         loser = def;
         winner = att;
       } else {
@@ -4719,34 +4764,92 @@ export class Vf1CombatEngine {
         winner = loser === att ? def : att;
       }
 
-      // Drop loser smoothly onto OUTER_GROUND_Y (-0.50m) with real gravity (NEVER stuck at y=0!)
+      const loserIsGrounded = loser === att ? t.atkEndsGrounded : !t.defEndsStanding;
+      const loserTouched = loser === att ? t.atkTouchedOuter : t.defTouchedOuter;
+      const loserDropVy = loser === att ? t.atkDropVy : t.defDropVy;
+      const winnerIsGrounded = winner === att ? t.atkEndsGrounded : !t.defEndsStanding;
+      const winnerOffDeck = winner === att ? attOffDeck : defOffDeck;
+      const winnerTouched = winner === att ? t.atkTouchedOuter : t.defTouchedOuter;
+      const winnerDropVy = winner === att ? t.atkDropVy : t.defDropVy;
+
       const edgeOutX = Math.abs(loser.x) >= Math.abs(loser.z) ? Math.sign(loser.x) : 0;
       const edgeOutZ = Math.abs(loser.z) > Math.abs(loser.x) ? Math.sign(loser.z) : 0;
+
+      // If loser is standing-ending and hasn't touched -0.50m yet, let them finish falling cleanly on their feet
+      // through normal stepFighter() + checkRingOut() -> landStand right on touchdown!
+      if (!loserIsGrounded && !loserTouched && loser.y > OUTER_GROUND_Y + 0.02) {
+        loser.state = 'jump';
+        loser.stateFrame = 0;
+        loser.vy = Math.min(loserDropVy, -0.8);
+        loser.vx = edgeOutX * 0.85;
+        loser.vz = edgeOutZ * 0.85;
+        winner.state = winner === def ? (t.defEndsStanding ? 'idle' : 'knockdown') : t.atkEndsGrounded ? 'getup' : 'idle';
+        winner.stateFrame = 0;
+        winner.postThrowDown = winner === def && !t.defEndsStanding;
+        if (!winnerOffDeck) {
+          winner.y = 0;
+          winner.vy = 0;
+          winner.vx = 0;
+          winner.vz = 0;
+        } else {
+          winner.vy = winnerTouched ? 0 : Math.min(winnerDropVy, -0.6);
+          if (winnerTouched) winner.y = OUTER_GROUND_Y;
+          this.enforceOuterRingBodyClearance(winner, winnerIsGrounded);
+        }
+        return;
+      }
+
       loser.state = 'ringout';
       loser.stateFrame = 0;
-      loser.ringoutKind = 'air';
-      loser.postThrowDown = true;
-      loser.airLandBounce = false;
-      const deckLim = this.ringDeckHalfExtent;
-      if (edgeOutX !== 0 && Math.abs(loser.x) < deckLim + 0.45) loser.x = edgeOutX * (deckLim + 0.45);
-      if (edgeOutZ !== 0 && Math.abs(loser.z) < deckLim + 0.45) loser.z = edgeOutZ * (deckLim + 0.45);
-      loser.y = Math.max(0.02, earlyOffRingRelease ? Math.max(0.02, (loser === att ? liveAy : liveDy) - 0.12) : 0.02);
-      loser.vx = edgeOutX * 2.2;
-      loser.vz = edgeOutZ * 2.2;
-      loser.vy = -1.2;
+      if (!loserIsGrounded) {
+        // Exact V60 0xFED710..0xFED79C: Standing thrower/victim lands CLEANLY ON FEET at OUTER_GROUND_Y (-0.50m)!
+        loser.ringoutKind = 'landStand';
+        loser.postThrowDown = false;
+        loser.airLandBounce = false;
+        loser.y = OUTER_GROUND_Y;
+        loser.vy = 0;
+        loser.vx = edgeOutX * 0.35;
+        loser.vz = edgeOutZ * 0.35;
+        this.enforceOuterRingBodyClearance(loser, false);
+      } else if (loserTouched || loser.y <= OUTER_GROUND_Y + 0.02) {
+        // Already descended smoothly under real gravity onto OUTER_GROUND_Y (-0.50m) -> seamless B1#116 flat rest!
+        loser.ringoutKind = 'air';
+        loser.postThrowDown = true;
+        loser.airLandBounce = true;
+        loser.y = OUTER_GROUND_Y;
+        loser.vy = 0;
+        loser.vx = edgeOutX * 0.45;
+        loser.vz = edgeOutZ * 0.45;
+        this.enforceOuterRingBodyClearance(loser, true);
+      } else {
+        // Still descending above -0.50m -> continue real continuous parabolic fall (NEVER reset y back up to +0.02!)
+        loser.ringoutKind = 'air';
+        loser.postThrowDown = true;
+        loser.airLandBounce = false;
+        loser.vy = Math.min(loserDropVy, -1.0);
+        loser.vx = edgeOutX * 1.1;
+        loser.vz = edgeOutZ * 1.1;
+        this.enforceOuterRingBodyClearance(loser, true);
+      }
 
-      // Put winner into grounded recovery — AND if winner ALSO went outside the ring (both fell off),
-      // drop winner physically onto OUTER_GROUND_Y (-0.50m) too so winner never floats at Y=0!
-      winner.state = winner === def ? 'knockdown' : t.atkEndsGrounded ? 'getup' : 'idle';
+      // Put winner into natural recovery — preserving real gravity if winner ALSO went off-deck!
+      winner.state = winner === def ? (t.defEndsStanding ? 'idle' : 'knockdown') : t.atkEndsGrounded ? 'getup' : 'idle';
       winner.stateFrame = 0;
-      winner.postThrowDown = winner === def;
-      if (isOutside(winner.x, winner.z)) {
+      winner.postThrowDown = winner === def && !t.defEndsStanding;
+      if (winnerOffDeck) {
         const wOutX = Math.abs(winner.x) >= Math.abs(winner.z) ? Math.sign(winner.x) : 0;
         const wOutZ = Math.abs(winner.z) > Math.abs(winner.x) ? Math.sign(winner.z) : 0;
-        winner.y = 0.04;
-        winner.vy = -1.0;
-        winner.vx = wOutX * 1.4;
-        winner.vz = wOutZ * 1.4;
+        if (winnerTouched || winner.y <= OUTER_GROUND_Y + 0.02) {
+          winner.y = OUTER_GROUND_Y;
+          winner.vy = 0;
+          winner.vx = wOutX * 0.35;
+          winner.vz = wOutZ * 0.35;
+        } else {
+          winner.vy = Math.min(winnerDropVy, -0.8);
+          winner.vx = wOutX * 1.0;
+          winner.vz = wOutZ * 1.0;
+        }
+        this.enforceOuterRingBodyClearance(winner, winnerIsGrounded);
       } else {
         winner.y = 0;
         winner.vy = 0;
@@ -4768,9 +4871,16 @@ export class Vf1CombatEngine {
       return;
     }
 
-    // Attacker returns to idle (or smoothly springs up via getup after a suplex/brainbuster!)
-    att.state = t.atkEndsGrounded ? 'getup' : 'idle';
+    // Case 2: Both stayed on/inside the solid stone deck (<= ringDeckHalfExtent)!
+    // If either ended on the 31cm stone rim (ringHalfExtent < |x| <= ringDeckHalfExtent), release normally at y=0
+    // so checkRingOut() immediately triggers V60 rim balance-loss (fwd/back or downFwd/downBack) with ZERO teleport!
+    att.y = 0;
+    att.vy = 0;
+    def.y = 0;
+    def.vy = 0;
+    att.state = t.atkEndsGrounded && isOverRim(att.x, att.z) ? 'knockdown' : t.atkEndsGrounded ? 'getup' : 'idle';
     att.stateFrame = 0;
+    if (att.state === 'knockdown') att.postThrowDown = true;
 
     // Check KO — atomic B1#116 handoff (triggerKo already fired at exact V60 slam60 frame!)
     if (def.hp <= 0) {
@@ -4778,9 +4888,9 @@ export class Vf1CombatEngine {
       def.stateFrame = 0;
       def.downHitTaken = false;
       def.postThrowDown = !t.defEndsStanding;
-      if (defOutFinal) {
-        def.y = Math.max(0.02, earlyOffRingRelease ? Math.max(0.02, liveDy - 0.12) : 0.02);
-        def.vy = -1.2;
+      if (defOffDeck) {
+        def.vy = Math.min(t.defDropVy, -1.0);
+        this.enforceOuterRingBodyClearance(def, !t.defEndsStanding);
       }
       if (this.phase === 'fighting') {
         this.triggerKo(att, def, true);
@@ -5655,7 +5765,9 @@ export class Vf1CombatEngine {
       cameraShake: this.cameraShake,
       replayProgress: 0,
       replayWinnerSlot: this.roundWinnerSlot,
-      introProgress: this.phase === 'intro' ? Math.min(1, this.phaseFrame / 106) : 1,
+      // Exact V60 0xFD15CA..0xFD16C2 (fr=1 -> fr=31 = 30f @ 30Hz = 60f @ 60Hz = 1.000s, finishing right before READY! at f62)
+      introProgress: this.phase === 'intro' ? Math.min(1, this.phaseFrame / 60) : 1,
+      roundNumber: this.roundNumber,
     };
   }
 

@@ -38,6 +38,7 @@ export interface PlayCameraFrame {
   replayProgress?: number;
   replayWinnerSlot?: 0 | 1 | -1;
   introProgress?: number;
+  roundNumber?: number;
   /** Hide 2P fighter mesh during solo Opening Attract Demo showcase */
   hideP2?: boolean;
   /** Optional cinematic camera override for Opening Attract Demo */
@@ -59,17 +60,28 @@ interface V60StageFlyInSpec {
   look: [number, number, number];
 }
 
-const V60_STAGE_INTRO_FLYIN: Record<ArcadeStageThemeId, V60StageFlyInSpec> = {
-  jacky:  { mode: 1, pos: [ 0.000,  3.239, 20.363], look: [0, 1.239, 0] }, // [0] @0xFD15CA far stadium zoom-in
-  jeffry: { mode: 2, pos: [-4.980,  3.239,  0.000], look: [0, 1.239, 0] }, // [1] @0xFD15E9 orbital swoop
-  sarah:  { mode: 1, pos: [ 0.000,  0.139,  2.363], look: [0, 1.239, 0] }, // [2] @0xFD1608 low crane-up zoom-out
-  kage:   { mode: 2, pos: [ 3.730,  0.239,  3.730], look: [0, 1.239, 0] }, // [3] @0xFD1627 low diagonal orbit
-  pai:    { mode: 1, pos: [ 0.000, 19.239,  5.363], look: [0, 1.239, 0] }, // [4] @0xFD1646 high overhead drop
-  wolf:   { mode: 2, pos: [-3.730,  0.239,  3.730], look: [0, 1.239, 0] }, // [5] @0xFD1665 low-left diagonal orbit
-  lau:    { mode: 1, pos: [ 0.000,  0.239,  5.363], look: [0, 1.239, 0] }, // [6] @0xFD1684 low pedestal rise
-  akira:  { mode: 2, pos: [ 4.450,  4.239,  0.000], look: [0, 1.239, 0] }, // [7] @0xFD16A3 high-right orbital sweep
-  dural:  { mode: 1, pos: [ 0.000,  3.239, 16.500], look: [0, 1.239, 0] }, // Final stage dramatic far zoom-in
-  none:   { mode: 1, pos: [ 0.000,  3.239, 14.000], look: [0, 1.239, 0] },
+const V60_STAGE_INTRO_FLYIN_LIST: V60StageFlyInSpec[] = [
+  { mode: 1, pos: [ 0.000,  3.239, 20.363], look: [0, 1.239, 0] }, // [0] @0xFD15CA far stadium zoom-in
+  { mode: 2, pos: [-4.980,  3.239,  0.000], look: [0, 1.239, 0] }, // [1] @0xFD15E9 left orbital swoop
+  { mode: 1, pos: [ 0.000,  0.139,  2.363], look: [0, 1.239, 0] }, // [2] @0xFD1608 low crane-up zoom-out
+  { mode: 2, pos: [ 3.730,  0.239,  3.730], look: [0, 1.239, 0] }, // [3] @0xFD1627 low-right diagonal orbit
+  { mode: 1, pos: [ 0.000, 19.239,  5.363], look: [0, 1.239, 0] }, // [4] @0xFD1646 high overhead drop
+  { mode: 2, pos: [-3.730,  0.239,  3.730], look: [0, 1.239, 0] }, // [5] @0xFD1665 low-left diagonal orbit
+  { mode: 1, pos: [ 0.000,  0.239,  5.363], look: [0, 1.239, 0] }, // [6] @0xFD1684 low pedestal rise
+  { mode: 2, pos: [ 4.450,  4.239,  0.000], look: [0, 1.239, 0] }, // [7] @0xFD16A3 high-right orbital sweep
+];
+
+const V60_STAGE_INTRO_BASE_IDX: Record<ArcadeStageThemeId, number> = {
+  jacky: 0,
+  jeffry: 1,
+  sarah: 2,
+  kage: 3,
+  pai: 4,
+  wolf: 5,
+  lau: 6,
+  akira: 7,
+  dural: 0,
+  none: 0,
 };
 
 export interface PerformanceTelemetry {
@@ -977,6 +989,7 @@ export class Model1Viewer {
             replayProgress = 0,
             replayWinnerSlot = -1,
             introProgress = 1,
+            roundNumber = 1,
             hideP2 = false,
             customCamera = null,
           } = this.latestPlayFrame;
@@ -1113,7 +1126,8 @@ export class Model1Viewer {
               dtSec,
               replayProgress,
               replayWinnerSlot,
-              introProgress
+              introProgress,
+              roundNumber
             );
           }
         }
@@ -1225,7 +1239,8 @@ export class Model1Viewer {
     dtSec: number,
     replayProgress = 0,
     replayWinnerSlot: 0 | 1 | -1 = -1,
-    introProgress = 1
+    introProgress = 1,
+    roundNumber = 1
   ): void {
     // During synchronized ROM throws OR grounded Ring-Out slips (which use applyRootXZ=true),
     // track actual 3D pelvis world positions so the camera frames the fallen fighter outside the ring cleanly!
@@ -1416,10 +1431,18 @@ export class Model1Viewer {
     let hardCut = false;
     let usePolarCombatOrbit = false;
     if (phase === 'intro' && introProgress < 1) {
-      // Exact V60 0xFD15CA..0xFD16C2 Stage Round-Start Camera Fly-In!
-      const fly = V60_STAGE_INTRO_FLYIN[this.currentStageThemeId] ?? V60_STAGE_INTRO_FLYIN.jacky;
+      // Exact 1993 NEC V60 Stage Round-Start Camera Fly-In (0xFF110A..0xFF1129 + 0xFF2800..0xFF2C64):
+      // - 8 ROM presets @ 0xFD15CA..0xFD16C2 cycled round-by-round (0xFE209D: inc.b 5011F8; and.b #7)
+      // - Exact duration: 30 ticks @ 30Hz = 60 frames @ 60Hz = 1.000s (finishes right as READY! appears)
+      // - Exact Mode-9 quadratic ease-out curve on BOTH mode=1 & mode=2 (0xFF28AB #3D842104 = 2/31,
+      //   0xFF28C4 #3D088880 = 1/30 -> vel -= decel every tick -> s(t) = 1 - (1 - t)^2 = 2t - t^2)!
+      const baseIdx = V60_STAGE_INTRO_BASE_IDX[this.currentStageThemeId] ?? 0;
+      const flyIdx = (baseIdx + Math.max(0, roundNumber - 1)) & 7;
+      const fly = V60_STAGE_INTRO_FLYIN_LIST[flyIdx];
       const t = Math.max(0, Math.min(1, introProgress));
-      // Smooth landing into exact live combat camera (camDist, camHeight) with zero snap at GO!
+      const eased = 1 - (1 - t) * (1 - t); // Exact V60 constant-deceleration integral (2x initial zoom velocity!)
+
+      // Smooth landing into exact live combat camera (camDist, camHeight) with zero snap at READY!/GO!
       const endPosX = midX + perpX * camDist;
       const endPosY = camHeight;
       const endPosZ = midZ + perpZ * camDist;
@@ -1428,34 +1451,34 @@ export class Model1Viewer {
       const endLookZ = midZ;
 
       if (fly.mode === 2) {
-        // Exact V60 0xFF2989..0xFF2ABA orbital arc sweeping smoothly from stage start -> combat camera!
+        // Exact V60 0xFF2989..0xFF2ABA + 0xFF2B97 orbital arc with quadratic ease-out!
         const sLx = fly.look[0];
         const sLy = fly.look[1];
         const sLz = fly.look[2];
         const rStart = Math.hypot(fly.pos[0] - sLx, fly.pos[1] - sLy, fly.pos[2] - sLz);
         const rEnd = Math.hypot(endPosX - endLookX, endPosY - endLookY, endPosZ - endLookZ);
-        const rCur = rStart + (rEnd - rStart) * t;
-        const cx = fly.pos[0] + (endPosX - fly.pos[0]) * t;
-        const cy = fly.pos[1] + (endPosY - fly.pos[1]) * t;
-        const cz = fly.pos[2] + (endPosZ - fly.pos[2]) * t;
-        const lx = sLx + (endLookX - sLx) * t;
-        const ly = sLy + (endLookY - sLy) * t;
-        const lz = sLz + (endLookZ - sLz) * t;
+        const rCur = rStart + (rEnd - rStart) * eased;
+        const cx = fly.pos[0] + (endPosX - fly.pos[0]) * eased;
+        const cy = fly.pos[1] + (endPosY - fly.pos[1]) * eased;
+        const cz = fly.pos[2] + (endPosZ - fly.pos[2]) * eased;
+        const lx = sLx + (endLookX - sLx) * eased;
+        const ly = sLy + (endLookY - sLy) * eased;
+        const lz = sLz + (endLookZ - sLz) * eased;
         const dNow = Math.max(0.001, Math.hypot(cx - lx, cy - ly, cz - lz));
         const sc = rCur / dNow;
         this.camDesiredPos.set(lx + (cx - lx) * sc, ly + (cy - ly) * sc, lz + (cz - lz) * sc);
         this.camDesiredLook.set(lx, ly, lz);
       } else {
-        // Exact V60 0xFF2ABD..0xFF2C2A linear zoom-in / crane-in from stage vista!
+        // Exact V60 0xFF2ABD..0xFF2C2A + 0xFF2B97 zoom-in / crane-in with quadratic ease-out!
         this.camDesiredPos.set(
-          fly.pos[0] + (endPosX - fly.pos[0]) * t,
-          fly.pos[1] + (endPosY - fly.pos[1]) * t,
-          fly.pos[2] + (endPosZ - fly.pos[2]) * t
+          fly.pos[0] + (endPosX - fly.pos[0]) * eased,
+          fly.pos[1] + (endPosY - fly.pos[1]) * eased,
+          fly.pos[2] + (endPosZ - fly.pos[2]) * eased
         );
         this.camDesiredLook.set(
-          fly.look[0] + (endLookX - fly.look[0]) * t,
-          fly.look[1] + (endLookY - fly.look[1]) * t,
-          fly.look[2] + (endLookZ - fly.look[2]) * t
+          fly.look[0] + (endLookX - fly.look[0]) * eased,
+          fly.look[1] + (endLookY - fly.look[1]) * eased,
+          fly.look[2] + (endLookZ - fly.look[2]) * eased
         );
       }
       if (!this.wasIntroCam) {
