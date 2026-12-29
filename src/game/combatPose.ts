@@ -87,7 +87,7 @@ export interface PoseInputState {
   /** Total 60Hz frames of active guard-deflect/parry animation */
   guardBlockTotal?: number;
   /** Ring-Out exit mode: grounded slip (B2#590/B1#72), supine overhang drop (B1#83/B1#73), or airborne fall */
-  ringoutKind?: 'fwd' | 'back' | 'downFwd' | 'downBack' | 'air';
+  ringoutKind?: 'fwd' | 'back' | 'downFwd' | 'downBack' | 'air' | 'landStand';
   vx: number;
   vy: number;
   vz: number;
@@ -1192,20 +1192,30 @@ export function selectRomClip(
     }
 
     case 'ringout': {
-      // Authentic 1993 Sega AM2 ROM Ring-Out edge-slip animations:
-      // - Grounded forward edge slip  -> Bank 2 #590 (60f): steps off edge, drops 50cm (rY:+0.99->-0.41m),
-      //   crashes onto outer ground & rolls onto back!
-      // - Grounded backward edge slip -> Bank 1 #72  (25f): stumbles backwards off ledge (rY:+0.96->-0.40m),
-      //   flailing arms onto back on the outer ground!
-      // - Airborne launch Ring-Out    -> ballistic fall to Y=-0.52m, then B1#116 flat supine pose!
+      // Authentic 1993 Sega AM2 V60 ROM Ring-Out animations (0xFED5C7..0xFED7C8):
+      // - Grounded forward foot step-off  -> V60 0xFED5C7 (vid=0x4E = B1#77, 20f): steps down off ledge and lands
+      //   STANDING ON BOTH FEET at outer ground (-0.50m, rY:+0.99->+0.47m, pelvisEnd=0°) — does NOT collapse!
+      // - Grounded backward foot step-off -> V60 0xFED5DE (vid=0x49 = B1#72, 25f): stumbles backwards off ledge onto back!
+      // - Jump landing outside ring       -> V60 0xFED710..0xFED79C ('landStand'): lands STANDING ON BOTH FEET at Y=-0.50m!
+      // - Knocked-down/juggle/throw fall  -> ballistic fall to Y=-0.50m, then B1#116 flat supine pose!
       if (f.ringoutKind === 'fwd') {
-        const clip = catalog.bank2.get(590) ?? b1.get(VF1_BANK1_MOTIONS.ringout);
+        const clip = b1.get(77) ?? b1.get(VF1_BANK1_MOTIONS.ringout);
         return {
           clip,
           frameFloat: clip ? Math.min(clip.frameCount - 1, f.stateFrame * 0.5) : 0,
           loop: false,
           useRomY: true,
           allowNegativeRootY: true,
+        };
+      }
+      if (f.ringoutKind === 'landStand') {
+        // Exact V60 0xFED710..0xFED79C: standing landing on outer arena floor (f.y = -0.50m + idle rootY ~0.96m = +0.46m!)
+        const clip = getMotion(catalog, tbl.idle) ?? b1.get(VF1_BANK1_MOTIONS.idle);
+        return {
+          clip,
+          frameFloat: clip ? (f.stateFrame * 0.5) % Math.max(1, clip.frameCount) : 0,
+          loop: true,
+          useRomY: true,
         };
       }
       if (f.ringoutKind === 'back') {
