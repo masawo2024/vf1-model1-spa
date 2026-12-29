@@ -158,6 +158,12 @@ export class Model1Viewer {
   private camCurrentLook = new THREE.Vector3(0, 0.92, 0);
   private camDesiredPos = new THREE.Vector3(0.25, 1.55, 4.55);
   private camDesiredLook = new THREE.Vector3(0, 0.92, 0);
+  // Exact V60 0xFF1E13..0xFF1F20 2nd-order slew-rate-damped fighter tracking (eliminates zoom pumping on rapid punches!)
+  private camTrackInitialized = false;
+  private camRawPrev = [0, 0, 0, 0]; // [p1x, p1z, p2x, p2z]
+  private camVel = [0, 0, 0, 0];     // [v1x, v1z, v2x, v2z]
+  private camTrack = [0, 0, 0, 0];   // [t1x, t1z, t2x, t2z]
+  private camSmoothedDist = 5.363;
   private camAxisSide = 1;
   private stageVerticalOffsetPct = 0;
   private currentStageThemeId: ArcadeStageThemeId = 'akira';
@@ -1243,6 +1249,49 @@ export class Model1Viewer {
       }
     }
 
+    // Exact V60 0xFF1E13..0xFF1F20 2nd-order slew-rate-damped fighter tracker:
+    //   vel  = 0.948 * vel + 0.052 * (raw - prevRaw)   (exact 60Hz equiv of V60 0.90/0.10 @ 30Hz)
+    //   step = clamp(raw - track, -max(|vel|, floor), +max(|vel|, floor))
+    // Cancels rapid back-and-forth punch-mashing oscillations so the camera NEVER pumps in/out during jab strings,
+    // while tracking real dashes, jumps, and knockbacks smoothly!
+    const rawCoords = [p1x, p1z, p2x, p2z];
+    const snapTracker =
+      !this.camTrackInitialized ||
+      (phase === 'intro' && introProgress < 0.05) ||
+      (phase === 'replay' && !this.wasReplay) ||
+      (phase !== 'replay' && this.wasReplay);
+    if (snapTracker) {
+      this.camTrackInitialized = true;
+      for (let i = 0; i < 4; i++) {
+        this.camRawPrev[i] = rawCoords[i];
+        this.camTrack[i] = rawCoords[i];
+        this.camVel[i] = 0;
+      }
+    } else if (phase === 'fighting') {
+      const stepScale = Math.max(0.25, Math.min(2.5, dtSec * 60));
+      const decay = Math.pow(0.90, 0.5 * stepScale);
+      const gain = 1 - decay;
+      const minFloor = 0.008 * stepScale;
+      for (let i = 0; i < 4; i++) {
+        const diff = rawCoords[i] - this.camRawPrev[i];
+        this.camRawPrev[i] = rawCoords[i];
+        this.camVel[i] = this.camVel[i] * decay + diff * gain;
+        const err = rawCoords[i] - this.camTrack[i];
+        const maxStep = Math.max(Math.abs(this.camVel[i]), minFloor);
+        this.camTrack[i] += Math.abs(err) > maxStep ? Math.sign(err) * maxStep : err;
+      }
+      p1x = this.camTrack[0];
+      p1z = this.camTrack[1];
+      p2x = this.camTrack[2];
+      p2z = this.camTrack[3];
+    } else {
+      for (let i = 0; i < 4; i++) {
+        this.camRawPrev[i] = rawCoords[i];
+        this.camTrack[i] = rawCoords[i];
+        this.camVel[i] = 0;
+      }
+    }
+
     const midX = (p1x + p2x) * 0.5;
     const midZ = (p1z + p2z) * 0.5;
     const maxY = Math.max(Math.max(0, p1.y), Math.max(0, p2.y));
@@ -1268,7 +1317,7 @@ export class Model1Viewer {
     }
 
     // Exact 1993 NEC V60 Combat Camera (0xFF0EFA = 5.363m, 0xFF0EF1 = 1.239m, 0xFF1CD7 = 3.46354 + 0.77419*dist)!
-    // - At 4:3 arcade ratio (1.20..1.48): exact original 1993 Model 1 framing (base ~5.36m, never overly zoomed in!).
+    // - Close combat (dist <= 2.45m) holds rock-steady at V60's 5.363m floor (ZERO zoom pumping on jab exchanges!).
     // - At Wide (16:9+) or Narrow Portrait (Full-Screen mobile): auto-adapt distance via exact frustum projection!
     const safeAspect = Math.max(0.35, this.camera.aspect);
     const halfFovVRad = (this.camera.fov * Math.PI) / 360;
@@ -1278,15 +1327,25 @@ export class Model1Viewer {
     const sideMargin = is43Aspect ? 0.90 : safeAspect > 1.48 ? 1.15 : 0.95;
     const fitHorizDist = (dist * 0.5 + sideMargin) / Math.max(0.12, tanHalfH);
     const fitVertDist = (1.60 + maxY * 0.65) / Math.max(0.18, tanHalfV);
-    // Exact V60 0xFF1CD7 formula (at round start dist=2.46m -> 3.4635 + 2.46*0.7742 = 5.368m!)
-    const v60BaseDist = Math.max(4.95, 3.46354 + dist * 0.77419 + maxY * 0.55);
-    // For very wide screens (>4:3), slightly tighten vertical slack while never going closer than 4.45m
+    // Exact V60 0xFF0EFA (5.363m) close-combat floor + 0xFF1CD7 far separation formula
+    const v60BaseDist = Math.max(5.363, 3.46354 + dist * 0.77419 + maxY * 0.55);
     const wideScale = safeAspect > 1.48 ? Math.max(0.84, Math.min(1.0, 1.38 / safeAspect)) : 1.0;
-    const targetArcadeDist = is43Aspect ? v60BaseDist : Math.max(4.45, v60BaseDist * wideScale);
-    const camDist = Math.min(
+    const targetArcadeDist = is43Aspect ? v60BaseDist : Math.max(4.75, v60BaseDist * wideScale);
+    const rawCamDist = Math.min(
       22.0,
       Math.max(targetArcadeDist, fitHorizDist, fitVertDist)
     );
+    // Smooth distance damping with calm zoom-in (3.2/s) and small 0.05m deadzone so close punches never pump!
+    if (snapTracker || phase !== 'fighting') {
+      this.camSmoothedDist = rawCamDist;
+    } else {
+      const distErr = rawCamDist - this.camSmoothedDist;
+      if (Math.abs(distErr) > 0.05) {
+        const dSpeed = distErr > 0 ? 6.5 : 3.2;
+        this.camSmoothedDist += distErr * (1 - Math.exp(-dSpeed * dtSec));
+      }
+    }
+    const camDist = this.camSmoothedDist;
     // Exact V60 0xFF0EF1 (1.239m) broadcast height, rising gently when pulled far back
     const camHeight = 1.239 + maxY * 0.36 + (dist > 3.8 ? 0.16 : 0) + Math.max(0, camDist - 6.8) * 0.075;
 
@@ -1445,8 +1504,8 @@ export class Model1Viewer {
     } else {
       const curDist = this.camCurrentPos.distanceTo(this.camCurrentLook);
       const wantDist = this.camDesiredPos.distanceTo(this.camDesiredLook);
-      // Track zoom-out faster than zoom-in so fighters never clip off screen edges during fast knockbacks/dashes!
-      const speed = phase === 'replay' ? 6.0 : wantDist > curDist + 0.15 ? 11.5 : 7.5;
+      // Track zoom-out calmly so fighters never clip off screen edges while avoiding punch-mashing jitter!
+      const speed = phase === 'replay' ? 6.0 : wantDist > curDist + 0.25 ? 8.0 : 5.5;
       const lerpRate = 1 - Math.exp(-speed * dtSec);
       this.camCurrentPos.lerp(this.camDesiredPos, lerpRate);
       this.camCurrentLook.lerp(this.camDesiredLook, lerpRate);

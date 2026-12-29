@@ -51,7 +51,7 @@ import {
 import { formatInputGlyphs, MoveTestController } from './game/moveTester';
 import { Vf1AttractDemoDirector } from './game/attractDemo';
 import { decodeRomTitleLogoDataUrl } from './model1/titleLogoDecoder';
-import { Vf1RomFontRenderer } from './model1/romFontRenderer';
+import { Vf1RomFontRenderer, type Vf1CalloutKind } from './model1/romFontRenderer';
 import {
   CHAR_SELECT_HEIGHT,
   CHAR_SELECT_WIDTH,
@@ -259,7 +259,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v148 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v149 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -2480,11 +2480,10 @@ class Vf1ViewerApp {
         ['DEMO PLAY'],
         'yellow'
       );
-      this.romFont.drawToCanvas(
-        this.el<HTMLCanvasElement>('hud-replay-canvas'),
-        ['REPLAY'],
-        'yellow'
-      );
+      const replayCanvas = this.el<HTMLCanvasElement>('hud-replay-canvas');
+      if (!this.romFont.drawCalloutToCanvas(replayCanvas, 'replay')) {
+        this.romFont.drawToCanvas(replayCanvas, ['REPLAY'], 'yellow');
+      }
     }
     this.charSelectRenderer = Vf1RomCharSelectRenderer.create(romSet);
 
@@ -3507,9 +3506,64 @@ class Vf1ViewerApp {
       const displayTitle = fallbackTitle;
       const lines = snap.bannerSub ? [displayTitle, snap.bannerSub] : [displayTitle];
       const bannerCanvas = this.el<HTMLCanvasElement>('hud-banner-canvas');
-      if (this.romFont && this.romFont.drawToCanvas(bannerCanvas, lines, 'yellow', 8)) {
-        const isGiant = lines.length === 1 && displayTitle.length <= 4; // K.O., GO!
-        const isTwoLine = lines.length >= 2; // ROUND 1 / READY
+
+      // Map combat banner state -> exact 1993 VF1 V60 Pack 1 tilemap artwork (0x1Cxxxx) & 496x384 vertical slot!
+      let calloutKind: Vf1CalloutKind | null = null;
+      let posClass: 'pos-set' | 'pos-center' | 'pos-bottom' = 'pos-center';
+      let sizeClass: 'callout-set' | 'callout-set-ready' | 'callout-56' | 'callout-48' = 'callout-56';
+
+      if (displayTitle.startsWith('SET ')) {
+        calloutKind = snap.bannerSub === 'READY' ? 'set_ready' : 'set';
+        posClass = 'pos-set';
+        sizeClass = calloutKind === 'set_ready' ? 'callout-set-ready' : 'callout-set';
+      } else if (displayTitle === 'K.O.' || displayTitle === 'EXCELLENT') {
+        calloutKind = 'ko';
+        posClass = 'pos-center';
+        sizeClass = 'callout-56';
+      } else if (displayTitle === 'RING OUT') {
+        calloutKind = 'ringout';
+        posClass = 'pos-center';
+        sizeClass = 'callout-56';
+      } else if (displayTitle === 'TIME OVER') {
+        calloutKind = 'timeover';
+        posClass = 'pos-center';
+        sizeClass = 'callout-56';
+      } else if (displayTitle === 'DRAW') {
+        calloutKind = 'draw';
+        posClass = 'pos-center';
+        sizeClass = 'callout-56';
+      } else if (displayTitle === 'GAME OVER') {
+        calloutKind = 'gameover';
+        posClass = 'pos-bottom';
+        sizeClass = 'callout-48';
+      } else if (displayTitle.endsWith('WINS')) {
+        calloutKind = 'winner';
+        posClass = 'pos-bottom';
+        sizeClass = 'callout-56';
+      }
+
+      banner.classList.toggle('pos-set', posClass === 'pos-set');
+      banner.classList.toggle('pos-center', posClass === 'pos-center');
+      banner.classList.toggle('pos-bottom', posClass === 'pos-bottom');
+
+      const drewCallout =
+        this.romFont && calloutKind !== null
+          ? this.romFont.drawCalloutToCanvas(bannerCanvas, calloutKind, snap.roundNumber)
+          : false;
+
+      if (drewCallout) {
+        bannerCanvas.classList.toggle('callout-set', sizeClass === 'callout-set');
+        bannerCanvas.classList.toggle('callout-set-ready', sizeClass === 'callout-set-ready');
+        bannerCanvas.classList.toggle('callout-56', sizeClass === 'callout-56');
+        bannerCanvas.classList.toggle('callout-48', sizeClass === 'callout-48');
+        bannerCanvas.classList.remove('banner-giant', 'banner-2line', 'banner-1line');
+        bannerCanvas.style.display = 'block';
+        this.el('hud-banner-title').style.display = 'none';
+        this.el('hud-banner-sub').style.display = 'none';
+      } else if (this.romFont && this.romFont.drawToCanvas(bannerCanvas, lines, 'yellow', 8)) {
+        const isGiant = lines.length === 1 && displayTitle.length <= 4;
+        const isTwoLine = lines.length >= 2;
+        bannerCanvas.classList.remove('callout-set', 'callout-set-ready', 'callout-56', 'callout-48');
         bannerCanvas.classList.toggle('banner-giant', isGiant);
         bannerCanvas.classList.toggle('banner-2line', isTwoLine);
         bannerCanvas.classList.toggle('banner-1line', !isGiant && !isTwoLine);

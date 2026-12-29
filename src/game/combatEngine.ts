@@ -933,8 +933,8 @@ export class Vf1CombatEngine {
     this.pendingLandingBackKick = [false, false];
     this.clearRecoveryEdges(0);
     this.clearRecoveryEdges(1);
-    this.bannerTitle = `ROUND ${this.roundNumber}`;
-    this.bannerSub = 'READY';
+    this.bannerTitle = `SET ${this.roundNumber}`;
+    this.bannerSub = '';
     this.calloutP1 = '';
     this.calloutP2 = '';
     this.calloutTimerP1 = 0;
@@ -1002,12 +1002,18 @@ export class Vf1CombatEngine {
     this.phaseFrame++;
 
     if (this.phase === 'intro') {
-      // Exact V60 0xFD15CA..0xFD16C2 round-start camera fly-in runs 30f @ 30Hz (60f @ 60Hz) into GO!
-      if (this.phaseFrame === 56) {
-        this.bannerTitle = 'GO!';
+      // Exact V60 H1 -> H3 -> H4 (0xFF8F40..0xFF8FE8) + 0xFD15CA..0xFD16C2 round-start sequence:
+      //   f0..23 : "SET <N>" at top (row 9) during stage camera fly-in & "ROUND ONE"
+      //   f24..55: "SET <N>" + giant "READY" (row 14, above fighters!)
+      //   f56    : H4 clears SET & READY immediately and plays Announcer "GO!" voice (NO GO text in VF1 ROM!)
+      if (this.phaseFrame === 24) {
+        this.bannerTitle = `SET ${this.roundNumber}`;
+        this.bannerSub = 'READY';
+      } else if (this.phaseFrame === 56) {
+        this.bannerTitle = '';
         this.bannerSub = '';
         this.sfxQueue.push({ kind: 'roundGo' });
-      } else if (this.phaseFrame >= 76) {
+      } else if (this.phaseFrame >= 68) {
         this.phase = 'fighting';
         this.phaseFrame = 0;
         this.bannerTitle = '';
@@ -4642,8 +4648,10 @@ export class Vf1CombatEngine {
     this.phaseFrame = 0;
     this.hitstopFrames = 0;
     this.cameraShake = fromThrow ? 0.04 : 0.12;
+    // V60 H6 @ 0xFF92F2: On K.O. (including Excellent!), display authentic K.O. graphic (0x1C0F69);
+    // Announcer still speaks "EXCELLENT!" on perfect health.
     const isExcellent = winner.hp === winner.maxHp;
-    this.bannerTitle = isExcellent ? 'EXCELLENT' : 'K.O.';
+    this.bannerTitle = 'K.O.';
     this.bannerSub = '';
     loser.downHitTaken = false;
     this.sfxQueue.push({ kind: 'ko', isExcellent, fromThrow });

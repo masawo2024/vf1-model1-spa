@@ -1,18 +1,35 @@
 /**
- * 1:1 Runtime 1993 Sega Model 1 Virtua Fighter 1 Arcade Bitmap Font Renderer.
- * Decodes Pack 0 (*(0x100000)) directly from the user's locally loaded `mpr-16084.6 + 16085.7`:
- *   - 0x0480..0x06BF (576 tiles = 96 ASCII chars x 2x3 tiles = 16x24px) + Pal Bank 0x09:
- *       Authentic bright arcade YELLOW with dark-blue outline (PRESS START, DEMO PLAY, REPLAY,
- *       ROUND 1, READY, GO!, K.O., RING OUT, EXCELLENT, TIME OVER, WINS, GAME OVER).
- *   - 0x0100..0x033F (576 tiles = 96 ASCII chars x 2x3 tiles = 16x24px) + Pal Bank 0x02:
- *       Authentic metallic CHROME/SILVER gradient with dark-blue outline.
+ * 1:1 Runtime 1993 Sega Model 1 Virtua Fighter 1 Arcade Bitmap Font & Callout Renderer.
+ * Decodes directly from the user's locally loaded `mpr-16084.6 + 16085.7` (`uiTilesRom`)
+ * and `mpr-16090.12 + 16091.13` (`tilemapRom`):
+ *   - Pack 0 (0x0000..0x0FFF):
+ *       0x0480..0x06BF (16x24 yellow font, Pal Bank 0x09) & 0x0100..0x033F (silver font, Pal Bank 0x02).
+ *   - Pack 1 (0x1000..0x1FFF, Pal Banks 0x20..0x36) + V60 0xFF3986 / 0xFF54E1 0x1Cxxxx Tilemaps:
+ *       Authentic 1993 arcade in-game callout artworks decoded 1:1 from ROM:
+ *       SET (0x1C15D7, 64x24) + SET digit 1..9 (0x1C1D69, 24x24), READY (0x1C10EF, 224x56),
+ *       K.O. (0x1C0F69, 128x56), RING OUT (0x1C1375, 312x56), TIME OVER (0x1C1613, 336x56),
+ *       DRAW (0x1C0BEF, 200x56), WINNER (0x1C18FF, 288x56), YOU LOSE (0x1C1B03, 344x56),
+ *       GAME OVER (0x1C0D59, 344x48), REPLAY (0x1C1327, 88x24).
  *
  * ZERO copyrighted ROM bitmaps or font assets are embedded in this source file;
- * all glyphs and RGB555 palettes are decoded strictly at runtime from `vf.zip`.
+ * all tiles, tilemaps, and RGB555 palettes are decoded strictly at runtime from `vf.zip`.
  */
 import type { Model1RomSet } from './romLoader';
 
 export type RomFontStyle = 'yellow' | 'silver';
+
+export type Vf1CalloutKind =
+  | 'set'
+  | 'set_ready'
+  | 'ready'
+  | 'ko'
+  | 'ringout'
+  | 'timeover'
+  | 'draw'
+  | 'winner'
+  | 'youlose'
+  | 'gameover'
+  | 'replay';
 
 export interface RenderedRomText {
   width: number;
@@ -20,20 +37,36 @@ export interface RenderedRomText {
   rgba: Uint8ClampedArray;
 }
 
+const CALLOUT_TILEMAP_ADDR: Record<Exclude<Vf1CalloutKind, 'set' | 'set_ready'>, number> = {
+  ready: 0x1c10ef,    // H3 @ 0xFF8FBD (col=17, row=14, 28x7 = 224x56px, yellow/green)
+  ko: 0x1c0f69,       // H6 @ 0xFF92F2 (col=25, row=21, 16x7 = 128x56px, yellow/red)
+  ringout: 0x1c1375,  // H6 @ 0xFF92DB (col=11, row=21, 39x7 = 312x56px, yellow/red)
+  timeover: 0x1c1613, // H6 @ 0xFF92C4 (col=10, row=21, 42x7 = 336x56px, yellow/red)
+  draw: 0x1c0bef,     // H8 @ 0xFF93B2 (col=17, row=21, 25x7 = 200x56px)
+  winner: 0x1c18ff,   // H8 @ 0xFF940F (col=13, row=38, 36x7 = 288x56px, gold/white)
+  youlose: 0x1c1b03,  // H8 @ 0xFF93E5 (col=10, row=38, 43x7 = 344x56px, gold/white)
+  gameover: 0x1c0d59, // H9 @ 0xFF9454 (col=10, row=39, 43x6 = 344x48px)
+  replay: 0x1c1327,   // H15 @ 0xFF95DC (col=26, row=22, 11x3 = 88x24px, yellow/black)
+};
+
 export class Vf1RomFontRenderer {
-  private readonly vramTiles = new Uint8Array(0x20000);
+  /** 0x0000..0x1FFF tiles (Pack 0 @ 0x0000..0x0FFF + Pack 1 @ 0x1000..0x1FFF) */
+  private readonly vramTiles = new Uint8Array(0x40000);
   private readonly palR = new Uint8Array(4096);
   private readonly palG = new Uint8Array(4096);
   private readonly palB = new Uint8Array(4096);
+  private readonly tilemapRom: Uint8Array | null;
 
-  private constructor(bank01: Uint8Array) {
-    this.loadPack0(bank01);
+  private constructor(bank01: Uint8Array, tilemapRom: Uint8Array | null) {
+    this.tilemapRom = tilemapRom;
+    this.loadPack(bank01, 0);
+    this.loadPack(bank01, 1);
   }
 
   public static create(romSet: Model1RomSet): Vf1RomFontRenderer | null {
     if (!romSet.uiTilesRom || romSet.uiTilesRom.byteLength < 0x100000) return null;
     try {
-      return new Vf1RomFontRenderer(romSet.uiTilesRom);
+      return new Vf1RomFontRenderer(romSet.uiTilesRom, romSet.tilemapRom ?? null);
     } catch {
       return null;
     }
@@ -49,31 +82,33 @@ export class Vf1RomFontRenderer {
     return (buf[off] | (buf[off + 1] << 8)) & 0xffff;
   }
 
-  private loadPack0(bank01: Uint8Array): void {
-    const packAddr = this.u32(bank01, 0);
+  private loadPack(bank01: Uint8Array, packIdx: number): void {
+    const packAddr = this.u32(bank01, packIdx * 4);
+    if (packAddr < 0x100000 || packAddr >= 0x100000 + bank01.byteLength) return;
     const packOff = packAddr - 0x100000;
     const pTiles = this.u32(bank01, packOff);
     const pPals = this.u32(bank01, packOff + 4);
 
-    // Load Pack 0 tile blocks into 0x780000..0x79FFFF
+    // Load Pack tile blocks into 0x780000..0x7BFFFF (vramTiles 0x00000..0x3FFFF)
     let o = pTiles - 0x100000;
-    while (o + 8 <= bank01.byteLength) {
+    while (o >= 0 && o + 8 <= bank01.byteLength) {
       const src = this.u32(bank01, o);
       const dst = this.u32(bank01, o + 4);
       o += 8;
       if (src === 0) break;
       const srcOff = src - 0x100000;
+      if (srcOff < 0 || srcOff + 4 > bank01.byteLength) break;
       const cnt = this.u32(bank01, srcOff);
       const nBytes = cnt * 32;
       const dstOff = dst - 0x780000;
-      if (dstOff >= 0 && dstOff + nBytes <= this.vramTiles.byteLength) {
+      if (dstOff >= 0 && dstOff + nBytes <= this.vramTiles.byteLength && srcOff + 4 + nBytes <= bank01.byteLength) {
         this.vramTiles.set(bank01.subarray(srcOff + 4, srcOff + 4 + nBytes), dstOff);
       }
     }
 
-    // Load Pack 0 RGB555 palette banks into 0x900000..0x901FFF
+    // Load Pack RGB555 palette banks into 0x900000..0x901FFF
     o = pPals - 0x100000;
-    while (o + 4 <= bank01.byteLength) {
+    while (o >= 0 && o + 4 <= bank01.byteLength) {
       const dst = this.u32(bank01, o);
       o += 4;
       if (dst === 0) break;
@@ -82,7 +117,7 @@ export class Vf1RomFontRenderer {
       const dstIdx = (dst - 0x900000) >> 1;
       for (let i = 0; i < cntU16; i++) {
         const idx = dstIdx + i;
-        if (idx >= 0 && idx < 4096) {
+        if (idx >= 0 && idx < 4096 && o + i * 2 + 1 < bank01.byteLength) {
           const c = this.u16(bank01, o + i * 2);
           this.palR[idx] = Math.round(((c & 0x1f) * 255) / 31);
           this.palG[idx] = Math.round((((c >> 5) & 0x1f) * 255) / 31);
@@ -91,6 +126,173 @@ export class Vf1RomFontRenderer {
       }
       o += cntU16 * 2;
     }
+  }
+
+  /** Blit a single 8x8 tile (Model 1 per-128-tile palette bank `tileIdx >> 7`) onto RGBA buffer. */
+  private blitTile8x8(
+    rgba: Uint8ClampedArray,
+    bufW: number,
+    bufH: number,
+    dstX0: number,
+    dstY0: number,
+    tileIdx: number
+  ): void {
+    const t = tileIdx & 0x1fff;
+    // Tile 0x0000 and 0x1000 are empty transparent space tiles in Pack 0 / Pack 1
+    if (t === 0 || t === 0x1000) return;
+    const tileOff = t * 32;
+    if (tileOff + 32 > this.vramTiles.byteLength) return;
+    const palBase = (t >> 7) * 16;
+    for (let y = 0; y < 8; y++) {
+      const py = dstY0 + y;
+      if (py < 0 || py >= bufH) continue;
+      const rowByteOff = tileOff + y * 4;
+      const rowPxOff = py * bufW;
+      for (let x = 0; x < 8; x++) {
+        const px = dstX0 + x;
+        if (px < 0 || px >= bufW) continue;
+        const byteVal = this.vramTiles[rowByteOff + ((x >> 1) ^ 1)];
+        const nib = (x & 1) === 0 ? (byteVal >> 4) & 0x0f : byteVal & 0x0f;
+        if (nib === 0) continue;
+        const pIdx = palBase + nib;
+        const out = (rowPxOff + px) * 4;
+        rgba[out] = this.palR[pIdx];
+        rgba[out + 1] = this.palG[pIdx];
+        rgba[out + 2] = this.palB[pIdx];
+        rgba[out + 3] = 255;
+      }
+    }
+  }
+
+  /** Exact V60 0xFF3986 tilemap blitter (header: u16 base, u16 mode, u32 rows, u32 cols). */
+  private blitFF3986(
+    rgba: Uint8ClampedArray,
+    bufW: number,
+    bufH: number,
+    dstX0: number,
+    dstY0: number,
+    va: number
+  ): { cols: number; rows: number } | null {
+    const tm = this.tilemapRom;
+    if (!tm) return null;
+    const off = va - 0x100000;
+    if (off < 0 || off + 12 > tm.byteLength) return null;
+    const baseT = this.u16(tm, off);
+    const mode = this.u16(tm, off + 2);
+    const rows = this.u32(tm, off + 4);
+    const cols = this.u32(tm, off + 8);
+    if (rows === 0 || cols === 0 || rows > 24 || cols > 64) return null;
+    const dataOff = off + 12;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const idx = r * cols + c;
+        const v = mode === 0 ? tm[dataOff + idx] : this.u16(tm, dataOff + idx * 2);
+        const entry = (baseT + v) & 0xffff;
+        this.blitTile8x8(rgba, bufW, bufH, dstX0 + c * 8, dstY0 + r * 8, entry & 0x1fff);
+      }
+    }
+    return { cols, rows };
+  }
+
+  /** Exact V60 0xFF54E1 indexed digit blitter (`0x1C1D69`, R2 = 0x9880 for SET 1..9). */
+  private blitFF54E1Digit(
+    rgba: Uint8ClampedArray,
+    bufW: number,
+    bufH: number,
+    dstX0: number,
+    dstY0: number,
+    va: number,
+    digitIdx: number,
+    baseWord: number
+  ): boolean {
+    const tm = this.tilemapRom;
+    if (!tm) return false;
+    const off = va - 0x100000;
+    if (off < 0 || off + 10 > tm.byteLength) return false;
+    const mode = this.u16(tm, off + 2);
+    const rows = this.u16(tm, off + 6);
+    const cols = this.u16(tm, off + 8);
+    if (rows === 0 || cols === 0 || rows > 12 || cols > 12) return false;
+    const elemSize = mode === 0 ? 1 : 2;
+    const dataOff = off + 10 + digitIdx * rows * cols * elemSize;
+    if (dataOff + rows * cols * elemSize > tm.byteLength) return false;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const idx = r * cols + c;
+        const v = mode === 0 ? tm[dataOff + idx] : this.u16(tm, dataOff + idx * 2);
+        const entry = (baseWord + v) & 0xffff;
+        this.blitTile8x8(rgba, bufW, bufH, dstX0 + c * 8, dstY0 + r * 8, entry & 0x1fff);
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Render an authentic 1993 Sega Model 1 VF1 callout artwork directly from Pack 1 + tilemapRom!
+   * Preserves exact 496x384 pixel proportions & V60 relative spacing (e.g. SET @ row 9 + READY @ row 14).
+   */
+  public renderV60Callout(kind: Vf1CalloutKind, roundNumber = 1): RenderedRomText | null {
+    const tm = this.tilemapRom;
+    if (!tm) return null;
+
+    if (kind === 'set') {
+      // V60 H1 @ 0xFF8F47..0xFF8F79: SET (col=24, 64x24) + 16px gap + Digit (col=34, 24x24) = 104x24px
+      const width = 104;
+      const height = 24;
+      const rgba = new Uint8ClampedArray(width * height * 4);
+      this.blitFF3986(rgba, width, height, 0, 0, 0x1c15d7);
+      const digit = Math.max(0, Math.min(9, roundNumber % 10));
+      this.blitFF54E1Digit(rgba, width, height, 80, 0, 0x1c1d69, digit, 0x9880);
+      return { width, height, rgba };
+    }
+
+    if (kind === 'set_ready') {
+      // Exact V60 H1+H3 496x384 composite:
+      //   SET <N> at col=24..36 (x=192..296), row=9  (y=72..96)
+      //   READY   at col=17..44 (x=136..360), row=14 (y=112..168)
+      // Local bounding box: width=224px (col 17..44), height=96px (row 9..20 -> y=72..168)!
+      const width = 224;
+      const height = 96;
+      const rgba = new Uint8ClampedArray(width * height * 4);
+      this.blitFF3986(rgba, width, height, (24 - 17) * 8, 0, 0x1c15d7);
+      const digit = Math.max(0, Math.min(9, roundNumber % 10));
+      this.blitFF54E1Digit(rgba, width, height, (34 - 17) * 8, 0, 0x1c1d69, digit, 0x9880);
+      this.blitFF3986(rgba, width, height, 0, (14 - 9) * 8, 0x1c10ef);
+      return { width, height, rgba };
+    }
+
+    const va = CALLOUT_TILEMAP_ADDR[kind];
+    const off = va - 0x100000;
+    if (off < 0 || off + 12 > tm.byteLength) return null;
+    const rows = this.u32(tm, off + 4);
+    const cols = this.u32(tm, off + 8);
+    if (rows === 0 || cols === 0 || rows > 24 || cols > 64) return null;
+    const width = cols * 8;
+    const height = rows * 8;
+    const rgba = new Uint8ClampedArray(width * height * 4);
+    this.blitFF3986(rgba, width, height, 0, 0, va);
+    return { width, height, rgba };
+  }
+
+  public drawCalloutToCanvas(
+    canvas: HTMLCanvasElement,
+    kind: Vf1CalloutKind,
+    roundNumber = 1
+  ): boolean {
+    const rendered = this.renderV60Callout(kind, roundNumber);
+    if (!rendered) return false;
+    canvas.width = rendered.width;
+    canvas.height = rendered.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+    ctx.clearRect(0, 0, rendered.width, rendered.height);
+    const imgData = new ImageData(
+      new Uint8ClampedArray(rendered.rgba),
+      rendered.width,
+      rendered.height
+    );
+    ctx.putImageData(imgData, 0, 0);
+    return true;
   }
 
   /**
