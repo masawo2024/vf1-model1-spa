@@ -1250,19 +1250,30 @@ export function selectRomClip(
           allowNegativeRootY: true,
         };
       }
-      // Airborne / Throw / Self-attack Ring-Out: ALWAYS keep useRomY=true with smooth ballistic fall clip (B1#26)
-      // transitioning cleanly into flat supine rest (B1#116) once landed & settled on OUTER_GROUND_Y (-0.50m)!
+      // Airborne / Throw / Strike Ring-Out:
+      // - If already lying flat from a throw (postThrowDown) on OUTER_GROUND_Y -> atomic B1#116 flat supine rest!
+      // - If knocked out by an opponent's launch/juggle strike & landed on OUTER_GROUND_Y -> play authentic 1993 VF1
+      //   B1#26 f19..29 mat-impact rebound animation smoothly before settling flat (NEVER snap mid-air -> frozen B1#116!)
       if (f.airLandBounce && f.y <= -0.48) {
-        const kdClip = b1.get(116) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
+        if (f.postThrowDown) {
+          const kdClip = b1.get(116) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
+          return {
+            clip: kdClip,
+            frameFloat: 0,
+            loop: false,
+            useRomY: true,
+          };
+        }
+        const landClip = b1.get(26) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
         return {
-          clip: kdClip,
-          frameFloat: 0,
+          clip: landClip,
+          frameFloat: landClip ? Math.min(landClip.frameCount - 1, 19 + f.stateFrame * 0.5) : 0,
           loop: false,
           useRomY: true,
         };
       }
       const clip = b1.get(26) ?? b1.get(VF1_BANK1_MOTIONS.juggle);
-      const maxAirF = clip ? Math.min(clip.frameCount - 1, f.airLandBounce ? 26 : 19) : 0;
+      const maxAirF = clip ? Math.min(clip.frameCount - 1, 19) : 0;
       const startAirF = f.postThrowDown ? 15 : 8;
       return {
         clip,

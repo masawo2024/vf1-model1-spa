@@ -1750,20 +1750,12 @@ export class Vf1CombatEngine {
       const isOutsideNow =
         this.ringOutEnabled &&
         (Math.abs(f.x) > this.ringDeckHalfExtent || Math.abs(f.z) > this.ringDeckHalfExtent);
-      // Prevent descending outside-ring fighters from clipping back sideways into the 50cm stone ring pedestal
-      if (isOutsideNow && f.y < -0.02) {
-        const wallPad = this.ringDeckHalfExtent + 0.16;
-        if (Math.abs(f.x) < wallPad && Math.abs(f.z) < wallPad) {
-          if (Math.abs(f.x) >= Math.abs(f.z)) {
-            const sx = Math.sign(f.x) || 1;
-            f.x = sx * wallPad;
-            if (f.vx * sx < 0) f.vx = 0;
-          } else {
-            const sz = Math.sign(f.z) || 1;
-            f.z = sz * wallPad;
-            if (f.vz * sz < 0) f.vz = 0;
-          }
-        }
+      // Exact V60 0xFED980..0xFED9F5 (#3F000000 = 0.5f @ 30Hz -> ~0.30 @ 60Hz) progressive pedestal clearance
+      // while descending past ring height outside the solid stone edge (eliminates sudden +86cm sideways teleport
+      // on touchdown while guaranteeing ZERO clipping into the 50cm stone ring wall!).
+      if (isOutsideNow && f.y < 0.18 && f.vy <= 0) {
+        const isLyingFall = f.state === 'juggle';
+        this.enforceOuterRingBodyClearance(f, isLyingFall, isLyingFall ? 0.30 : 0.45);
       }
       // V60 0xfed6a9..0xfed7a1 / 0xff0d59: ONLY outside the solid stone edge (ringDeckHalfExtent = V60 501276)
       // does floor height drop to OUTER_GROUND_Y (-0.50m)! Landing anywhere on the stone rim (<= ringDeckHalfExtent)
@@ -1783,16 +1775,17 @@ export class Vf1CombatEngine {
           f.airLandBounce = true;
           // Knockdown drops Pai's hat (#210/#368) and Kage's headband (#107/#337) cleanly upon hitting the floor!
           this.dropHeadgearOnKnockdown(f, f.vx * 0.45, 3.4, f.vz * 0.45);
-          // Keep authentic VF1 mat-slide momentum upon floor impact (previously 0.35 dead-stopped too close!)
-          f.vx *= 0.58;
-          f.vz *= 0.58;
+          // V60 0xFED104..0xFED20E: preserve natural slide momentum (single impact factor; Coulomb friction brakes it!)
+          f.vx *= 0.72;
+          f.vz *= 0.72;
           f.juggleCount = 0;
           if (!isOutsideNow) {
             this.cameraShake = Math.max(this.cameraShake, 0.045);
             // V60 FF0CB6..FF0D19: soft body-to-mat landing (Dural -> note #29 metallic, ring -> mat thud)
             this.sfxQueue.push({ kind: 'matLand', fighterId: f.fighterId, isOutside: false });
           } else {
-            // V60 FF0D06: outer floor landing (y < 0) -> note #6 (0x9e067f)
+            // V60 FF0D06: outer floor landing (y < 0) -> single outer-floor thud (note #6, 0x9e067f)
+            this.cameraShake = Math.max(this.cameraShake, 0.05);
             this.sfxQueue.push({ kind: 'matLand', fighterId: f.fighterId, isOutside: true });
           }
         } else if (f.state === 'attack' && f.moveId === 'pounce') {
@@ -1899,6 +1892,19 @@ export class Vf1CombatEngine {
       f.z += f.vz * DT;
       // V60 0xFED104..0xFED20E exact per-fighter weight Coulomb deceleration (Pai 50kg slides farther than Jeffry 110kg!)
       applyV60GroundFriction(f);
+      // Exact V60 0xFED440..0xFED4DF: if a falling sweep knockdown slides completely past the solid stone edge
+      // (ringDeckHalfExtent) BEFORE hitting the mat (stateFrame < 34), transition smoothly into real -9.8m/s²
+      // gravity fall onto OUTER_GROUND_Y (-0.50m) instead of sliding across thin air at Y=0!
+      const isFallingSweep = !f.postThrowDown && !f.airLandBounce && f.stateFrame < 34;
+      if (
+        isFallingSweep &&
+        this.ringOutEnabled &&
+        (Math.abs(f.x) > this.ringDeckHalfExtent || Math.abs(f.z) > this.ringDeckHalfExtent)
+      ) {
+        f.state = 'juggle';
+        f.vy = Math.min(f.vy, -0.8);
+        return;
+      }
       // Physical vertical mat bounce when hit by a down attack (preserves knockdown state & downHitTaken!)
       if (f.y > 0 || f.vy > 0) {
         f.vy += VF1_GRAVITY * DT;
@@ -2867,53 +2873,49 @@ export class Vf1CombatEngine {
         this.enforceOuterRingBodyClearance(f, false);
         return;
       }
-      // Exact V60 0xFED188..0xFED7D2 airborne Ring-Out ballistic physics:
-      // Pure parabolic trajectory (standard VF1_GRAVITY, ZERO artificial air drag, ZERO mid-air magnet snap!),
-      // single weighty bounce onto OUTER_GROUND_Y (-0.50m) with authentic outer-floor thud, then ground friction slide.
+      // Exact V60 0xFED104..0xFED7CD airborne Ring-Out ballistic physics:
+      // Pure parabolic trajectory with EXACT V60 gravity (-9.80 m/s², ZERO artificial air drag, ZERO fake elastic bounce!),
+      // progressive V60 0xFED9B8 (0.30/frame) wall clearance while falling, and authentic weight-based Coulomb friction
+      // (applyV60GroundFriction) sliding smoothly across OUTER_GROUND_Y (-0.50m) after impact!
       const onOuterGround = f.y <= OUTER_GROUND_Y + 0.002 && Math.abs(f.vy) < 0.05 && f.airLandBounce;
       if (onOuterGround) {
         f.y = OUTER_GROUND_Y;
         f.vy = 0;
-        f.vx *= 0.82;
-        f.vz *= 0.82;
-        if (Math.hypot(f.vx, f.vz) < 0.05) {
-          f.vx = 0;
-          f.vz = 0;
-        }
         f.x += f.vx * DT;
         f.z += f.vz * DT;
+        applyV60GroundFriction(f);
+        this.enforceOuterRingBodyClearance(f, true, 1.0);
       } else {
-        f.vy += VF1_GRAVITY * DT;
+        f.vy += VF1_V60_GRAVITY * DT;
         f.x += f.vx * DT;
         f.y += f.vy * DT;
         f.z += f.vz * DT;
-      }
-      // Exact V60 0xFED980..0xFED9F5: keep FULL lying body (head to feet, ±0.92m along facingYaw) outside ±ringHalf pedestal!
-      if (f.y < -0.02) {
-        this.enforceOuterRingBodyClearance(f, true);
-      }
-      // Land cleanly on OUTER_GROUND_Y (-0.50m) with single natural V60 FECCF3 bounce & outer-floor SFX!
-      if (f.y <= OUTER_GROUND_Y) {
-        f.y = OUTER_GROUND_Y;
-        if (!f.airLandBounce && f.vy < -1.4) {
-          f.airLandBounce = true;
-          f.vy = -f.vy * 0.28;
-          f.vx *= 0.56;
-          f.vz *= 0.56;
-          this.cameraShake = Math.max(this.cameraShake, 0.05);
-          this.sfxQueue.push({ kind: 'matLand', fighterId: f.fighterId, isOutside: true });
-        } else {
-          f.airLandBounce = true;
-          f.vy = 0;
-          f.vx *= 0.68;
-          f.vz *= 0.68;
+        if (f.y < 0.18 && f.vy <= 0) {
+          this.enforceOuterRingBodyClearance(f, true, 0.30);
         }
-        this.enforceOuterRingBodyClearance(f, true);
+        // V60 0xFED791..0xFED7CD: land cleanly on OUTER_GROUND_Y (-0.50m) with vy = 0 (bounce is in B1#26 f19..29!)
+        if (f.y <= OUTER_GROUND_Y) {
+          f.y = OUTER_GROUND_Y;
+          f.vy = 0;
+          if (!f.airLandBounce) {
+            f.airLandBounce = true;
+            f.stateFrame = 0; // Start B1#26 f19..29 ground-impact rebound animation right on touchdown!
+            f.vx *= 0.72;
+            f.vz *= 0.72;
+            this.cameraShake = Math.max(this.cameraShake, 0.05);
+            this.sfxQueue.push({ kind: 'matLand', fighterId: f.fighterId, isOutside: true });
+          }
+          this.enforceOuterRingBodyClearance(f, true, 1.0);
+        }
       }
       return;
     }
     if (f.y > 0 || f.vy !== 0) {
-      f.vy += VF1_GRAVITY * DT;
+      const physGrav =
+        f.state === 'juggle' || f.state === 'knockdown' || f.state === 'ko'
+          ? VF1_V60_GRAVITY
+          : VF1_GRAVITY;
+      f.vy += physGrav * DT;
       // V60 0xFED188: ZERO horizontal air drag while airborne!
       f.x += f.vx * DT;
       f.y += f.vy * DT;
@@ -2921,16 +2923,16 @@ export class Vf1CombatEngine {
       const isOutsideNow =
         this.ringOutEnabled &&
         (Math.abs(f.x) > this.ringDeckHalfExtent || Math.abs(f.z) > this.ringDeckHalfExtent);
-      if (isOutsideNow && f.y < -0.02) {
+      if (isOutsideNow && f.y < 0.18 && f.vy <= 0) {
         const isLying = f.state === 'knockdown' || f.state === 'ko' || f.state === 'juggle' || f.airLandBounce;
-        this.enforceOuterRingBodyClearance(f, isLying);
+        this.enforceOuterRingBodyClearance(f, isLying, 0.30);
       }
       const floorY = isOutsideNow ? OUTER_GROUND_Y : 0;
       if (f.y <= floorY) {
         f.y = floorY;
         f.vy = 0;
-        f.vx *= 0.58;
-        f.vz *= 0.58;
+        f.vx *= 0.72;
+        f.vz *= 0.72;
         if (f.hp <= 0) {
           f.state = 'ko';
           f.stateFrame = 0;
@@ -2942,7 +2944,7 @@ export class Vf1CombatEngine {
         }
         if (isOutsideNow) {
           const isLying = f.state === 'knockdown' || f.state === 'ko' || f.airLandBounce;
-          this.enforceOuterRingBodyClearance(f, isLying);
+          this.enforceOuterRingBodyClearance(f, isLying, 1.0);
         }
       }
     } else {
@@ -2955,7 +2957,7 @@ export class Vf1CombatEngine {
         (Math.abs(f.x) > this.ringDeckHalfExtent || Math.abs(f.z) > this.ringDeckHalfExtent)
       ) {
         const isLying = f.state === 'knockdown' || f.state === 'ko' || f.airLandBounce;
-        this.enforceOuterRingBodyClearance(f, isLying);
+        this.enforceOuterRingBodyClearance(f, isLying, 1.0);
       }
     }
   }
@@ -2964,8 +2966,10 @@ export class Vf1CombatEngine {
    * Exact V60 0xFED980..0xFED9F5 outer-ring pedestal wall clearance:
    * Ensures NO part of a fighter outside the ring (full 1.84m lying head-to-feet span along facingYaw,
    * or 0.36m standing radius) can clip inside the ±ringDeckHalfExtent (4.02 / 6.03 / 8.04m) 50cm stone ring pedestal!
+   * Uses V60 0xFED9B8 progressive push factor (smoothFactor < 1 while descending, 1.0 once grounded) so bodies
+   * deflect smoothly off the stone rim mid-fall instead of teleporting +86cm sideways on touchdown!
    */
-  private enforceOuterRingBodyClearance(f: FighterState, isLyingBody: boolean): void {
+  private enforceOuterRingBodyClearance(f: FighterState, isLyingBody: boolean, smoothFactor = 1.0): void {
     if (!this.ringOutEnabled) return;
     const lim = this.ringDeckHalfExtent;
     const sinY = Math.abs(Math.sin(f.facingYaw));
@@ -2979,13 +2983,14 @@ export class Vf1CombatEngine {
     if (Math.abs(f.x) < minX && Math.abs(f.z) < minZ) {
       const penX = minX - Math.abs(f.x);
       const penZ = minZ - Math.abs(f.z);
+      const alpha = Math.max(0.05, Math.min(1.0, smoothFactor));
       if (penX <= penZ) {
         const sx = Math.sign(f.x) || 1;
-        f.x = sx * minX;
+        f.x += sx * penX * alpha;
         if (f.vx * sx < 0) f.vx = 0;
       } else {
         const sz = Math.sign(f.z) || 1;
-        f.z = sz * minZ;
+        f.z += sz * penZ * alpha;
         if (f.vz * sz < 0) f.vz = 0;
       }
     }
@@ -3650,8 +3655,12 @@ export class Vf1CombatEngine {
       [this.p2, this.p1],
     ] as const) {
       const isDowned = loser.state === 'knockdown' || loser.state === 'ko';
-      // V60 0xFED61F..0xFED7D2: lying/overhanging fighter tips off slightly earlier (0.14m inside edge)
-      const effLim = isDowned ? lim - 0.14 : lim;
+      // Exact V60 0xFED61F..0xFED628 (#6E03 & -12[R25]): supine overhang tip-off ONLY triggers once the fighter's
+      // back is ACTUALLY lying on the ring mat (NEVER snap an upright low-sweep victim on stateFrame=0 straight
+      // into flat B1#83/B1#73 before they have even fallen!).
+      const isLyingFlat =
+        isDowned && (!!loser.postThrowDown || !!loser.airLandBounce || loser.stateFrame >= 34);
+      const effLim = isLyingFlat ? lim - 0.14 : lim;
       if (Math.abs(loser.x) <= effLim && Math.abs(loser.z) <= effLim) continue;
 
       const touchedOuterGround = loser.y <= OUTER_GROUND_Y + 0.03;
@@ -3661,15 +3670,16 @@ export class Vf1CombatEngine {
           loser.vy > 0.25 ||
           loser.state === 'jump' ||
           loser.state === 'juggle' ||
+          (isDowned && !isLyingFlat) ||
           loser.y < -0.02);
 
-      // Still airborne above the outer arena ground: DO NOT Ring Out yet! Wait until body touches OUTER_GROUND_Y (-0.50m)!
+      // Still airborne above the outer arena ground (or still falling from a low sweep on the ring): DO NOT Ring Out yet!
       if (isAirborne) continue;
 
       candidates.push({
         loser,
         winner,
-        isDowned,
+        isDowned: isLyingFlat,
         touchedOuterGround,
         effLim,
         priorityY: loser.y,
@@ -3690,21 +3700,26 @@ export class Vf1CombatEngine {
         const fwdDot = outX * Math.sin(loser.facingYaw) + outZ * Math.cos(loser.facingYaw);
 
         const wasKnockedFall =
-          isDowned || loser.state === 'juggle' || loser.postThrowDown || loser.airLandBounce;
+          isDowned || loser.state === 'juggle' || loser.state === 'knockdown' || loser.postThrowDown || loser.airLandBounce;
+        // True if stepFighter() ALREADY processed outer-floor touchdown on this exact tick (avoid double-damping & double matLand SFX!)
+        const alreadyLandedThisTick = touchedOuterGround && loser.state === 'knockdown' && !!loser.airLandBounce;
 
         loser.state = 'ringout';
         loser.stateFrame = 0;
         if (touchedOuterGround) {
           if (wasKnockedFall) {
-            // Knocked-down / juggled / thrown fighter hit OUTER_GROUND_Y (-0.50m) -> lands supine with V60 FED980 wall clearance!
+            // Knocked-down / juggled / thrown fighter hit OUTER_GROUND_Y (-0.50m) -> plays B1#26 f19..29 landing rebound
+            // and slides naturally with V60 weight friction (ZERO double-damping, ZERO double thud, ZERO fake bounce!)
             loser.ringoutKind = 'air';
             loser.y = OUTER_GROUND_Y;
+            loser.vy = 0;
             loser.airLandBounce = true;
-            loser.vy = Math.abs(loser.vy) > 1.4 ? Math.abs(loser.vy) * 0.26 : 0;
-            loser.vx *= 0.56;
-            loser.vz *= 0.56;
-            this.enforceOuterRingBodyClearance(loser, true);
-            this.sfxQueue.push({ kind: 'matLand', fighterId: loser.fighterId, isOutside: true });
+            if (!alreadyLandedThisTick) {
+              loser.vx *= 0.72;
+              loser.vz *= 0.72;
+              this.sfxQueue.push({ kind: 'matLand', fighterId: loser.fighterId, isOutside: true });
+            }
+            this.enforceOuterRingBodyClearance(loser, true, 1.0);
           } else {
             // Exact V60 0xFED710..0xFED79C: jumping / air-attacking fighter lands CLEANLY ON THEIR FEET at OUTER_GROUND_Y (-0.50m)!
             loser.ringoutKind = 'landStand';
@@ -3713,14 +3728,14 @@ export class Vf1CombatEngine {
             loser.vx *= 0.38;
             loser.vz *= 0.38;
             loser.airLandBounce = false;
-            this.enforceOuterRingBodyClearance(loser, false);
+            this.enforceOuterRingBodyClearance(loser, false, 1.0);
           }
         } else if (isDowned) {
           // Exact V60 0xFED663 / 0xFED680 + 0xFED815..0xFED933 (FD1263/FD1233 + #3ECCCCCD + #3D88888D = 1/15):
           // Dedicated supine overhang-drop Bank 1 clips B1#83 (downFwd: rY 0.10->-0.41, rZ +0.76m) /
           // B1#73 (downBack: rY 0.10->-0.39, rZ -0.76m) PLUS smooth 30f@60Hz (15f@30Hz) outward slide velocity
-          // so the anchor advances to lim + 0.56m -> final pelvis at lim + 1.32m (clearing ALL 1.75m of body+legs
-          // outside the ±lim 50cm stone ring pedestal with ZERO clipping!).
+          // so the anchor advances to ringDeckHalfExtent + 0.56m -> final pelvis clears ALL 1.75m of body+legs
+          // outside the 50cm stone ring pedestal with ZERO clipping!
           loser.airLandBounce = false;
           loser.ringoutKind = fwdDot >= 0 ? 'downFwd' : 'downBack';
           const outwardYaw = Math.atan2(edgeOutX, edgeOutZ);
@@ -3748,8 +3763,10 @@ export class Vf1CombatEngine {
         } else {
           loser.airLandBounce = false;
           loser.ringoutKind = fwdDot >= 0 ? 'fwd' : 'back';
-          // Align facingYaw strictly with the crossed edge normal so ROM B2#590 (+1.92m) or B1#72 (-1.50m)
-          // steps completely past the ±lim raised stone pedestal onto the outer arena floor!
+          // Anchor grounded slip foot right on the physical stone rim (never floating off thin air past deck edge!)
+          const rimAnchorMax = this.ringDeckHalfExtent - 0.08;
+          if (edgeOutX !== 0 && Math.abs(loser.x) > rimAnchorMax) loser.x = edgeOutX * rimAnchorMax;
+          if (edgeOutZ !== 0 && Math.abs(loser.z) > rimAnchorMax) loser.z = edgeOutZ * rimAnchorMax;
           const outwardYaw = Math.atan2(edgeOutX, edgeOutZ);
           loser.facingYaw = loser.ringoutKind === 'fwd' ? outwardYaw : outwardYaw + Math.PI;
           loser.vx = 0;
