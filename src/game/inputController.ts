@@ -286,6 +286,8 @@ export class Vf1InputController {
   // Edge-detection & double-tap dash buffers per player
   private p1Prev = { p: false, k: false, g: false, throw: false, pk: false, kg: false, fwd: false, back: false };
   private p2Prev = { p: false, k: false, g: false, throw: false, pk: false, kg: false, fwd: false, back: false };
+  private p1PrevFacingRight = true;
+  private p2PrevFacingRight = false;
   private p1LastFwdTap = 0;
   private p1LastBackTap = 0;
   private p2LastFwdTap = 0;
@@ -1079,6 +1081,13 @@ export class Vf1InputController {
     const forward = facingRight ? rawRight : rawLeft;
     const back = facingRight ? rawLeft : rawRight;
 
+    // Prevent crossover facing flips from generating phantom double-tap dash/backstep edges!
+    if (facingRight !== this.p1PrevFacingRight) {
+      this.p1PrevFacingRight = facingRight;
+      this.p1Prev.fwd = forward;
+      this.p1Prev.back = back;
+    }
+
     const now = performance.now();
     const fwdEdge = forward && !this.p1Prev.fwd;
     const backEdge = back && !this.p1Prev.back;
@@ -1198,6 +1207,12 @@ export class Vf1InputController {
 
     const forward = facingRight ? rawRight : rawLeft;
     const back = facingRight ? rawLeft : rawRight;
+
+    if (facingRight !== this.p2PrevFacingRight) {
+      this.p2PrevFacingRight = facingRight;
+      this.p2Prev.fwd = forward;
+      this.p2Prev.back = back;
+    }
 
     const now = performance.now();
     let dashFwdPressed = false;

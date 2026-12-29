@@ -640,6 +640,14 @@ export class Vf1CombatEngine {
   private akiraKneeArmFrames: [number, number] = [0, 0];
   private recentDashBackFrames: [number, number] = [0, 0];
   private recentDashFwdFrames: [number, number] = [0, 0];
+  private upHoldFrames: [number, number] = [0, 0];
+  private recoveryInputBuf: [
+    { p: boolean; k: boolean; thr: boolean; pk: boolean; kg: boolean; dashFwd: boolean; backstep: boolean; ttl: number },
+    { p: boolean; k: boolean; thr: boolean; pk: boolean; kg: boolean; dashFwd: boolean; backstep: boolean; ttl: number }
+  ] = [
+    { p: false, k: false, thr: false, pk: false, kg: false, dashFwd: false, backstep: false, ttl: 0 },
+    { p: false, k: false, thr: false, pk: false, kg: false, dashFwd: false, backstep: false, ttl: 0 },
+  ];
   private frameSfxStartIdx = 0;
   private pendingLandingBackKick: [boolean, boolean] = [false, false];
   /** V60 -80[R25] bits #1/#2 (clean hit -> 0.5x pushbox) vs bit #C (guard -> 1.0x pushbox) */
@@ -805,6 +813,18 @@ export class Vf1CombatEngine {
     this.activeThrow = null;
     this.p1.throwAttackerId = undefined;
     this.p2.throwAttackerId = undefined;
+    this.recentBackFrames = [0, 0];
+    this.recentDownFrames = [0, 0];
+    this.recentDownBackFrames = [0, 0];
+    this.crouchHoldFrames = [0, 0];
+    this.risingFromCrouchFrames = [0, 0];
+    this.akiraKneeArmFrames = [0, 0];
+    this.recentDashBackFrames = [0, 0];
+    this.recentDashFwdFrames = [0, 0];
+    this.upHoldFrames = [0, 0];
+    this.pendingLandingBackKick = [false, false];
+    this.clearRecoveryEdges(0);
+    this.clearRecoveryEdges(1);
     this.bannerTitle = `ROUND ${this.roundNumber}`;
     this.bannerSub = 'READY';
     this.calloutP1 = '';
@@ -1087,6 +1107,22 @@ export class Vf1CombatEngine {
 
     // === SYNCHRONIZED ROM PAIRED THROW SEQUENCE (att: throw_exec, def: thrown) ===
     if (this.activeThrow) {
+      // Buffer attacker's post-throw button/direction edges during the final 8 frames of throw recovery
+      // (so holding ↑ + tapping P right as a throw finishes fires a High-Leap Down Attack instead of a plain High Jump!)
+      const t = this.activeThrow;
+      const attInp =
+        t.attackerSlot === 0
+          ? p1Input
+          : this.difficulty === 'human' && p2HumanInput
+            ? p2HumanInput
+            : null;
+      if (attInp) {
+        if (attInp.up) this.upHoldFrames[t.attackerSlot] = Math.min(60, this.upHoldFrames[t.attackerSlot] + 1);
+        else this.upHoldFrames[t.attackerSlot] = 0;
+        if (t.duration60 - t.frame <= 8) {
+          this.captureRecoveryEdges(t.attackerSlot, attInp);
+        }
+      }
       this.stepActiveThrow();
       this.recordReplayFrame();
       return;
@@ -1242,6 +1278,39 @@ export class Vf1CombatEngine {
     return opp.state === 'juggle' && opp.y < juggleMaxY && opp.vy <= 0;
   }
 
+  private captureRecoveryEdges(slot: 0 | 1, inp: FighterInput): void {
+    const b = this.recoveryInputBuf[slot];
+    let captured = false;
+    if (inp.pPressed) { b.p = true; captured = true; }
+    if (inp.kPressed) { b.k = true; captured = true; }
+    if (inp.throwPressed) { b.thr = true; captured = true; }
+    if (inp.pkPressed) { b.pk = true; captured = true; }
+    if (inp.kgPressed) { b.kg = true; captured = true; }
+    if (inp.dashFwdPressed) { b.dashFwd = true; captured = true; }
+    if (inp.backstepPressed) { b.backstep = true; captured = true; }
+    if (captured) b.ttl = 6;
+  }
+
+  private clearRecoveryEdges(slot: 0 | 1): void {
+    const b = this.recoveryInputBuf[slot];
+    b.p = false;
+    b.k = false;
+    b.thr = false;
+    b.pk = false;
+    b.kg = false;
+    b.dashFwd = false;
+    b.backstep = false;
+    b.ttl = 0;
+  }
+
+  private decayRecoveryEdges(slot: 0 | 1): void {
+    const b = this.recoveryInputBuf[slot];
+    if (b.ttl > 0) {
+      b.ttl--;
+      if (b.ttl === 0) this.clearRecoveryEdges(slot);
+    }
+  }
+
   private stepFighter(f: FighterState, opp: FighterState, inp: FighterInput): void {
     if (f.state === 'throw_exec' || f.state === 'thrown') return;
     f.stateFrame++;
@@ -1250,6 +1319,9 @@ export class Vf1CombatEngine {
     const sIdx = f.slot;
     const fBase0 = f.fighterId.replace(/-2p$/, '');
     const fKey0 = fBase0.startsWith('akira') ? 'akira' : fBase0;
+    this.decayRecoveryEdges(sIdx);
+    if (inp.up) this.upHoldFrames[sIdx] = Math.min(60, this.upHoldFrames[sIdx] + 1);
+    else this.upHoldFrames[sIdx] = 0;
     if (inp.back) this.recentBackFrames[sIdx] = 28;
     else if (this.recentBackFrames[sIdx] > 0) this.recentBackFrames[sIdx]--;
     if (inp.down) {
@@ -1300,23 +1372,45 @@ export class Vf1CombatEngine {
           this.startAttack(f, 'somersault');
           return;
         }
-        // V60 0xFEAF10..0xFEAF64: promote jumpDur60 (639[R19]) to high jump once ↑ is held past instant tap
-        if (inp.up && f.stateFrame >= 3) {
-          f.jumpDur60 = f.fighterId === 'kage' ? 44 : 36;
+        // Authentic V60 Cmd[36] (↑+K) 4-frame input forgiveness (Sarah/Jacky/Jeffry/Dural):
+        if (
+          f.stateFrame <= 4 &&
+          inp.up &&
+          !inp.forward &&
+          !inp.back &&
+          inp.kPressed &&
+          getV60JumpKickSpec(f.fighterId).hasUpKCmd36
+        ) {
+          f.y = 0;
+          f.vy = 0;
+          f.vx = 0;
+          f.vz = 0;
+          this.startAttack(f, 'sigKG');
+          return;
         }
-        // Authentic 1993 VF1 V60 0xFE9CAA..0xFE9ECF / HighJump 0x0C (66E=7 @ 30Hz = 14f @ 60Hz):
+        // V60 0xFEAF10..0xFEAF64: promote jumpDur60 (639[R19]) to high jump once ↑ is held past instant tap
+        if (inp.up && f.stateFrame >= 2) {
+          f.jumpDur60 = fKey0 === 'kage' ? 44 : 36;
+        }
+        // Authentic 1993 VF1 V60 0xFE9CAA..0xFE9ECF / HighJump 0x0C:
         // - jumpDur60 < 36  (208[R17]): Small Down Attack (ROM Bank 2 rY arc)
         // - jumpDur60 >= 36 (278[R17]): High-Leap Down Attack (separate V60 damage/timing + tall ballistic arc)
-        // - stateFrame > 22 (late jump): normal Jump Punch (jp)
+        // - Allow across the full rising & apex window (<= 34f on high jump, <= 22f on short hop) and
+        //   replay a buffered P press captured during recovery right before jump takeoff!
+        const recBufJ = this.recoveryInputBuf[sIdx];
+        const pounceTriggerP = inp.pPressed || (recBufJ.ttl > 0 && recBufJ.p && f.jumpDur60 >= 36);
+        const isHighJump = f.jumpDur60 >= 36;
+        const maxPounceFrame = isHighJump ? 34 : 22;
+        const oppTargetableForPounce =
+          this.isOpponentDownTargetable(opp, isHighJump ? 1.15 : 0.45) && !opp.downHitTaken;
         if (
-          f.stateFrame <= 22 &&
-          inp.pPressed &&
-          this.isOpponentDownTargetable(opp, 0.45) &&
-          !opp.downHitTaken &&
-          Math.hypot(opp.x - f.x, opp.z - f.z) < 4.8
+          f.stateFrame <= maxPounceFrame &&
+          pounceTriggerP &&
+          oppTargetableForPounce &&
+          Math.hypot(opp.x - f.x, opp.z - f.z) < 6.5
         ) {
-          const isHigh = f.jumpDur60 >= 36;
-          const highLeapY = isHigh ? Math.max(f.y, 0.72) : 0;
+          this.clearRecoveryEdges(sIdx);
+          const highLeapY = isHighJump ? Math.max(f.y, 0.72) : 0;
           this.startPounceAttack(f, opp, highLeapY);
           return;
         }
@@ -1474,6 +1568,9 @@ export class Vf1CombatEngine {
       applyV60GroundFriction(f);
       f.stunFrames--;
       if (f.guardBlockFrames > 0) f.guardBlockFrames--;
+      if (f.stunFrames <= 8) {
+        this.captureRecoveryEdges(sIdx, inp);
+      }
       if (f.stunFrames <= 0) {
         f.vx = 0;
         f.vz = 0;
@@ -1495,6 +1592,9 @@ export class Vf1CombatEngine {
       // V60 0xFED104..0xFED20E exact per-fighter weight Coulomb deceleration
       applyV60GroundFriction(f);
       f.stunFrames--;
+      if (f.stunFrames <= 8) {
+        this.captureRecoveryEdges(sIdx, inp);
+      }
       if (f.stunFrames <= 0) {
         f.state = 'idle';
         f.stateFrame = 0;
@@ -1724,11 +1824,15 @@ export class Vf1CombatEngine {
       }
     }
 
+      if (dur - f.stateFrame <= 8) {
+        this.captureRecoveryEdges(sIdx, inp);
+      }
       if (f.stateFrame >= dur) {
         f.state = 'idle';
         f.stateFrame = 0;
         f.getupKind = 'normal';
         f.getupHasHit = false;
+        f.downHitTaken = false;
         f.vx = 0;
         f.vz = 0;
       }
@@ -1821,6 +1925,9 @@ export class Vf1CombatEngine {
       f.z += f.vz * DT;
       f.vx *= 0.90;
       f.vz *= 0.90;
+      if (20 - f.stateFrame <= 6) {
+        this.captureRecoveryEdges(sIdx, inp);
+      }
       if (f.stateFrame >= 20) {
         f.state = 'idle';
         f.stateFrame = 0;
@@ -1916,12 +2023,18 @@ export class Vf1CombatEngine {
       }
 
       const pounceEnd60 = this.getPounceEndFrame60(f, timing.total60);
+      // Capture non-combo recovery button edges during the final 8 frames of attack recovery
+      // (so post-sweep / post-combo High-Leap Down Attacks & commands never drop when pressed slightly early!)
+      if (!f.bufferedChain && pounceEnd60 - f.moveFrame <= 8) {
+        this.captureRecoveryEdges(sIdx, inp);
+      }
       if (f.moveFrame >= pounceEnd60) {
         const endedMove = f.moveId;
         // Authentic 1993 VF1 V60 script header bitflag (b[9] & 0x18 === 0x18 -> ends grounded -> transition to getup!)
         if (getV60RomMoveData(f.fighterId, endedMove)?.endsGrounded) {
           f.state = 'getup';
           f.getupKind = 'normal';
+          f.downHitTaken = false;
           f.moveId = null;
           f.stateFrame = 0;
           f.vx = 0;
@@ -1936,6 +2049,26 @@ export class Vf1CombatEngine {
     }
 
     // === FREE NEUTRAL / WALK / CROUCH / GUARD STATES ===
+    // Replay any 6-frame recovery-buffered button/dash edges cleanly on the first actionable neutral frame!
+    const recBuf = this.recoveryInputBuf[sIdx];
+    const effInp: FighterInput =
+      recBuf.ttl > 0
+        ? {
+            ...inp,
+            pPressed: inp.pPressed || recBuf.p,
+            kPressed: inp.kPressed || recBuf.k,
+            throwPressed: inp.throwPressed || recBuf.thr,
+            pkPressed: inp.pkPressed || recBuf.pk,
+            kgPressed: inp.kgPressed || recBuf.kg,
+            dashFwdPressed: inp.dashFwdPressed || recBuf.dashFwd,
+            backstepPressed: inp.backstepPressed || recBuf.backstep,
+          }
+        : inp;
+    if (effInp.dashFwdPressed) {
+      this.recentDashFwdFrames[sIdx] = Math.max(this.recentDashFwdFrames[sIdx], 14);
+    }
+    const dashAvail = effInp.dashFwdPressed || this.recentDashFwdFrames[sIdx] > 0;
+
     // 0a. Authentic 1993 VF1 Akira Guard-Break & Guard-Usable Commands (V60 0xFE8B04..0xFE9537 + 0xFF0470):
     //     - Guard-Breaks (cond[2] bit #1A @ 0xFF0470: opponent MUST be guarding within exact V60 #3FC00000 = 1.50m!):
     //         ←↘+P+K (Cmd[46] B2#243 鷂子穿林), ↙→+P (Cmd[47] B2#178 心意把), ←+P (Cmd[34] B2#572 引っ掛け)
@@ -1944,43 +2077,42 @@ export class Vf1CombatEngine {
     if (fKey0 === 'akira') {
       const oppGuarding = opp.state === 'guard_high' || opp.state === 'guard_low';
       const closeEnough = opp.y <= 0.25 && Math.hypot(opp.x - f.x, opp.z - f.z) <= 1.50;
-      const pkNow = inp.pkPressed || (inp.pPressed && inp.k) || (inp.kPressed && inp.p);
+      const pkNow = effInp.pkPressed || (effInp.pPressed && effInp.k) || (effInp.kPressed && effInp.p);
       // 独歩頂膝 (→→+K+G→G離し) requires an intentional K+G simultaneous press (not merely holding G from guard before →→+K!)
       const alreadyGuarding = f.state === 'guard_high' || f.state === 'guard_low';
       const kgNow =
-        inp.kgPressed ||
-        (inp.kPressed && inp.gPressed) ||
-        (inp.gPressed && inp.k) ||
-        (inp.kPressed && inp.g && !alreadyGuarding);
+        effInp.kgPressed ||
+        (effInp.kPressed && effInp.gPressed) ||
+        (effInp.gPressed && effInp.k) ||
+        (effInp.kPressed && effInp.g && !alreadyGuarding);
 
       // Guard-Break 1: ← ↘ + P + K (Cmd[46] B2#243 鷂子穿林 Reverse Body Check)
-      if (pkNow && inp.down && inp.forward && this.recentBackFrames[sIdx] > 0 && oppGuarding && closeEnough && !this.activeThrow) {
+      if (pkNow && effInp.down && effInp.forward && this.recentBackFrames[sIdx] > 0 && oppGuarding && closeEnough && !this.activeThrow) {
         this.recentBackFrames[sIdx] = 0;
         this.startSynchronizedThrow(f, opp, 'throwB');
         return;
       }
       // Guard-Break 2: ↙ → + P (Cmd[47] B2#178 心意把 Push-Out)
-      if (inp.pPressed && !inp.k && !inp.g && inp.forward && !inp.down && this.recentDownBackFrames[sIdx] > 0 && oppGuarding && closeEnough && !this.activeThrow) {
+      if (effInp.pPressed && !effInp.k && !effInp.g && effInp.forward && !effInp.down && this.recentDownBackFrames[sIdx] > 0 && oppGuarding && closeEnough && !this.activeThrow) {
         this.recentDownBackFrames[sIdx] = 0;
         this.startSynchronizedThrow(f, opp, 'throwBF');
         return;
       }
       // Guard-Break 3: ← + P (Cmd[34] B2#572 引っ掛け Trip)
-      if (inp.pPressed && !inp.k && !inp.g && inp.back && !inp.down && oppGuarding && closeEnough && !this.activeThrow) {
+      if (effInp.pPressed && !effInp.k && !effInp.g && effInp.back && !effInp.down && oppGuarding && closeEnough && !this.activeThrow) {
         this.startSynchronizedThrow(f, opp, 'throw');
         return;
       }
       // Guard-usable / Dash specials: ←→→+P+K (鉄山靠) / →→+P+K (スペシャルパンチ)
-      const dashAvail = inp.dashFwdPressed || this.recentDashFwdFrames[sIdx] > 0;
       if (pkNow) {
-        if (!inp.down && (dashAvail || inp.forward) && (this.recentDashBackFrames[sIdx] > 0 || this.recentBackFrames[sIdx] > 0)) {
+        if (!effInp.down && (dashAvail || effInp.forward) && (this.recentDashBackFrames[sIdx] > 0 || this.recentBackFrames[sIdx] > 0)) {
           this.recentBackFrames[sIdx] = 0;
           this.recentDashBackFrames[sIdx] = 0;
           this.recentDashFwdFrames[sIdx] = 0;
           this.startAttack(f, 'bp'); // 鉄山靠 Body Check (Cmd[28] B2#4)!
           return;
         }
-        if (dashAvail && !inp.down) {
+        if (dashAvail && !effInp.down) {
           this.recentDashFwdFrames[sIdx] = 0;
           this.startAttack(f, 'spP'); // スペシャルパンチ Special Punch (0x1AC[R17] B1#131)!
           return;
@@ -1990,7 +2122,7 @@ export class Vf1CombatEngine {
       if (kgNow && dashAvail) {
         this.recentDashFwdFrames[sIdx] = 0;
         if (Math.hypot(opp.x - f.x, opp.z - f.z) <= 1.50) {
-          if (!inp.g) {
+          if (!effInp.g) {
             this.startAttack(f, 'sigKG');
             return;
           }
@@ -2002,21 +2134,21 @@ export class Vf1CombatEngine {
         return;
       }
       // Guard-usable →→+P (裡門頂肘), →→+K (連環腿), ↓長押し→+P (猛虎硬爬山)
-      if (dashAvail && inp.pPressed && !inp.k) {
+      if (dashAvail && effInp.pPressed && !effInp.k) {
         this.recentDashFwdFrames[sIdx] = 0;
         this.startAttack(f, 'dashP');
         return;
       }
-      if (dashAvail && inp.kPressed && !inp.p) {
+      if (dashAvail && effInp.kPressed && !effInp.p) {
         this.recentDashFwdFrames[sIdx] = 0;
         this.startAttack(f, 'dashK');
         return;
       }
       if (
-        inp.pPressed &&
-        !inp.k &&
-        inp.forward &&
-        !inp.down &&
+        effInp.pPressed &&
+        !effInp.k &&
+        effInp.forward &&
+        !effInp.down &&
         this.risingFromCrouchFrames[sIdx] > 0
       ) {
         this.risingFromCrouchFrames[sIdx] = 0;
@@ -2027,45 +2159,56 @@ export class Vf1CombatEngine {
 
     // 0b. Authentic 1993 VF1 NEC V60 ROM Throw Handler (0xFE934C..0xFE93C5):
     //    - If opponent is within throw range & standing/grounded -> launch synchronized 0x11 ROM throw immediately!
-    //    - If out of range / crouching / airborne (or Akira P+G, which has Cmd[39]=NONE!):
+    //    - If out of range / crouching / airborne AND P+G was used (or Akira P+G):
     //      V60 explicitly guards EVERY punch branch with `test1 #2, -6A[R25]; bne skip` (G pressed -> NO punch!).
-    //      So failed P+G NEVER emits a Punch animation — it holds Guard if G is held, or stays neutral!
+    //      Non-G command aliases (Wolf ←↙↓↘→+P / Jeffry ↘+P+K) fall through to their normal strike when out of range!
     const pgAttempt =
-      inp.throwPressed || (inp.pPressed && inp.g) || (inp.gPressed && inp.p);
-    const throwMove = this.resolveThrowMove(f.fighterId, f.slot, inp, false);
+      effInp.throwPressed || (effInp.pPressed && effInp.g) || (effInp.gPressed && effInp.p);
+    // Allow guard-usable →→+P (e.g. Sarah Neckbreaker/Rising Elbow) even while holding G out of guard!
+    if (dashAvail && effInp.pPressed && !effInp.k && !effInp.throwPressed && fKey0 !== 'akira') {
+      this.recentDashFwdFrames[sIdx] = 0;
+      this.startAttack(f, 'dashP');
+      return;
+    }
+    const throwMove = this.resolveThrowMove(f.fighterId, f.slot, effInp, false);
     if (throwMove) {
       if (this.canThrowOpponent(f, opp)) {
         this.startSynchronizedThrow(f, opp, throwMove);
         return;
       }
-      // Out of range / unthrowable: authentic V60 0xFE939D does NOT punch!
-      f.vx = 0;
-      f.vz = 0;
-      f.state = inp.g ? (inp.down ? 'guard_low' : 'guard_high') : 'idle';
-      return;
+      if (pgAttempt) {
+        // Out of range / unthrowable P+G: authentic V60 0xFE939D does NOT punch!
+        this.clearRecoveryEdges(sIdx);
+        f.vx = 0;
+        f.vz = 0;
+        f.state = effInp.g ? (effInp.down ? 'guard_low' : 'guard_high') : 'idle';
+        return;
+      }
     }
     if (pgAttempt) {
       // Akira has NO P+G throw in 1993 VF1 ROM (Cmd[39]=0xFFFF): authentic V60 emits NO punch!
+      this.clearRecoveryEdges(sIdx);
       f.vx = 0;
       f.vz = 0;
-      f.state = inp.g ? (inp.down ? 'guard_low' : 'guard_high') : 'idle';
+      f.state = effInp.g ? (effInp.down ? 'guard_low' : 'guard_high') : 'idle';
       return;
     }
 
     // 1. Check VF1 Down Attacks (追い討ち) using unified V60 bit 0xF check (0xfedc8b..0xfee1b6)
-    const oppDownOrLanding = this.isOpponentDownTargetable(opp, 0.45);
+    const isHeldUpHighPounce = effInp.up && this.upHoldFrames[sIdx] >= 3;
+    const oppDownOrLanding = this.isOpponentDownTargetable(opp, isHeldUpHighPounce ? 1.15 : 0.45);
     if (oppDownOrLanding && !opp.downHitTaken) {
       const distToDown = Math.hypot(opp.x - f.x, opp.z - f.z);
-      if (inp.pPressed && inp.up && distToDown < 4.8) {
-        this.startPounceAttack(f, opp, 0);
+      if (effInp.pPressed && effInp.up && distToDown < 6.5) {
+        this.startPounceAttack(f, opp, isHeldUpHighPounce ? 0.72 : 0);
         return;
       }
       if (
         hasFighterLowDown(f.fighterId) &&
         (opp.state === 'knockdown' || (opp.state === 'getup' && (opp.getupKind ?? 'normal') === 'normal' && opp.stateFrame < 40)) &&
-        inp.pPressed &&
-        !inp.g &&
-        (inp.down || distToDown < 1.38)
+        effInp.pPressed &&
+        !effInp.g &&
+        (effInp.down || distToDown < 1.38)
       ) {
         this.startAttack(f, 'lowDown');
         return;
@@ -2073,7 +2216,7 @@ export class Vf1CombatEngine {
     }
 
     // 1b. Check VF1 Signature 2-Button Specials (P+K / K+G) — support simultaneous press regardless of button order!
-    if (inp.pkPressed || (inp.pPressed && inp.k) || (inp.kPressed && inp.p)) {
+    if (effInp.pkPressed || (effInp.pPressed && effInp.k) || (effInp.kPressed && effInp.p)) {
       if (fKey0 === 'akira') {
         // Akira neutral P+K is NOT a separate special in 1993 VF1 (Special Punch is →→+P+K, Tetsuzanko is ←→→+P+K)
         this.startAttack(f, 'p1');
@@ -2082,29 +2225,35 @@ export class Vf1CombatEngine {
       this.startAttack(f, 'sigPK');
       return;
     }
-    if (inp.kgPressed || (inp.kPressed && inp.g) || (inp.gPressed && inp.k)) {
+    if (effInp.kgPressed || (effInp.kPressed && effInp.g) || (effInp.gPressed && effInp.k)) {
       if (fKey0 === 'akira') {
         // Akira K+G outside →→ throw range does NOT fire 独歩頂膝 (just guards!)
+        this.clearRecoveryEdges(sIdx);
         f.vx = 0;
         f.vz = 0;
-        f.state = inp.down ? 'guard_low' : 'guard_high';
+        f.state = effInp.down ? 'guard_low' : 'guard_high';
         return;
       }
-      this.startAttack(f, inp.down && hasFighterLowKG(f.fighterId) ? 'lowKG' : 'sigKG');
+      this.startAttack(f, effInp.down && hasFighterLowKG(f.fighterId) ? 'lowKG' : 'sigKG');
       return;
     }
 
-    // 2. Check Attacks (P / K + Complete 1993 VF1 Directional Signature Moves)
-    if (inp.pPressed) {
+    // 2. Check Attacks (P / K + Complete 1993 VF1 Directional Signature Moves, incl. same-frame →→+P / →→+K!)
+    if (effInp.pPressed) {
+      if (dashAvail && fKey0 !== 'akira') {
+        this.recentDashFwdFrames[sIdx] = 0;
+        this.startAttack(f, 'dashP');
+        return;
+      }
       if (fKey0 === 'akira') {
-        if (inp.down && inp.forward) {
+        if (effInp.down && effInp.forward) {
           this.startAttack(f, 'dfP'); // 猛虎硬爬山 alias when standing
-        } else if (inp.forward && this.risingFromCrouchFrames[sIdx] > 0) {
+        } else if (effInp.forward && this.risingFromCrouchFrames[sIdx] > 0) {
           this.risingFromCrouchFrames[sIdx] = 0;
           this.startAttack(f, 'dfP'); // ↓長押し→+P 猛虎硬爬山
-        } else if (inp.down) {
+        } else if (effInp.down) {
           this.startAttack(f, 'cp');  // ↓+P 掃冲拳
-        } else if (inp.forward) {
+        } else if (effInp.forward) {
           this.startAttack(f, 'fp');  // →+P 上歩頂肘
         } else {
           // ←+P when opponent is NOT guarding falls through to normal standing Punch (V60 0xFEA4C4)!
@@ -2112,13 +2261,13 @@ export class Vf1CombatEngine {
         }
         return;
       }
-      if (inp.down && inp.forward) {
+      if (effInp.down && effInp.forward) {
         this.startAttack(f, 'dfP');
-      } else if (inp.down) {
+      } else if (effInp.down) {
         this.startAttack(f, 'cp');
-      } else if (inp.forward) {
+      } else if (effInp.forward) {
         this.startAttack(f, 'fp');
-      } else if (inp.back) {
+      } else if (effInp.back) {
         this.startAttack(f, 'bp');
       } else {
         this.startAttack(f, 'p1');
@@ -2126,41 +2275,47 @@ export class Vf1CombatEngine {
       return;
     }
 
-    if (inp.kPressed) {
-      if (fKey0 === 'akira') {
-        if (inp.down && inp.forward) this.startAttack(f, 'dfK'); // ↘+K 側腿 (B1#86)
-        else if (inp.down) this.startAttack(f, 'ck');            // ↓+K ローキック (B1#7)
-        else this.startAttack(f, 'k');                           // K 昇腿 (B1#1, Gキャンセル可!)
+    if (effInp.kPressed) {
+      if (dashAvail && fKey0 !== 'akira') {
+        this.recentDashFwdFrames[sIdx] = 0;
+        this.startAttack(f, 'dashK');
         return;
       }
-      if (inp.up && inp.back && hasFighterSomersault(f.fighterId)) this.startAttack(f, 'somersault');
-      else if (inp.up && !inp.forward && !inp.back && getV60JumpKickSpec(f.fighterId).hasUpKCmd36) {
+      if (fKey0 === 'akira') {
+        if (effInp.down && effInp.forward) this.startAttack(f, 'dfK'); // ↘+K 側腿 (B1#86)
+        else if (effInp.down) this.startAttack(f, 'ck');               // ↓+K ローキック (B1#7)
+        else this.startAttack(f, 'k');                                 // K 昇腿 (B1#1, Gキャンセル可!)
+        return;
+      }
+      if (effInp.up && effInp.back && hasFighterSomersault(f.fighterId)) this.startAttack(f, 'somersault');
+      else if (effInp.up && !effInp.forward && !effInp.back && getV60JumpKickSpec(f.fighterId).hasUpKCmd36) {
         // Authentic V60 0xFE95DC..0xFE9621 Cmd[36] (↑+K): Sarah B2#529, Jacky/Dural B2#70, Jeffry B2#541!
         this.startAttack(f, 'sigKG');
       }
-      else if (inp.down && inp.forward) this.startAttack(f, 'dfK');
-      else if (inp.down) this.startAttack(f, 'ck');
-      else if (inp.forward) this.startAttack(f, 'fk');
-      else if (inp.back) this.startAttack(f, 'bk');
+      else if (effInp.down && effInp.forward) this.startAttack(f, 'dfK');
+      else if (effInp.down) this.startAttack(f, 'ck');
+      else if (effInp.forward) this.startAttack(f, 'fk');
+      else if (effInp.back) this.startAttack(f, 'bk');
       else this.startAttack(f, 'k');
       return;
     }
 
     // 3. Guard (G)
-    if (inp.g) {
+    if (effInp.g) {
       f.vx = 0;
       f.vz = 0;
-      f.state = inp.down ? 'guard_low' : 'guard_high';
+      f.state = effInp.down ? 'guard_low' : 'guard_high';
       return;
     }
 
     // 4. Jump (Up) — iconic VF1 high jump!
-    if (inp.up) {
+    if (effInp.up) {
       f.state = 'jump';
       f.stateFrame = 0;
-      f.jumpDur60 = 0; // Promoted to V60 0x24 (36f; Kage 0x2C=44f) if ↑ stays held past instant tap
+      // Preserve high-jump intent if ↑ was already held during the last frames of recovery!
+      f.jumpDur60 = this.upHoldFrames[sIdx] >= 3 ? (fKey0 === 'kage' ? 44 : 36) : 0;
       f.vy = VF1_JUMP_VY;
-      const horiz = inp.forward ? 2.85 : inp.back ? -2.25 : 0;
+      const horiz = effInp.forward ? 2.85 : effInp.back ? -2.25 : 0;
       f.vx = fwdX * horiz;
       f.vz = fwdZ * horiz;
       this.sfxQueue.push({ kind: 'whoosh' });
@@ -2168,7 +2323,8 @@ export class Vf1CombatEngine {
     }
 
     // 5. Dash / Backstep
-    if (inp.dashFwdPressed) {
+    if (effInp.dashFwdPressed) {
+      this.clearRecoveryEdges(sIdx);
       if (this.recentBackFrames[sIdx] > 0) {
         this.recentDashBackFrames[sIdx] = 24;
       }
@@ -2178,7 +2334,8 @@ export class Vf1CombatEngine {
       f.vz = fwdZ * DASH_FWD_SPEED;
       return;
     }
-    if (inp.backstepPressed) {
+    if (effInp.backstepPressed) {
+      this.clearRecoveryEdges(sIdx);
       f.state = 'backstep';
       f.stateFrame = 0;
       f.vx = -fwdX * BACKSTEP_SPEED;
@@ -2629,6 +2786,7 @@ export class Vf1CombatEngine {
   }
 
   private startAttack(f: FighterState, moveId: MoveId, carryBufferedChain: MoveId | null = null): void {
+    this.clearRecoveryEdges(f.slot);
     const prevMove = f.state === 'attack' ? f.moveId : null;
     const prevWasP1Far = !!f.p1IsFar;
     const prevRootX = f.attackPrevRootX ?? 0;
@@ -3664,6 +3822,8 @@ export class Vf1CombatEngine {
     } else if (shouldKnockdown) {
       def.state = 'juggle';
       def.stateFrame = 0;
+      def.downHitTaken = false;
+      this.clearRecoveryEdges(def.slot);
       def.juggleCount = isAirJuggle ? def.juggleCount + 1 : 1;
       def.vy = Math.max(1.8, vLaunchY);
       def.vx = pushDirX * vLaunchH;
@@ -3700,6 +3860,8 @@ export class Vf1CombatEngine {
 
     att.state = 'throw_exec';
     att.stateFrame = 0;
+    this.clearRecoveryEdges(att.slot);
+    this.clearRecoveryEdges(def.slot);
     att.moveId = null;
     att.moveFrame = 0;
     att.bufferedChain = null;
@@ -4036,6 +4198,7 @@ export class Vf1CombatEngine {
     if (def.hp <= 0) {
       def.state = 'ko';
       def.stateFrame = 0;
+      def.downHitTaken = false;
       def.postThrowDown = !t.defEndsStanding;
       if (defOutFinal) {
         def.y = Math.max(0.02, earlyOffRingRelease ? Math.max(0.02, liveDy - 0.12) : 0.02);
@@ -4090,8 +4253,8 @@ export class Vf1CombatEngine {
     const isExcellent = winner.hp === winner.maxHp;
     this.bannerTitle = isExcellent ? 'EXCELLENT' : 'K.O.';
     this.bannerSub = '';
+    loser.downHitTaken = false;
     this.sfxQueue.push({ kind: 'ko', isExcellent, fromThrow });
-    void loser;
   }
 
   private resolveTimeOver(): void {
