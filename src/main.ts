@@ -260,7 +260,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v153 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v154 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -3824,10 +3824,13 @@ class Vf1ViewerApp {
           this.startPlayBgmIfReady();
         }
         // Exact V60 0xFF8F30 (R0=0x19 -> 0xFDA52D -> 68k 0xB3 -> Chip 1 #184 "FIGHT", Reg3=0xF6)
-        // followed by V60 0xFF8F9A (R0=0x1A+rn-1 -> 68k 0xB4+ -> Chip 1 #185..193 "ONE..NINE", Reg3=0xF6)
-        const rn = Math.max(1, Math.min(9, ev.roundNumber ?? 1));
         triggerChip1(184, RATE_REG3_F6, 0.94, 0);
-        window.setTimeout(() => triggerChip1(184 + rn, RATE_REG3_F6, 0.94, 0), 390);
+        break;
+      }
+      case 'roundNumber': {
+        // Exact V60 0xFF8F9A (R0=0x1A+rn-1 -> 0xFDA535+ -> 68k 0xB4+ -> Chip 1 #185..193 "ONE..NINE", Reg3=0xF6)
+        const rn = Math.max(1, Math.min(9, ev.roundNumber ?? 1));
+        triggerChip1(184 + rn, RATE_REG3_F6, 0.94, 0);
         break;
       }
       case 'roundReady':

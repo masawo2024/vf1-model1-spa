@@ -49,6 +49,7 @@ export type CombatSfxKind =
   | 'ringOut'
   | 'timeOver'
   | 'roundStart'
+  | 'roundNumber'
   | 'roundReady'
   | 'roundGo'
   | 'victory'
@@ -1007,19 +1008,22 @@ export class Vf1CombatEngine {
     this.phaseFrame++;
 
     if (this.phase === 'intro') {
-      // Exact V60 H1 -> H2 -> H3 -> H4 (0xFF8F30..0xFF8FE8, 0xFE2005, 0xFE2109) round-start sequence:
-      //   f0..45 : "SET <N>" at top (row 9) during stage camera fly-in & Announcer "FIGHT!" (#184) -> "ONE/TWO..." (#185+)
-      //   f46..77: "SET <N>" + giant "READY" (row 14) + Announcer "READY!" (#183)
-      //   f78    : H4 clears SET & READY immediately and plays Announcer "GO!" (#206) (NO GO text in VF1 ROM!)
-      if (this.phaseFrame === 46) {
+      // Exact 1993 NEC V60 round-start announcer & display sequence (30Hz ticks x2 = 60Hz frames):
+      //   f0   (0.000s): 0xFF8F30 -> "SET <N>" + Announcer "FIGHT" (#184), 0xFDA52D wait = 0x0D (13f@30Hz = 26f@60Hz)
+      //   f26  (0.433s): 0xFF8F9A -> Announcer "ONE/TWO/..." (#185+), 0xFDA535 wait = 0x11 (17f@30Hz) + 1f = 36f@60Hz
+      //   f62  (1.033s): 0xFE2005 -> "SET <N> + READY" + Announcer "READY!" (#183), 0xFE2025 timer #14 (20f@30Hz) + state/queue = 48f@60Hz (800ms)
+      //   f110 (1.833s): 0xFE2109 -> Clears SET & READY immediately + Announcer "GO!" (#206) + unlocks fighter controls!
+      if (this.phaseFrame === 26) {
+        this.sfxQueue.push({ kind: 'roundNumber', roundNumber: this.roundNumber });
+      } else if (this.phaseFrame === 62) {
         this.bannerTitle = `SET ${this.roundNumber}`;
         this.bannerSub = 'READY';
         this.sfxQueue.push({ kind: 'roundReady' });
-      } else if (this.phaseFrame === 78) {
+      } else if (this.phaseFrame === 110) {
         this.bannerTitle = '';
         this.bannerSub = '';
         this.sfxQueue.push({ kind: 'roundGo' });
-      } else if (this.phaseFrame >= 88) {
+      } else if (this.phaseFrame >= 118) {
         this.phase = 'fighting';
         this.phaseFrame = 0;
         this.bannerTitle = '';
@@ -5343,6 +5347,7 @@ export class Vf1CombatEngine {
       const ev = this.sfxQueue[i];
       if (
         ev.kind === 'roundStart' ||
+        ev.kind === 'roundNumber' ||
         ev.kind === 'roundReady' ||
         ev.kind === 'roundGo' ||
         ev.kind === 'victory' ||
@@ -5437,7 +5442,7 @@ export class Vf1CombatEngine {
       cameraShake: this.cameraShake,
       replayProgress: 0,
       replayWinnerSlot: this.roundWinnerSlot,
-      introProgress: this.phase === 'intro' ? Math.min(1, this.phaseFrame / 76) : 1,
+      introProgress: this.phase === 'intro' ? Math.min(1, this.phaseFrame / 106) : 1,
     };
   }
 
