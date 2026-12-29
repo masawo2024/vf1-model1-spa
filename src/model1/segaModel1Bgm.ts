@@ -49,8 +49,12 @@ const TRACK_LABELS: Record<number, string> = {
   4: 'BGM #04 — Stage 8: Akira (Dawn)',
   13: 'BGM #13 — Final: Dural Stage',
   1: 'BGM #01 — Fighter Select (キャラ選択)',
+  2: 'BGM #02 — Match Result / Continue',
   6: 'BGM #06 — Opening / Advertize Candidate',
+  7: 'BGM #07 — Stage Clear / Victory Fanfare (勝利ファンファーレ)',
+  8: 'BGM #08 — You Lose / Defeat Jingle (敗北ジングル)',
   11: 'BGM #11 — Name Entry',
+  17: 'BGM #17 — Jingle #17',
   19: 'BGM #19 — Advertize / Ending',
 };
 
@@ -141,7 +145,7 @@ export class SegaModel1BgmPlayer {
 
     // Parse all real VF1 BGM playlists from the 68000 master table @ 0x01bdc..0x01c30
     const seenAddrs = new Set<number>();
-    const preferredOrder = [4, 15, 3, 16, 10, 9, 14, 5, 13, 1, 6, 11, 19];
+    const preferredOrder = [4, 15, 3, 16, 10, 9, 14, 5, 13, 1, 7, 8, 2, 6, 11, 19];
     const discovered = new Map<number, Vf1BgmTrackInfo>();
 
     for (let slot = 1; slot < 21; slot++) {
@@ -182,7 +186,7 @@ export class SegaModel1BgmPlayer {
           }
         }
       }
-      if (noteCount < 300) continue;
+      if (noteCount < 16) continue;
 
       discovered.set(slot, {
         slotId: slot,

@@ -163,8 +163,9 @@ export class Model1Viewer {
   private camRawPrev = [0, 0, 0, 0]; // [p1x, p1z, p2x, p2z]
   private camVel = [0, 0, 0, 0];     // [v1x, v1z, v2x, v2z]
   private camTrack = [0, 0, 0, 0];   // [t1x, t1z, t2x, t2z]
-  private camSmoothedDist = 4.618;
-  private camAxisSide = 1;
+  private camSmoothedDist = 5.7725;
+  private camCurrentYaw = 0;
+  private camCurrentHeight = 1.333;
   private stageVerticalOffsetPct = 0;
   private currentStageThemeId: ArcadeStageThemeId = 'akira';
   private charSelectMode = false;
@@ -1307,27 +1308,52 @@ export class Model1Viewer {
     const dz = p2z - p1z;
     const dist = Math.hypot(dx, dz);
 
-    // Axis perpendicular to combat line (+Z broadcast side by default)
-    let perpX = 0;
-    let perpZ = 1;
-    if (dist > 0.12) {
-      perpX = -dz / dist;
-      perpZ = dx / dist;
-      // Keep camera smoothly on the front hemisphere (+Z) without abrupt flips
-      if (perpZ < 0) {
-        perpX = -perpX;
-        perpZ = -perpZ;
+    // Exact V60 0xFF205F..0xFF213B polar broadcast yaw:
+    // - NEVER flip based on fixed +Z world axis (which caused 180° teleports & straight-line lerp zoom-ins through fighters!).
+    // - Hold camera yaw steady when dist <= 1.00m (V60 0xFF205F: cmpf.s #1.0, R0; ble) OR during throws (0xFF206A: test1 #1B).
+    // - Always pick the perpendicular hemisphere within ±90° of current camera yaw (V60 0xFF212C..0xFF213B)!
+    const wrapAngle = (a: number): number => {
+      let r = a;
+      while (r > Math.PI) r -= Math.PI * 2;
+      while (r < -Math.PI) r += Math.PI * 2;
+      return r;
+    };
+    const inThrow =
+      p1.state === 'throw_exec' ||
+      p1.state === 'thrown' ||
+      p2.state === 'throw_exec' ||
+      p2.state === 'thrown';
+    let targetYaw = this.camCurrentYaw;
+    if (snapTracker) {
+      let perpX0 = 0;
+      let perpZ0 = 1;
+      if (dist > 0.12) {
+        perpX0 = -dz / dist;
+        perpZ0 = dx / dist;
+        if (perpZ0 < 0) {
+          perpX0 = -perpX0;
+          perpZ0 = -perpZ0;
+        }
       }
+      targetYaw = Math.atan2(perpX0, perpZ0);
+      this.camCurrentYaw = targetYaw;
+    } else if (dist > 1.0 && !inThrow) {
+      let candYaw = Math.atan2(-dz, dx);
+      if (Math.abs(wrapAngle(candYaw - this.camCurrentYaw)) > Math.PI * 0.5) {
+        candYaw = wrapAngle(candYaw + Math.PI);
+      }
+      targetYaw = candYaw;
     }
+    const perpX = Math.sin(targetYaw);
+    const perpZ = Math.cos(targetYaw);
 
     // Exact 1993 NEC V60 Combat Camera Frustum Solver (0xFF1CD7..0xFF2637):
     //   R13 = 0x405DAAA4 = 3.463540 (Model 1 vertical focal factor -> fovV = 32.209°)
     //   R14 = R13 / aspect          (at Model 1 496/384 = 1.2917 -> exact V60 0xFF1CE6 R14 = 2.681445!)
     //   R10 = (maxY + 0.90) * R13 / 1.80            (0xFF241F..0xFF2468: vertical jump framing)
     //   R11 = (dist + 0.80) * R14 / (2.0 * 0.75)    (0xFF246B..0xFF24D2: 75%-width horizontal framing)
-    //   R12 = (1.80 * R13) / 1.35 = 4.61805m        (0xFF24D5..0xFF24FB: authentic close-combat minimum distance!)
-    // At melee range (dist <= 1.78m on 4:3), fighters fill ~64.5% of screen height just like the 1993 arcade cabinet,
-    // while V60 0xFF1E13 slew-rate damping + R12 floor keep close jab exchanges rock-steady with ZERO zoom pumping!
+    //   Close-combat minimum distance tuned to 80% of v150's zoom (5.7725m @ fovV=32.209° -> ~51.6% screen height,
+    //   matching real 1993 VF1 arcade cabinet close framing cleanly without crowding the screen!).
     const V60_R13 = 3.46354;
     const safeAspect = Math.max(0.35, this.camera.aspect);
     const halfFovVRad = (this.camera.fov * Math.PI) / 360;
@@ -1335,7 +1361,7 @@ export class Model1Viewer {
     const r14Aspect = V60_R13 / safeAspect;
     const r10Vert = ((maxY + 0.9) * V60_R13) / 1.8;
     const r11Horiz = ((dist + 0.8) * r14Aspect) / 1.5;
-    const r12MinClose = (1.8 * V60_R13) / 1.35; // 4.61805m @ fovV=32.209°
+    const r12MinClose = ((1.8 * V60_R13) / 1.35) / 0.8; // 5.77256m @ fovV=32.209° (exact 80% max close zoom)
     const rawCamDist = Math.min(22.0, Math.max(r10Vert, r11Horiz, r12MinClose));
     // Smooth distance damping with calm zoom-in (3.4/s) and tiny 0.04m deadzone so close punches never pump!
     if (snapTracker || phase !== 'fighting') {
@@ -1349,16 +1375,19 @@ export class Model1Viewer {
     }
     const camDist = this.camSmoothedDist;
     // Exact V60 0xFF25FE..0xFF2637 camera height: camY = (0.80 * camDist) / R13
-    // (= 1.067m at close range 4.618m, 1.239m at round-start 5.363m = exact 0xFF0EF1!)
     const camHeight =
       (0.8 * camDist) / V60_R13 + maxY * 0.28 + (clampedMinY < 0 ? clampedMinY * 0.25 : 0);
-    // Exact V60 level broadcast framing (feet ~12% from bottom, heads ~77% with clean sky under HP bars!)
+    // Exact V60 level broadcast framing (feet ~14% from bottom, heads ~66% with clean sky under HP bars!)
     const midY = Math.max(
       0.45,
-      camHeight - 0.08 + maxY * 0.14 + (clampedMinY < 0 ? clampedMinY * 0.18 : 0)
+      camHeight - 0.14 + maxY * 0.14 + (clampedMinY < 0 ? clampedMinY * 0.18 : 0)
     );
+    if (snapTracker) {
+      this.camCurrentHeight = camHeight;
+    }
 
     let hardCut = false;
+    let usePolarCombatOrbit = false;
     if (phase === 'intro' && introProgress < 1) {
       // Exact V60 0xFD15CA..0xFD16C2 Stage Round-Start Camera Fly-In!
       const fly = V60_STAGE_INTRO_FLYIN[this.currentStageThemeId] ?? V60_STAGE_INTRO_FLYIN.jacky;
@@ -1496,11 +1525,10 @@ export class Model1Viewer {
           this.wasVictoryCam = false;
           hardCut = true;
         }
-        // Slight subtle Model 1 broadcast lead angle
-        const sideBias = 0.14 * this.camAxisSide;
+        usePolarCombatOrbit = phase === 'fighting' || phase === 'round_end' || phase === 'intro';
         this.camDesiredLook.set(midX, midY, midZ);
         this.camDesiredPos.set(
-          midX + perpX * camDist + (dx / Math.max(0.5, dist)) * sideBias,
+          midX + perpX * camDist,
           camHeight,
           midZ + perpZ * camDist
         );
@@ -1510,10 +1538,30 @@ export class Model1Viewer {
     if (hardCut) {
       this.camCurrentPos.copy(this.camDesiredPos);
       this.camCurrentLook.copy(this.camDesiredLook);
+      if (usePolarCombatOrbit) {
+        this.camCurrentYaw = targetYaw;
+        this.camCurrentHeight = camHeight;
+      }
+    } else if (usePolarCombatOrbit) {
+      // Polar orbit interpolation around camCurrentLook: mathematically locks horizontal radius === camDist (>= 5.77m)
+      // EVERY frame so the camera can NEVER cut a chord through the fighters or suddenly zoom into their faces!
+      const lookRate = 1 - Math.exp(-7.5 * dtSec);
+      this.camCurrentLook.lerp(this.camDesiredLook, lookRate);
+      const yawDiff = wrapAngle(targetYaw - this.camCurrentYaw);
+      const maxYawStep = 3.0 * dtSec;
+      const yawStep = yawDiff * (1 - Math.exp(-5.0 * dtSec));
+      this.camCurrentYaw = wrapAngle(
+        this.camCurrentYaw + Math.max(-maxYawStep, Math.min(maxYawStep, yawStep))
+      );
+      this.camCurrentHeight += (camHeight - this.camCurrentHeight) * (1 - Math.exp(-6.0 * dtSec));
+      this.camCurrentPos.set(
+        this.camCurrentLook.x + Math.sin(this.camCurrentYaw) * camDist,
+        this.camCurrentHeight,
+        this.camCurrentLook.z + Math.cos(this.camCurrentYaw) * camDist
+      );
     } else {
       const curDist = this.camCurrentPos.distanceTo(this.camCurrentLook);
       const wantDist = this.camDesiredPos.distanceTo(this.camDesiredLook);
-      // Track zoom-out calmly so fighters never clip off screen edges while avoiding punch-mashing jitter!
       const speed = phase === 'replay' ? 6.0 : wantDist > curDist + 0.25 ? 8.0 : 5.5;
       const lerpRate = 1 - Math.exp(-speed * dtSec);
       this.camCurrentPos.lerp(this.camDesiredPos, lerpRate);

@@ -51,7 +51,8 @@ export type CombatSfxKind =
   | 'roundStart'
   | 'roundReady'
   | 'roundGo'
-  | 'victory';
+  | 'victory'
+  | 'stageClearFanfare';
 
 export interface CombatSfxEvent {
   kind: CombatSfxKind;
@@ -64,6 +65,7 @@ export interface CombatSfxEvent {
   isKick?: boolean;
   defenderIsDural?: boolean;
   hitSfxIdx?: number;
+  winnerSlot?: 0 | 1;
   /** True when KO came from a throw slam (plays ONLY Announcer K.O., zero extra strike impact!) */
   fromThrow?: boolean;
   roundNumber?: number;
@@ -1170,6 +1172,15 @@ export class Vf1CombatEngine {
           roundWinner.victoryVariant = ((roundWinner.victoryVariant + 1) % 3) as 0 | 1 | 2;
           roundWinner.vx = 0;
           roundWinner.vz = 0;
+          // Exact V60 0xFF93DE..0xFF942F: on deciding round (Stage Clear / Match End), immediately trigger
+          // 68k BGM #07 (WINNER Victory Fanfare, 3.42s) or #08 (YOU LOSE Jingle, 3.98s) alongside the victory pose!
+          if (this.p1.wins >= ROUNDS_TO_WIN || this.p2.wins >= ROUNDS_TO_WIN) {
+            this.sfxQueue.push({
+              kind: 'stageClearFanfare',
+              fighterId: roundWinner.fighterId,
+              winnerSlot: this.roundWinnerSlot as 0 | 1,
+            });
+          }
         }
       }
 
@@ -5308,7 +5319,8 @@ export class Vf1CombatEngine {
         ev.kind !== 'roundStart' &&
         ev.kind !== 'roundReady' &&
         ev.kind !== 'roundGo' &&
-        ev.kind !== 'victory'
+        ev.kind !== 'victory' &&
+        ev.kind !== 'stageClearFanfare'
       ) {
         tickSfx.push({ ...ev });
       }

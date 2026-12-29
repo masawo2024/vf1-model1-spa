@@ -184,6 +184,7 @@ class Vf1ViewerApp {
   private spectateNextTimer = 0;
   private playSfxEnabled = true;
   private playBgmEnabled = true;
+  private victoryFanfareActive = false;
   private audioUserMuted = false;
   private isPaused = false;
   private connectedGamepadCount = 0;
@@ -259,7 +260,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v150 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v151 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -2570,6 +2571,7 @@ class Vf1ViewerApp {
     this.viewer.setStageRingScale(curScale);
     this.combat.setDifficulty(this.cpuDifficulty);
     if (resetMatch) {
+      this.victoryFanfareActive = false;
       this.combat.resetMatch(
         this.shortFighterName(p1Def.id),
         this.shortFighterName(p2Def.id),
@@ -2730,6 +2732,9 @@ class Vf1ViewerApp {
       if (selTrack && (!this.bgm.isPlaying() || this.bgm.getCurrentSlotId() !== selTrack.slotId)) {
         this.bgm.playTrack(selTrack.slotId, ctx);
       }
+      return;
+    }
+    if (this.victoryFanfareActive) {
       return;
     }
     if (!this.bgm.isPlaying() || this.bgm.getCurrentSlotId() !== this.selectedBgmSlot) {
@@ -2979,6 +2984,7 @@ class Vf1ViewerApp {
   }
 
   private startArcadeStage(stageIdx: number): void {
+    this.victoryFanfareActive = false;
     this.arcadeStageIdx = Math.max(0, Math.min(ARCADE_STAGE_LADDER.length - 1, stageIdx));
     const oppBase = ARCADE_STAGE_LADDER[this.arcadeStageIdx];
     const oppId = oppBase === this.p1FighterId ? `${oppBase}-2p` : oppBase;
@@ -3365,6 +3371,7 @@ class Vf1ViewerApp {
   }
 
   private startRandomSpectateBout(): void {
+    this.victoryFanfareActive = false;
     const baseKey = (id: string) => {
       const s = id.replace(/-2p$/, '');
       return s.startsWith('akira') ? 'akira' : s;
@@ -3618,6 +3625,23 @@ class Vf1ViewerApp {
    *     Sarah #236 ("ヤッホー！"), Pai #229 ("キャハハハ！"), Jeffry #245 ("I WIN!!"), Dural silent (0x00)
    */
   private playCombatSfx(ev: CombatSfxEvent): void {
+    // Exact V60 0xFF93DE..0xFF942F Stage Clear Victory Fanfare (BGM #07) / Arcade Defeat Jingle (BGM #08):
+    // Driven by playBgmEnabled (NOT playSfxEnabled) so the authentic 1993 Model 1 fanfare plays alongside the victory pose & voice!
+    if (ev.kind === 'stageClearFanfare') {
+      if (this.playBgmEnabled && !this.audioUserMuted) {
+        const ctx = this.audio.getContext();
+        if (ctx && ctx.state === 'running') {
+          const isArcadeLoss = this.arcadeModeActive && ev.winnerSlot === 1;
+          const fanfareSlot = isArcadeLoss ? 8 : 7;
+          const hasTrack = this.bgm.tracks.some((t) => t.slotId === fanfareSlot);
+          if (hasTrack) {
+            this.victoryFanfareActive = true;
+            this.bgm.playTrack(fanfareSlot, ctx, false);
+          }
+        }
+      }
+      return;
+    }
     if (!this.playSfxEnabled || !this.romSet || !this.pcmCatalog) return;
 
     const triggerChip1 = (sampleIdx: number, rate = 32000, gain = 0.85, pitch = 0) => {
@@ -3782,6 +3806,11 @@ class Vf1ViewerApp {
         triggerChip1(168, RATE_REG3_F6, 0.96, 0);
         break;
       case 'roundStart': {
+        // Restore stage BGM cleanly whenever a new match/rematch starts after a Stage Clear fanfare!
+        if (this.victoryFanfareActive) {
+          this.victoryFanfareActive = false;
+          this.startPlayBgmIfReady();
+        }
         // Exact V60 0xFF8F30 (R0=0x19 -> 0xFDA52D -> 68k 0xB3 -> Chip 1 #184 "FIGHT", Reg3=0xF6)
         // followed by V60 0xFF8F9A (R0=0x1A+rn-1 -> 68k 0xB4+ -> Chip 1 #185..193 "ONE..NINE", Reg3=0xF6)
         const rn = Math.max(1, Math.min(9, ev.roundNumber ?? 1));
