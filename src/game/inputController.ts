@@ -265,6 +265,26 @@ export class Vf1InputController {
     throw: false,
   };
   private visualRafId = 0;
+  private visualPadVisible = true;
+  private readonly gpRawBtnsBuf: boolean[] = new Array(16).fill(false);
+  private readonly gpSystemPollOut: GamepadSystemPoll = {
+    startPressed: false,
+    anyPressed: false,
+    confirmPressed: false,
+    leftPressed: false,
+    rightPressed: false,
+    upPressed: false,
+    downPressed: false,
+    rawPressedButtonIdx: -1,
+    count: 0,
+  };
+  private readonly vpUiNavOut = {
+    leftPressed: false,
+    rightPressed: false,
+    upPressed: false,
+    downPressed: false,
+    confirmPressed: false,
+  };
 
   // Multi-touch Action Button state (tracks unlimited simultaneous fingers + thumb straddling!)
   private actionPointers = new Map<number, { x: number; y: number }>();
@@ -525,7 +545,8 @@ export class Vf1InputController {
     let downDown = false;
     let rawPressedButtonIdx = -1;
 
-    const curRawBtns: boolean[] = new Array(16).fill(false);
+    const curRawBtns = this.gpRawBtnsBuf;
+    for (let bi = 0; bi < 16; bi++) curRawBtns[bi] = false;
     for (const gp of pads) {
       const s = readGamepadState(gp, this.gamepadMap);
       if (s.start) startDown = true;
@@ -574,17 +595,17 @@ export class Vf1InputController {
         if (this.pauseCallback) this.pauseCallback();
       }
     }
-    return {
-      startPressed,
-      anyPressed,
-      confirmPressed,
-      leftPressed,
-      rightPressed,
-      upPressed,
-      downPressed,
-      rawPressedButtonIdx,
-      count,
-    };
+    const out = this.gpSystemPollOut;
+    out.startPressed = startPressed;
+    out.anyPressed = anyPressed;
+    out.confirmPressed = confirmPressed;
+    out.leftPressed = leftPressed;
+    out.rightPressed = rightPressed;
+    out.upPressed = upPressed;
+    out.downPressed = downPressed;
+    out.rawPressedButtonIdx = rawPressedButtonIdx;
+    out.count = count;
+    return out;
   }
 
   /**
@@ -598,19 +619,19 @@ export class Vf1InputController {
     downPressed: boolean;
     confirmPressed: boolean;
   } {
+    const out = this.vpUiNavOut;
     if (this.editMode) {
       this.prevVpUi.left = false;
       this.prevVpUi.right = false;
       this.prevVpUi.up = false;
       this.prevVpUi.down = false;
       this.prevVpUi.confirm = false;
-      return {
-        leftPressed: false,
-        rightPressed: false,
-        upPressed: false,
-        downPressed: false,
-        confirmPressed: false,
-      };
+      out.leftPressed = false;
+      out.rightPressed = false;
+      out.upPressed = false;
+      out.downPressed = false;
+      out.confirmPressed = false;
+      return out;
     }
     const left = this.stickDirs.left;
     const right = this.stickDirs.right;
@@ -622,19 +643,24 @@ export class Vf1InputController {
       this.activeActions.g ||
       this.activeActions.throw;
 
-    const out = {
-      leftPressed: left && !this.prevVpUi.left,
-      rightPressed: right && !this.prevVpUi.right,
-      upPressed: up && !this.prevVpUi.up,
-      downPressed: down && !this.prevVpUi.down,
-      confirmPressed: confirm && !this.prevVpUi.confirm,
-    };
+    out.leftPressed = left && !this.prevVpUi.left;
+    out.rightPressed = right && !this.prevVpUi.right;
+    out.upPressed = up && !this.prevVpUi.up;
+    out.downPressed = down && !this.prevVpUi.down;
+    out.confirmPressed = confirm && !this.prevVpUi.confirm;
     this.prevVpUi.left = left;
     this.prevVpUi.right = right;
     this.prevVpUi.up = up;
     this.prevVpUi.down = down;
     this.prevVpUi.confirm = confirm;
     return out;
+  }
+
+  public setVisualPadVisible(visible: boolean): void {
+    this.visualPadVisible = visible;
+    if (visible) {
+      this.padRectsDirty = true;
+    }
   }
 
   public setEnabled(enabled: boolean): void {
@@ -773,6 +799,9 @@ export class Vf1InputController {
   };
 
   private scheduleStickVisualFlush(): void {
+    if (!this.visualPadVisible) return;
+    // During active gameplay, sampleP1() flushes visuals inside the single WebGL rAF loop (ZERO competing 2nd rAF!).
+    if (this.enabled) return;
     if (this.visualRafId !== 0) return;
     this.visualRafId = window.requestAnimationFrame(() => {
       this.visualRafId = 0;
@@ -782,15 +811,17 @@ export class Vf1InputController {
 
   /**
    * Apply stick ball, shaft, and 8-way gate dot visuals using 100% GPU-composited transforms ONLY
-   * (ZERO width/layout mutations, ZERO forced reflows, skipped when unchanged!).
+   * (ZERO width/layout mutations, ZERO forced reflows, 2px cosmetic quantization to kill thumb-jitter commits!).
    */
-  private flushStickVisual(): void {
+  public flushStickVisual(): void {
     if (!this.stickVisualDirty) return;
     this.stickVisualDirty = false;
+    if (!this.visualPadVisible) return;
 
     const active = this.pendingStickActive;
-    const dx = Math.round(this.pendingStickDx * 2) * 0.5;
-    const dy = Math.round(this.pendingStickDy * 2) * 0.5;
+    // Quantize cosmetic visual offset to 2px steps (input angle decoding stays 100% sub-pixel exact!)
+    const dx = Math.round(this.pendingStickDx * 0.5) * 2;
+    const dy = Math.round(this.pendingStickDy * 0.5) * 2;
     const dirTag = this.pendingStickDirTag;
 
     if (this.stickBallEl) {
@@ -811,7 +842,7 @@ export class Vf1InputController {
       if (shaftLen > 2) {
         const shaftDeg = (Math.atan2(dy, dx) * 180) / Math.PI;
         // Pure GPU compositor transform (fixed 1px CSS width scaled via scaleX — ZERO layout reflow!)
-        this.stickShaftEl.style.transform = `translate3d(0, -50%, 0) rotate(${shaftDeg.toFixed(1)}deg) scaleX(${shaftLen.toFixed(1)})`;
+        this.stickShaftEl.style.transform = `translate3d(0, -50%, 0) rotate(${shaftDeg.toFixed(0)}deg) scaleX(${shaftLen.toFixed(0)})`;
         this.stickShaftEl.style.opacity = '1';
       } else {
         this.stickShaftEl.style.opacity = '0';
@@ -833,6 +864,7 @@ export class Vf1InputController {
   }
 
   private setButtonVisuals(p: boolean, k: boolean, g: boolean, thr: boolean): void {
+    if (!this.visualPadVisible) return;
     const lr = this.lastRenderedBtn;
     if (lr.p === p && lr.k === k && lr.g === g && lr.throw === thr) return;
     lr.p = p;
@@ -1129,9 +1161,17 @@ export class Vf1InputController {
     this.p1Prev.fwd = forward;
     this.p1Prev.back = back;
 
-    // Mirror PC keyboard inputs onto the Astro City virtual stick & action buttons live
-    // (skip when user is actively touching the virtual stick/buttons directly)
-    if (this.stickPointerId === null && this.actionPointers.size === 0 && !this.editMode) {
+    // Flush coalesced touch-stick visual inside the single WebGL rAF frame (ZERO competing 2nd rAF!),
+    // or mirror PC keyboard/gamepad inputs onto the Astro City virtual pad when visible & not actively touched.
+    if (this.stickVisualDirty) {
+      this.flushStickVisual();
+    }
+    if (
+      this.visualPadVisible &&
+      this.stickPointerId === null &&
+      this.actionPointers.size === 0 &&
+      !this.editMode
+    ) {
       this.renderKeyboardPadState(rawLeft, rawRight, up, down, p, kick, g, thr);
     }
 

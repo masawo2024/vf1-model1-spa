@@ -200,6 +200,7 @@ class Vf1ViewerApp {
   );
   private allowAppExit = false;
   private lastHudKey = '';
+  private lastHudTimerKey = '';
   private matchEndFocusIdx: 0 | 1 = 0;
   private matchEndWasVisible = false;
   private uiNavCooldownFrames = 0;
@@ -260,7 +261,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v154 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v155 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1601,6 +1602,7 @@ class Vf1ViewerApp {
       }
       this.el('virtual-pad').classList.toggle('visible', this.showTouchPad);
       this.el('btn-vpad-quick-edit').classList.toggle('visible', this.showTouchPad);
+      this.input.setVisualPadVisible(this.showTouchPad);
       if (!this.showTouchPad && this.vpadEditMode) {
         this.setVPadEditMode(false);
       }
@@ -1718,6 +1720,7 @@ class Vf1ViewerApp {
         this.el<HTMLInputElement>('chk-touch-pad').checked = true;
         this.el('virtual-pad').classList.add('visible');
         this.el('btn-vpad-quick-edit').classList.add('visible');
+        this.input.setVisualPadVisible(true);
         this.updatePlayBottomHint();
       }
       this.moveTester.runAll(this.combat);
@@ -3432,20 +3435,41 @@ class Vf1ViewerApp {
       !this.spectateMode &&
       !this.attractDemo.active &&
       !this.charSelectActive;
-    if (showEndChoices && !this.matchEndWasVisible) {
-      this.matchEndFocusIdx = 0;
-      this.uiNavCooldownFrames = 18;
-      this.syncMatchEndFocusUi();
+    if (showEndChoices !== this.matchEndWasVisible) {
+      if (showEndChoices) {
+        this.matchEndFocusIdx = 0;
+        this.uiNavCooldownFrames = 18;
+        this.syncMatchEndFocusUi();
+      }
+      this.matchEndWasVisible = showEndChoices;
+      this.el('hud-match-end-actions').classList.toggle('visible', showEndChoices);
     }
-    this.matchEndWasVisible = showEndChoices;
-    this.el('hud-match-end-actions').classList.toggle('visible', showEndChoices);
+
+    const isInfTimer = this.moveTester.isAutoRunning || !!snap.timerUnlimited;
+    // Fast-path 60Hz timer update (isolated from HP/names/banners so centisecond ticks do ZERO extra DOM work!)
+    const timerKey = isInfTimer ? 'INF' : `${snap.timerSec}:${snap.timerCentis}`;
+    if (timerKey !== this.lastHudTimerKey) {
+      this.lastHudTimerKey = timerKey;
+      const timerEl = this.el('hud-timer');
+      const secEl = this.el('hud-timer-sec');
+      const csWrap = this.el('hud-timer-cs-wrap');
+      const csEl = this.el('hud-timer-cs');
+      if (isInfTimer) {
+        secEl.textContent = '∞';
+        csWrap.style.display = 'none';
+      } else {
+        secEl.textContent = String(snap.timerSec).padStart(2, '0');
+        csEl.textContent = String(snap.timerCentis).padStart(2, '0');
+        csWrap.style.display = '';
+      }
+      timerEl.classList.toggle('low', !isInfTimer && snap.timerSec <= 9);
+    }
 
     const p1Pct = Math.max(0, Math.min(100, (snap.p1.hp / snap.p1.maxHp) * 100));
     const p1Trail = Math.max(0, Math.min(100, (snap.p1.trailHp / snap.p1.maxHp) * 100));
     const p2Pct = Math.max(0, Math.min(100, (snap.p2.hp / snap.p2.maxHp) * 100));
     const p2Trail = Math.max(0, Math.min(100, (snap.p2.trailHp / snap.p2.maxHp) * 100));
 
-    const isInfTimer = this.moveTester.isAutoRunning || !!snap.timerUnlimited;
     const key = [
       p1Pct.toFixed(1),
       p1Trail.toFixed(1),
@@ -3453,7 +3477,6 @@ class Vf1ViewerApp {
       p2Trail.toFixed(1),
       snap.p1.wins,
       snap.p2.wins,
-      isInfTimer ? 'INF' : `${snap.timerSec}:${snap.timerCentis}`,
       snap.roundNumber,
       snap.bannerTitle,
       snap.bannerSub,
@@ -3488,20 +3511,6 @@ class Vf1ViewerApp {
     this.el('hud-p1-pip-1').classList.toggle('won', snap.p1.wins >= 2);
     this.el('hud-p2-pip-0').classList.toggle('won', snap.p2.wins >= 1);
     this.el('hud-p2-pip-1').classList.toggle('won', snap.p2.wins >= 2);
-
-    const timerEl = this.el('hud-timer');
-    const secEl = this.el('hud-timer-sec');
-    const csWrap = this.el('hud-timer-cs-wrap');
-    const csEl = this.el('hud-timer-cs');
-    if (isInfTimer) {
-      secEl.textContent = '∞';
-      csWrap.style.display = 'none';
-    } else {
-      secEl.textContent = String(snap.timerSec).padStart(2, '0');
-      csEl.textContent = String(snap.timerCentis).padStart(2, '0');
-      csWrap.style.display = '';
-    }
-    timerEl.classList.toggle('low', !isInfTimer && snap.timerSec <= 9);
 
     this.el('hud-replay-badge').classList.toggle('visible', snap.isReplay);
 
