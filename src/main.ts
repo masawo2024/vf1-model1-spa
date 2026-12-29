@@ -78,6 +78,8 @@ const VPAD_LAYOUT_STORAGE_KEY = 'vf1_vpad_layout_v2';
 const VPAD_LAYOUT_PORTRAIT_KEY = 'vf1_vpad_layout_portrait_v2';
 const VPAD_LAYOUT_LANDSCAPE_KEY = 'vf1_vpad_layout_landscape_v2';
 const QUALITY_STORAGE_KEY = 'vf1_graphics_quality_v1';
+const ARCADE_DIFF_STORAGE_KEY = 'vf1_arcade_cpu_level_v1';
+type ArcadeCpuLevel = 'very_easy' | 'easy' | 'normal' | 'hard' | 'very_hard';
 const FULLSCREEN_ASPECT_STORAGE_KEY = 'vf1_fullscreen_aspect_v1';
 const TOUCH_PAD_STORAGE_KEY = 'vf1_show_touch_pad_v1';
 const MOVE_HUD_STORAGE_KEY = 'vf1_show_move_input_hud_v1';
@@ -179,6 +181,7 @@ class Vf1ViewerApp {
   private isPlayMode = false;
   private romCachedInBrowser = false;
   private cpuDifficulty: CpuDifficulty = 'normal';
+  private arcadeCpuLevel: ArcadeCpuLevel = 'normal';
   private p1CpuEnabled = false;
   private spectateMode = false;
   private spectateNextTimer = 0;
@@ -261,7 +264,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v155 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v156 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -311,11 +314,24 @@ class Vf1ViewerApp {
               </label>
 
               <label class="field">
-                Opponent AI / Mode
+                アーケード CPU 強さ (Arcade Difficulty)
+                <select id="arcade-diff-select">
+                  <option value="very_easy">とても弱い (Very Easy)</option>
+                  <option value="easy">弱い (Easy)</option>
+                  <option value="normal" selected>ふつう (Normal — Arcade標準)</option>
+                  <option value="hard">強い (Hard)</option>
+                  <option value="very_hard">最強 (Very Hard)</option>
+                </select>
+              </label>
+
+              <label class="field">
+                Opponent AI / Mode (デバッグ / フリー対戦)
                 <select id="play-diff-select">
-                  <option value="easy">CPU — Easy (Beginner)</option>
+                  <option value="very_easy">CPU — Very Easy (とても弱い)</option>
+                  <option value="easy">CPU — Easy (弱い)</option>
                   <option value="normal" selected>CPU — Normal (Arcade)</option>
-                  <option value="hard">CPU — Hard (Aggressive)</option>
+                  <option value="hard">CPU — Hard (強い)</option>
+                  <option value="very_hard">CPU — Very Hard (最強)</option>
                   <option value="dummy">Dummy — 棒立ち (Debug)</option>
                   <option value="debug_down">Dummy — ダウン状態 (Debug)</option>
                   <option value="debug_guard_high">Dummy — 立ちガード (Debug)</option>
@@ -1387,6 +1403,37 @@ class Vf1ViewerApp {
       this.p2FighterId = (e.target as HTMLSelectElement).value;
       this.el<HTMLSelectElement>('p2-fighter-select').value = this.p2FighterId;
       this.enterPlayMode(true);
+    });
+    const arcadeDiffSel = this.el<HTMLSelectElement>('arcade-diff-select');
+    try {
+      const savedArcDiff = window.localStorage.getItem(ARCADE_DIFF_STORAGE_KEY);
+      if (
+        savedArcDiff === 'very_easy' ||
+        savedArcDiff === 'easy' ||
+        savedArcDiff === 'normal' ||
+        savedArcDiff === 'hard' ||
+        savedArcDiff === 'very_hard'
+      ) {
+        this.arcadeCpuLevel = savedArcDiff;
+        arcadeDiffSel.value = savedArcDiff;
+      }
+    } catch {
+      // ignore
+    }
+    arcadeDiffSel.addEventListener('change', (e) => {
+      const lv = (e.target as HTMLSelectElement).value as ArcadeCpuLevel;
+      this.arcadeCpuLevel = lv;
+      try {
+        window.localStorage.setItem(ARCADE_DIFF_STORAGE_KEY, lv);
+      } catch {
+        // ignore
+      }
+      if (this.arcadeModeActive) {
+        const mapped = this.resolveArcadeStageDifficulty(this.arcadeStageIdx);
+        this.cpuDifficulty = mapped;
+        this.combat.setDifficulty(mapped);
+        this.el<HTMLSelectElement>('play-diff-select').value = mapped;
+      }
     });
     this.el<HTMLSelectElement>('play-diff-select').addEventListener('change', (e) => {
       this.cpuDifficulty = (e.target as HTMLSelectElement).value as CpuDifficulty;
@@ -2993,6 +3040,21 @@ class Vf1ViewerApp {
     this.startArcadeStage(0);
   }
 
+  private resolveArcadeStageDifficulty(stageIdx: number): CpuDifficulty {
+    switch (this.arcadeCpuLevel) {
+      case 'very_easy':
+        return stageIdx >= 7 ? 'easy' : 'very_easy';
+      case 'easy':
+        return stageIdx >= 8 ? 'normal' : stageIdx >= 5 ? 'easy' : 'very_easy';
+      case 'normal':
+        return stageIdx >= 6 ? 'hard' : stageIdx >= 2 ? 'normal' : 'easy';
+      case 'hard':
+        return stageIdx >= 4 ? 'very_hard' : 'hard';
+      case 'very_hard':
+        return 'very_hard';
+    }
+  }
+
   private startArcadeStage(stageIdx: number): void {
     this.victoryFanfareActive = false;
     this.arcadeStageIdx = Math.max(0, Math.min(ARCADE_STAGE_LADDER.length - 1, stageIdx));
@@ -3002,7 +3064,7 @@ class Vf1ViewerApp {
     this.stageRingId = oppBase;
     const ringSpec = STAGE_RINGS.find((r) => r.id === oppBase) ?? STAGE_RINGS[0];
     this.selectedBgmSlot = ringSpec.bgmSlot;
-    this.cpuDifficulty = this.arcadeStageIdx >= 6 ? 'hard' : 'normal';
+    this.cpuDifficulty = this.resolveArcadeStageDifficulty(this.arcadeStageIdx);
 
     this.el<HTMLSelectElement>('play-p2-select').value = oppId;
     this.el<HTMLSelectElement>('p2-fighter-select').value = oppId;

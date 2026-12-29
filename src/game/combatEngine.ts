@@ -24,9 +24,11 @@ import {
 } from './moves';
 
 export type CpuDifficulty =
+  | 'very_easy'
   | 'easy'
   | 'normal'
   | 'hard'
+  | 'very_hard'
   | 'dummy'
   | 'debug_down'
   | 'debug_guard_high'
@@ -1565,8 +1567,17 @@ export class Vf1CombatEngine {
     const fwdX = Math.sin(f.facingYaw);
     const fwdZ = Math.cos(f.facingYaw);
 
-    // Airborne states: jump, juggle, or air attack (knockdown handles its own down-hit bounce physics)
-    if (f.state !== 'knockdown' && (f.y > 0 || f.vy > 0 || f.state === 'jump' || f.state === 'juggle')) {
+    // Airborne states: jump, juggle, or air attack — including descending below y=0 outside the ring toward OUTER_GROUND_Y (-0.50m)!
+    // Exact V60 0xFED536..0xFED7B9: airborne fighters NEVER ring out in mid-air; they keep falling under gravity until touching -0.50m!
+    const isOutsideDescending =
+      this.ringOutEnabled &&
+      f.y > OUTER_GROUND_Y + 0.005 &&
+      (Math.abs(f.x) > this.ringHalfExtent || Math.abs(f.z) > this.ringHalfExtent) &&
+      (f.y < -0.005 || f.vy < -0.05);
+    if (
+      f.state !== 'knockdown' &&
+      (f.y > 0 || f.vy > 0 || f.state === 'jump' || f.state === 'juggle' || isOutsideDescending)
+    ) {
       if (f.state === 'jump') {
         // Authentic VF1 ↖+K (Back-Up + K) Somersault Kick forgiveness: if player rolled ↖ a few frames before K,
         // cancel the early backward jump right into grounded Somersault!
@@ -1717,6 +1728,21 @@ export class Vf1CombatEngine {
       const isOutsideNow =
         this.ringOutEnabled &&
         (Math.abs(f.x) > this.ringHalfExtent || Math.abs(f.z) > this.ringHalfExtent);
+      // Prevent descending outside-ring fighters from clipping back sideways into the 50cm stone ring pedestal
+      if (isOutsideNow && f.y < -0.02) {
+        const wallPad = this.ringHalfExtent + 0.16;
+        if (Math.abs(f.x) < wallPad && Math.abs(f.z) < wallPad) {
+          if (Math.abs(f.x) >= Math.abs(f.z)) {
+            const sx = Math.sign(f.x) || 1;
+            f.x = sx * wallPad;
+            if (f.vx * sx < 0) f.vx = 0;
+          } else {
+            const sz = Math.sign(f.z) || 1;
+            f.z = sz * wallPad;
+            if (f.vz * sz < 0) f.vz = 0;
+          }
+        }
+      }
       // V60 0xfed6a9..0xfed7a1 / 0xff0d59: outside ringHalfExtent, floor height drops to OUTER_GROUND_Y (-0.50m)
       // for ALL airborne states (juggle, jump, AND self-attack / pounce ring-outs — NEVER clamp to y=0!)
       const floorY = isOutsideNow ? OUTER_GROUND_Y : 0;
@@ -3528,55 +3554,82 @@ export class Vf1CombatEngine {
       return;
     }
 
+    // Exact 1993 VF1 V60 0xFED536..0xFED7B9 Ring-Out rule:
+    // - Airborne fighters (jumping, juggled, mid-air attack) do NOT lose in mid-air merely by crossing the ring border!
+    //   They keep flying/falling under gravity and ONLY trigger Ring Out when their body/feet ACTUALLY TOUCH
+    //   the outer arena ground (OUTER_GROUND_Y = -0.50m)! If both jump/fly out, whoever touches the ground FIRST loses!
+    // - Grounded fighters (standing / hitstun / downed overhang at y ~ 0) stepping/slipping off the ledge lose via edge-slip.
+    const candidates: Array<{
+      loser: FighterState;
+      winner: FighterState;
+      isDowned: boolean;
+      touchedOuterGround: boolean;
+      effLim: number;
+      priorityY: number;
+    }> = [];
+
     for (const [loser, winner] of [
       [this.p1, this.p2],
       [this.p2, this.p1],
     ] as const) {
       const isDowned = loser.state === 'knockdown' || loser.state === 'ko';
       // V60 0xFED61F..0xFED7D2: lying/overhanging fighter tips off slightly earlier (0.14m inside edge)
-      // so the upper body never levitates horizontally over the 50cm drop!
       const effLim = isDowned ? lim - 0.14 : lim;
-      if (Math.abs(loser.x) > effLim || Math.abs(loser.z) > effLim) {
-        const wasAirborneOrAttack =
-          !isDowned &&
-          (loser.y > 0.06 ||
-            loser.vy > 0.35 ||
-            loser.state === 'juggle' ||
-            loser.state === 'jump' ||
-            loser.state === 'attack' ||
-            loser.state === 'throw_exec' ||
-            loser.state === 'thrown');
-        loser.state = 'ringout';
-        loser.stateFrame = 0;
-        loser.airLandBounce = false;
-        // Authentic 1993 VF1 Ring Out: ZERO HP damage, ZERO strike sound, ZERO phantom teleport or vy crush!
+      if (Math.abs(loser.x) <= effLim && Math.abs(loser.z) <= effLim) continue;
+
+      const touchedOuterGround = loser.y <= OUTER_GROUND_Y + 0.03;
+      const isAirborne =
+        !touchedOuterGround &&
+        (loser.y > 0.02 ||
+          loser.vy > 0.25 ||
+          loser.state === 'jump' ||
+          loser.state === 'juggle' ||
+          loser.y < -0.02);
+
+      // Still airborne above the outer arena ground: DO NOT Ring Out yet! Wait until body touches OUTER_GROUND_Y (-0.50m)!
+      if (isAirborne) continue;
+
+      candidates.push({
+        loser,
+        winner,
+        isDowned,
+        touchedOuterGround,
+        effLim,
+        priorityY: loser.y,
+      });
+    }
+
+    if (candidates.length === 0) return;
+    // If both fighters somehow triggered on the exact same tick, whoever reached lower (touched outer ground deeper) loses first!
+    candidates.sort((a, b) => a.priorityY - b.priorityY);
+    const { loser, winner, isDowned, touchedOuterGround, effLim } = candidates[0];
+
+    {
+      {
         const edgeOutX = Math.abs(loser.x) >= Math.abs(loser.z) ? Math.sign(loser.x) : 0;
         const edgeOutZ = Math.abs(loser.z) > Math.abs(loser.x) ? Math.sign(loser.z) : 0;
         const outX = Math.abs(loser.x) > effLim ? Math.sign(loser.x) : Math.sign(loser.vx);
         const outZ = Math.abs(loser.z) > effLim ? Math.sign(loser.z) : Math.sign(loser.vz);
         const fwdDot = outX * Math.sin(loser.facingYaw) + outZ * Math.cos(loser.facingYaw);
-        if (wasAirborneOrAttack) {
+
+        loser.state = 'ringout';
+        loser.stateFrame = 0;
+        if (touchedOuterGround) {
+          // Body/feet just touched OUTER_GROUND_Y (-0.50m) after an airborne fall outside the ring!
           loser.ringoutKind = 'air';
-          // Preserve exact natural airborne knockback trajectory (ZERO teleport snap, ZERO crushed upward vy!):
-          // Only ensure modest outward horizontal clearance speed (>= 1.85 m/s) so a nearly-vertical edge launch clears the pedestal cleanly.
-          const sx = edgeOutX;
-          const sz = edgeOutZ;
-          if (sx !== 0 && loser.vx * sx < 1.85) {
-            loser.vx = sx * 1.85;
-          }
-          if (sz !== 0 && loser.vz * sz < 1.85) {
-            loser.vz = sz * 1.85;
-          }
-          // If attacking/lunging off at ground level (y ~ 0, vy ~ 0), give a slight natural downward step-off velocity
-          if (loser.y <= 0.04 && Math.abs(loser.vy) < 0.25) {
-            loser.vy = -0.35;
-          }
+          loser.y = OUTER_GROUND_Y;
+          loser.airLandBounce = true;
+          loser.vy = Math.abs(loser.vy) > 1.4 ? Math.abs(loser.vy) * 0.26 : 0;
+          loser.vx *= 0.56;
+          loser.vz *= 0.56;
+          this.sfxQueue.push({ kind: 'matLand', fighterId: loser.fighterId, isOutside: true });
         } else if (isDowned) {
           // Exact V60 0xFED663 / 0xFED680 + 0xFED815..0xFED933 (FD1263/FD1233 + #3ECCCCCD + #3D88888D = 1/15):
           // Dedicated supine overhang-drop Bank 1 clips B1#83 (downFwd: rY 0.10->-0.41, rZ +0.76m) /
           // B1#73 (downBack: rY 0.10->-0.39, rZ -0.76m) PLUS smooth 30f@60Hz (15f@30Hz) outward slide velocity
           // so the anchor advances to lim + 0.56m -> final pelvis at lim + 1.32m (clearing ALL 1.75m of body+legs
           // outside the ±lim 50cm stone ring pedestal with ZERO clipping!).
+          loser.airLandBounce = false;
           loser.ringoutKind = fwdDot >= 0 ? 'downFwd' : 'downBack';
           const outwardYaw = Math.atan2(edgeOutX, edgeOutZ);
           loser.facingYaw = loser.ringoutKind === 'downFwd' ? outwardYaw : outwardYaw + Math.PI;
@@ -3601,9 +3654,10 @@ export class Vf1CombatEngine {
           loser.y = 0;
           loser.vy = 0;
         } else {
+          loser.airLandBounce = false;
           loser.ringoutKind = fwdDot >= 0 ? 'fwd' : 'back';
           // Align facingYaw strictly with the crossed edge normal so ROM B2#590 (+1.92m) or B1#72 (-1.50m)
-          // steps completely past the ±4.00m raised stone pedestal onto the outer arena floor!
+          // steps completely past the ±lim raised stone pedestal onto the outer arena floor!
           const outwardYaw = Math.atan2(edgeOutX, edgeOutZ);
           loser.facingYaw = loser.ringoutKind === 'fwd' ? outwardYaw : outwardYaw + Math.PI;
           loser.vx = 0;
@@ -4796,10 +4850,37 @@ export class Vf1CombatEngine {
     // V60 per-character CPU AI profile (epr-16080/16081 @ 0xFD0B50..0xFD105C)
     const ai = getV60CpuAiProfile(me.fighterId);
 
-    // Difficulty parameters scaled by exact per-character V60 AI profile
-    const baseBlock = this.difficulty === 'easy' ? 0.2 : this.difficulty === 'normal' ? 0.52 : 0.78;
-    const baseAggro = this.difficulty === 'easy' ? 0.05 : this.difficulty === 'normal' ? 0.11 : 0.16;
-    const baseCombo = this.difficulty === 'easy' ? 0.48 : this.difficulty === 'normal' ? 0.84 : 0.96;
+    // Difficulty parameters scaled by exact per-character V60 AI profile (5 tiers: very_easy -> very_hard!)
+    const baseBlock =
+      this.difficulty === 'very_easy'
+        ? 0.06
+        : this.difficulty === 'easy'
+          ? 0.2
+          : this.difficulty === 'normal'
+            ? 0.5
+            : this.difficulty === 'hard'
+              ? 0.76
+              : 0.88;
+    const baseAggro =
+      this.difficulty === 'very_easy'
+        ? 0.008
+        : this.difficulty === 'easy'
+          ? 0.028
+          : this.difficulty === 'normal'
+            ? 0.105
+            : this.difficulty === 'hard'
+              ? 0.155
+              : 0.21;
+    const baseCombo =
+      this.difficulty === 'very_easy'
+        ? 0.14
+        : this.difficulty === 'easy'
+          ? 0.45
+          : this.difficulty === 'normal'
+            ? 0.82
+            : this.difficulty === 'hard'
+              ? 0.94
+              : 0.98;
     const blockProb = Math.min(0.95, baseBlock * ai.guardMult);
     const aggroProb = Math.min(0.36, baseAggro * ai.aggroMult);
     const comboProb = Math.min(0.98, baseCombo * ai.comboMult);
@@ -4909,10 +4990,17 @@ export class Vf1CombatEngine {
         inp.pPressed = true;
         return inp;
       }
-      const pounceProb = Math.min(
-        0.92,
-        (this.difficulty === 'easy' ? 0.16 : this.difficulty === 'normal' ? 0.36 : 0.58) * ai.pounceMult
-      );
+      const basePounce =
+        this.difficulty === 'very_easy'
+          ? 0.04
+          : this.difficulty === 'easy'
+            ? 0.14
+            : this.difficulty === 'normal'
+              ? 0.34
+              : this.difficulty === 'hard'
+                ? 0.55
+                : 0.72;
+      const pounceProb = Math.min(0.92, basePounce * ai.pounceMult);
       if (me.state !== 'jump' && Math.random() < pounceProb) {
         if (hasFighterLowDown(me.fighterId) && dist < 1.35 && Math.random() < 0.28) {
           inp.down = true;
@@ -5024,11 +5112,31 @@ export class Vf1CombatEngine {
       dist <= throwRange &&
       oppThrowable
     ) {
-      const directThrowProb = oppGuarding
-        ? Math.min(0.65, Math.max(0.38, ai.guardBreakThrowWeight * 0.85))
-        : Math.min(0.38, Math.max(0.20, ai.throwWeight * 0.78));
+      const throwDiffScale =
+        this.difficulty === 'very_easy'
+          ? 0.025
+          : this.difficulty === 'easy'
+            ? 0.12
+            : this.difficulty === 'normal'
+              ? 0.85
+              : this.difficulty === 'hard'
+                ? 1.05
+                : 1.25;
+      const directThrowProb =
+        (oppGuarding
+          ? Math.min(0.65, Math.max(0.38, ai.guardBreakThrowWeight * 0.85))
+          : Math.min(0.38, Math.max(0.20, ai.throwWeight * 0.78))) * throwDiffScale;
       if (Math.random() < directThrowProb) {
-        this.aiDecisionCooldown[s] = this.difficulty === 'easy' ? 24 : this.difficulty === 'normal' ? 14 : 10;
+        this.aiDecisionCooldown[s] =
+          this.difficulty === 'very_easy'
+            ? 44
+            : this.difficulty === 'easy'
+              ? 24
+              : this.difficulty === 'normal'
+                ? 14
+                : this.difficulty === 'hard'
+                  ? 10
+                  : 6;
         const hasBF = hasFighterCmdThrow(fKey, 'throwBF');
         const hasF = hasFighterCmdThrow(fKey, 'throwF');
         const hasB = hasFighterCmdThrow(fKey, 'throwB');
@@ -5066,14 +5174,32 @@ export class Vf1CombatEngine {
 
     // Encourage closing from mid-range (1.50..1.85m) into true infighting/throw range (~1.25m) rather than only poking afar!
     const midRangeThrottle = dist > 1.50 ? 0.55 : 1.0;
-    const guardBreakBoost = oppGuarding && dist <= throwRange ? 0.28 : dist <= throwRange ? 0.10 : 0;
+    const closeAggroScale =
+      this.difficulty === 'very_easy'
+        ? 0.04
+        : this.difficulty === 'easy'
+          ? 0.22
+          : this.difficulty === 'normal'
+            ? 1.0
+            : 1.25;
+    const guardBreakBoost =
+      (oppGuarding && dist <= throwRange ? 0.28 : dist <= throwRange ? 0.10 : 0) * closeAggroScale;
     if (
       this.aiDecisionCooldown[s] === 0 &&
       dist < 1.85 &&
       Math.random() < Math.min(0.60, (aggroProb + guardBreakBoost) * midRangeThrottle)
     ) {
       const r = Math.random();
-      const baseCd = this.difficulty === 'easy' ? 20 : this.difficulty === 'normal' ? 11 : 7;
+      const baseCd =
+        this.difficulty === 'very_easy'
+          ? 38
+          : this.difficulty === 'easy'
+            ? 20
+            : this.difficulty === 'normal'
+              ? 11
+              : this.difficulty === 'hard'
+                ? 7
+                : 5;
       this.aiDecisionCooldown[s] = Math.max(4, Math.round(baseCd * ai.idleTimeoutScale));
 
       if (fKey === 'akira') {
