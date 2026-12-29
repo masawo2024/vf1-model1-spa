@@ -160,6 +160,8 @@ export interface FighterState extends PoseInputState {
   guardBlockFrames: number;
   guardBlockTotal: number;
   bufferedChain: MoveId | null;
+  /** Secondary pre-queued follow-up when a 4th combo button (e.g. K in P-P-P-K) is tapped right before bufferedChain ('p3') launches */
+  nextBufferedChain?: MoveId | null;
   stunFrames: number;
   hitstunLow: boolean;
   juggleCount: number;
@@ -541,6 +543,7 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     guardBlockFrames: 0,
     guardBlockTotal: 0,
     bufferedChain: null,
+    nextBufferedChain: null,
     stunFrames: 0,
     hitstunLow: false,
     juggleCount: 0,
@@ -754,6 +757,7 @@ export class Vf1CombatEngine {
       f.guardBlockFrames = 0;
       f.guardBlockTotal = 0;
       f.bufferedChain = null;
+      f.nextBufferedChain = null;
       f.stunFrames = 0;
       f.hitstunLow = false;
       f.juggleCount = 0;
@@ -851,22 +855,12 @@ export class Vf1CombatEngine {
     if (this.calloutTimerP2 > 0 && --this.calloutTimerP2 === 0) this.calloutP2 = '';
 
     // Impact Hitstop freeze (only during active fighting, NEVER on K.O. / round_end!)
-    // CRITICAL: Still buffer combo P/K presses during hitstop so rhythm inputs (e.g. Pai P-P-P-K)
+    // CRITICAL: Still buffer combo P/K presses during hitstop so rhythm inputs (e.g. Pai/Sarah/Lau/Kage P-P-P-K)
     // are NEVER dropped or delayed right before the combo finisher!
     if (this.phase === 'fighting' && this.hitstopFrames > 0) {
-      const bufferDuringHitstop = (f: FighterState, inp: FighterInput | null) => {
-        if (!inp || f.state !== 'attack' || !f.moveId) return;
-        if (inp.pPressed) {
-          const nextP = getFighterComboNext(f.fighterId, f.moveId, 'p', { down: inp.down, back: inp.back, up: inp.up });
-          if (nextP) f.bufferedChain = nextP;
-        } else if (inp.kPressed) {
-          const nextK = getFighterComboNext(f.fighterId, f.moveId, 'k', { down: inp.down, back: inp.back, up: inp.up });
-          if (nextK) f.bufferedChain = nextK;
-        }
-      };
-      bufferDuringHitstop(this.p1, p1Input);
+      this.bufferComboInput(this.p1, p1Input);
       if (this.difficulty === 'human') {
-        bufferDuringHitstop(this.p2, p2HumanInput);
+        this.bufferComboInput(this.p2, p2HumanInput);
       }
       this.hitstopFrames--;
       return;
@@ -1884,24 +1878,19 @@ export class Vf1CombatEngine {
         }
       }
 
-      // Authentic VF1 combo input buffer centered tightly around the ROM chain frame (b[29] * 2)
-      // instead of buffering from frame 1 through (chain60 + 16)!
-      const bufStart = Math.max(1, timing.chain60 - 6);
-      const bufEnd = Math.min(timing.total60 - 2, timing.chain60 + 8);
-      if (f.moveFrame >= bufStart && f.moveFrame <= bufEnd) {
-        if (inp.pPressed) {
-          const nextP = getFighterComboNext(f.fighterId, f.moveId, 'p', { down: inp.down, back: inp.back, up: inp.up });
-          if (nextP) f.bufferedChain = nextP;
-        } else if (inp.kPressed) {
-          const nextK = getFighterComboNext(f.fighterId, f.moveId, 'k', { down: inp.down, back: inp.back, up: inp.up });
-          if (nextK) f.bufferedChain = nextK;
-        }
+      // Responsive VF1 combo input buffer: accept P/K combo follow-ups across the full attack
+      // window [1 .. total60-1] while STILL executing on the exact V60 ROM chain frame (timing.chain60)!
+      // Evaluates P and K independently (never swallowing K when nextP is null on p3) and supports
+      // 1-step pre-queueing (nextBufferedChain) so brisk human P-P-P-K rhythms never drop or turn into PPK!
+      if (f.moveFrame >= 1 && f.moveFrame <= timing.total60) {
+        this.bufferComboInput(f, inp);
       }
 
       // Transition into chained follow-up on the EXACT V60 ROM chain frame (or immediately if pressed after)!
       if (f.bufferedChain && f.moveFrame >= timing.chain60) {
         const nextMove = f.bufferedChain;
-        this.startAttack(f, nextMove);
+        const carryFollowUp = f.nextBufferedChain ?? null;
+        this.startAttack(f, nextMove, carryFollowUp);
         return;
       }
 
@@ -2611,7 +2600,36 @@ export class Vf1CombatEngine {
     }
   }
 
-  private startAttack(f: FighterState, moveId: MoveId): void {
+  /**
+   * Buffer combo chain follow-ups cleanly without dropping early/late human taps on p3 (PPPK),
+   * without swallowing K when P also rises on p3, and without overwriting an already-buffered
+   * p3 with ppk when a brisk human taps P-P-P-K!
+   */
+  private bufferComboInput(f: FighterState, inp: FighterInput | null): void {
+    if (!inp || f.state !== 'attack' || !f.moveId) return;
+    const dir = { down: inp.down, back: inp.back, up: inp.up };
+    const handlePress = (btn: 'p' | 'k') => {
+      if (!f.moveId) return;
+      // If a chain move (e.g. p3) is ALREADY queued to fire on chain60, check if this new tap
+      // chains from THAT queued move (e.g. p3 -> pppk / pppkLow / somersault) instead of overwriting p3!
+      if (f.bufferedChain) {
+        const chainedAfter = getFighterComboNext(f.fighterId, f.bufferedChain, btn, dir);
+        if (chainedAfter) {
+          f.nextBufferedChain = chainedAfter;
+          return;
+        }
+      }
+      const next = getFighterComboNext(f.fighterId, f.moveId, btn, dir);
+      if (next) {
+        f.bufferedChain = next;
+        f.nextBufferedChain = null;
+      }
+    };
+    if (inp.pPressed) handlePress('p');
+    if (inp.kPressed) handlePress('k');
+  }
+
+  private startAttack(f: FighterState, moveId: MoveId, carryBufferedChain: MoveId | null = null): void {
     const prevMove = f.state === 'attack' ? f.moveId : null;
     const prevWasP1Far = !!f.p1IsFar;
     const prevRootX = f.attackPrevRootX ?? 0;
@@ -2625,7 +2643,8 @@ export class Vf1CombatEngine {
     f.moveWhooshPlayed = false;
     f.moveHitCount = 0;
     f.guardBlockFrames = 0;
-    f.bufferedChain = null;
+    f.bufferedChain = carryBufferedChain;
+    f.nextBufferedChain = null;
     f.lastMoveLabel = getFighterMoveLabel(f.fighterId, moveId);
 
     // V60 0xFEAA08 (#3FC00000 = 1.50m): standing P selects 0x0C[R17] stepping punch when dist > 1.50m!
@@ -3664,6 +3683,7 @@ export class Vf1CombatEngine {
     att.moveId = null;
     att.moveFrame = 0;
     att.bufferedChain = null;
+    att.nextBufferedChain = null;
     att.activeThrowSlot = throwSlot;
     att.y = 0;
     att.vx = 0;
@@ -3679,6 +3699,7 @@ export class Vf1CombatEngine {
     def.moveId = null;
     def.moveFrame = 0;
     def.bufferedChain = null;
+    def.nextBufferedChain = null;
     def.throwAttackerId = att.fighterId;
     def.activeThrowSlot = throwSlot;
     def.x = att.x;

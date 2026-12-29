@@ -12,6 +12,64 @@ const V60_DASH_WINDOW_MS = 350;
 const GAMEPAD_STICK_DEADZONE = 0.28;
 const GAMEPAD_TRIGGER_THRESHOLD = 0.35;
 
+export type GamepadActionKey = 'g' | 'p' | 'k' | 'thr' | 'pk' | 'kg' | 'start';
+export type GamepadButtonMap = Record<GamepadActionKey, number>;
+
+export const GAMEPAD_MAP_STORAGE_KEY = 'vf1_gamepad_map_v1';
+
+/**
+ * Conservative standard VF1 arcade/gamepad mapping (Xbox / PlayStation / Android / iOS MFi):
+ *   - G (Guard)   = Btn 0 (A / ×)
+ *   - P (Punch)   = Btn 2 (X / □)
+ *   - K (Kick)    = Btn 1 (B / ○)
+ *   - P+G (Throw) = Btn 5 (RB / R1)
+ *   - P+K         = Btn 7 (RT / R2)
+ *   - K+G         = Btn 6 (LT / L2)
+ *   - Start/Pause = Btn 9 (Start / Menu)
+ */
+export const DEFAULT_GAMEPAD_MAP: GamepadButtonMap = {
+  g: 0,
+  p: 2,
+  k: 1,
+  thr: 5,
+  pk: 7,
+  kg: 6,
+  start: 9,
+};
+
+export const GAMEPAD_BUTTON_OPTIONS: ReadonlyArray<{ index: number; label: string }> = [
+  { index: -1, label: '未割当 (None)' },
+  { index: 0, label: 'A / × (Btn 0)' },
+  { index: 1, label: 'B / ○ (Btn 1)' },
+  { index: 2, label: 'X / □ (Btn 2)' },
+  { index: 3, label: 'Y / △ (Btn 3)' },
+  { index: 4, label: 'LB / L1 (Btn 4)' },
+  { index: 5, label: 'RB / R1 (Btn 5)' },
+  { index: 6, label: 'LT / L2 (Btn 6)' },
+  { index: 7, label: 'RT / R2 (Btn 7)' },
+  { index: 8, label: 'Back / Select (Btn 8)' },
+  { index: 9, label: 'Start / Menu (Btn 9)' },
+  { index: 10, label: 'L3 (Btn 10)' },
+  { index: 11, label: 'R3 (Btn 11)' },
+];
+
+export function cloneDefaultGamepadMap(): GamepadButtonMap {
+  return { ...DEFAULT_GAMEPAD_MAP };
+}
+
+export function sanitizeGamepadMap(raw: Partial<Record<string, unknown>> | null | undefined): GamepadButtonMap {
+  const out = cloneDefaultGamepadMap();
+  if (!raw || typeof raw !== 'object') return out;
+  const keys: GamepadActionKey[] = ['g', 'p', 'k', 'thr', 'pk', 'kg', 'start'];
+  for (const key of keys) {
+    const v = raw[key];
+    if (typeof v === 'number' && Number.isInteger(v) && v >= -1 && v <= 15) {
+      out[key] = v;
+    }
+  }
+  return out;
+}
+
 export interface GamepadPollSnapshot {
   left: boolean;
   right: boolean;
@@ -25,7 +83,20 @@ export interface GamepadPollSnapshot {
   kg: boolean;
   start: boolean;
   select: boolean;
+  confirmButton: boolean;
   anyButton: boolean;
+}
+
+export interface GamepadSystemPoll {
+  startPressed: boolean;
+  anyPressed: boolean;
+  confirmPressed: boolean;
+  leftPressed: boolean;
+  rightPressed: boolean;
+  upPressed: boolean;
+  downPressed: boolean;
+  rawPressedButtonIdx: number;
+  count: number;
 }
 
 export interface GamepadLike {
@@ -47,26 +118,38 @@ function isGpBtnPressed(
   return Boolean(b.pressed) || (typeof b.value === 'number' && b.value >= threshold);
 }
 
+function isGpMappedBtnPressed(
+  buttons: readonly { pressed: boolean; value: number }[],
+  idx: number
+): boolean {
+  if (idx < 0) return false;
+  const thresh = idx === 6 || idx === 7 ? GAMEPAD_TRIGGER_THRESHOLD : 0.5;
+  return isGpBtnPressed(buttons, idx, thresh);
+}
+
 /**
  * Decode a W3C Gamepad (PC Xbox XInput, Android Bluetooth/USB, iOS MFi/Xbox/DualSense)
- * into Virtua Fighter 1 directional + P/K/G/macro states.
+ * into Virtua Fighter 1 directional + P/K/G/macro states using the active button map.
  *
- * Standard VF1 Arcade Mapping (matches Sega Saturn / Xbox VF layout):
+ * Conservative Default Mapping (customizable from Settings menu):
  *   - Left Stick / D-Pad / Android HAT axis -> 8-way lever
- *   - X (btn 2) = P (Punch)
- *   - B (btn 1) or Y (btn 3) = K (Kick)
- *   - A (btn 0) or LB (btn 4) = G (Guard)
- *   - RB (btn 5) = P+G (Throw)
- *   - RT (btn 7) = P+K
- *   - LT (btn 6) = K+G
- *   - Start / Menu (btn 9) = Pause / Rematch / Exit Demo
+ *   - A / × (btn 0) = G (Guard)
+ *   - X / □ (btn 2) = P (Punch)
+ *   - B / ○ (btn 1) = K (Kick)
+ *   - RB / R1 (btn 5) = P+G (Throw)
+ *   - RT / R2 (btn 7) = P+K
+ *   - LT / L2 (btn 6) = K+G
+ *   - Start / Menu (btn 9) = Pause / Confirm
  */
-export function readGamepadState(gp: GamepadLike | null | undefined): GamepadPollSnapshot {
+export function readGamepadState(
+  gp: GamepadLike | null | undefined,
+  map: GamepadButtonMap = DEFAULT_GAMEPAD_MAP
+): GamepadPollSnapshot {
   if (!gp || !gp.connected) {
     return {
       left: false, right: false, up: false, down: false,
       p: false, k: false, g: false, thr: false, pk: false, kg: false,
-      start: false, select: false, anyButton: false,
+      start: false, select: false, confirmButton: false, anyButton: false,
     };
   }
   const btns = gp.buttons ?? [];
@@ -102,26 +185,34 @@ export function readGamepadState(gp: GamepadLike | null | undefined): GamepadPol
     }
   }
 
-  const btnA = isGpBtnPressed(btns, 0, 0.5);
-  const btnB = isGpBtnPressed(btns, 1, 0.5);
-  const btnX = isGpBtnPressed(btns, 2, 0.5);
-  const btnY = isGpBtnPressed(btns, 3, 0.5);
-  const btnLB = isGpBtnPressed(btns, 4, 0.5);
-  const btnRB = isGpBtnPressed(btns, 5, 0.5);
-  const btnLT = isGpBtnPressed(btns, 6, GAMEPAD_TRIGGER_THRESHOLD);
-  const btnRT = isGpBtnPressed(btns, 7, GAMEPAD_TRIGGER_THRESHOLD);
+  const g = isGpMappedBtnPressed(btns, map.g);
+  const p = isGpMappedBtnPressed(btns, map.p);
+  const k = isGpMappedBtnPressed(btns, map.k);
+  const thr = isGpMappedBtnPressed(btns, map.thr) || (p && g);
+  const pk = isGpMappedBtnPressed(btns, map.pk) || (p && k);
+  const kg = isGpMappedBtnPressed(btns, map.kg) || (k && g);
+  const start = isGpMappedBtnPressed(btns, map.start);
   const select = isGpBtnPressed(btns, 8, 0.5);
-  const start = isGpBtnPressed(btns, 9, 0.5);
 
-  const p = btnX;
-  const k = btnB || btnY;
-  const g = btnA || btnLB;
-  const thr = btnRB || (p && g);
-  const pk = btnRT || (p && k);
-  const kg = btnLT || (k && g);
-  const anyButton = btnA || btnB || btnX || btnY || btnLB || btnRB || btnLT || btnRT || start || select;
+  let anyButton = false;
+  const checkMax = Math.min(btns.length, 12);
+  for (let i = 0; i < checkMax; i++) {
+    if (isGpMappedBtnPressed(btns, i)) {
+      anyButton = true;
+      break;
+    }
+  }
+  const confirmButton =
+    p ||
+    k ||
+    g ||
+    start ||
+    isGpBtnPressed(btns, 0, 0.5) ||
+    isGpBtnPressed(btns, 1, 0.5) ||
+    isGpBtnPressed(btns, 2, 0.5) ||
+    isGpBtnPressed(btns, 9, 0.5);
 
-  return { left, right, up, down, p, k, g, thr, pk, kg, start, select, anyButton };
+  return { left, right, up, down, p, k, g, thr, pk, kg, start, select, confirmButton, anyButton };
 }
 
 export class Vf1InputController {
@@ -209,25 +300,99 @@ export class Vf1InputController {
   private pauseCallback: (() => void) | null = null;
   private gamepadChangeCallback: ((count: number, label: string) => void) | null = null;
   private gamepadAnyPressCallback: (() => void) | null = null;
+  private gamepadMap: GamepadButtonMap = cloneDefaultGamepadMap();
+  private uiCaptureMode = false;
   private prevGpStart = false;
   private prevGpAny = false;
+  private prevGpConfirm = false;
+  private prevGpLeft = false;
+  private prevGpRight = false;
+  private prevGpUp = false;
+  private prevGpDown = false;
+  private prevGpRawBtns: boolean[] = new Array(16).fill(false);
   private lastGpCount = -1;
   private lastGpLabel = '';
   private gpIdleProbeTick = 0;
 
   constructor() {
+    this.loadGamepadMap();
     window.addEventListener('keydown', this.onKeyDown, { passive: false });
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     // Use passive: true on window pointermove so Chromium's compositor thread is NEVER blocked on touch!
     // (#virtual-pad and #game-screen already set CSS `touch-action: none` to prevent scroll/pinch natively.)
     window.addEventListener('pointermove', this.onGlobalPointerMove, { passive: true });
     window.addEventListener('pointerup', this.onGlobalPointerEnd, { passive: true });
     window.addEventListener('pointercancel', this.onGlobalPointerEnd, { passive: true });
+    window.addEventListener('touchend', this.onGlobalTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', this.onGlobalTouchCancel, { passive: true });
     window.addEventListener('resize', this.onWindowLayoutChanged, { passive: true });
     window.addEventListener('gamepadconnected', this.onGamepadStatusChanged);
     window.addEventListener('gamepaddisconnected', this.onGamepadStatusChanged);
   }
+
+  private loadGamepadMap(): void {
+    try {
+      const raw = window.localStorage.getItem(GAMEPAD_MAP_STORAGE_KEY);
+      if (raw) {
+        this.gamepadMap = sanitizeGamepadMap(JSON.parse(raw));
+      }
+    } catch {
+      this.gamepadMap = cloneDefaultGamepadMap();
+    }
+  }
+
+  public getGamepadMap(): GamepadButtonMap {
+    return { ...this.gamepadMap };
+  }
+
+  public setGamepadMap(next: Partial<GamepadButtonMap>, persist = true): GamepadButtonMap {
+    this.gamepadMap = sanitizeGamepadMap({ ...this.gamepadMap, ...next });
+    if (persist) {
+      try {
+        window.localStorage.setItem(GAMEPAD_MAP_STORAGE_KEY, JSON.stringify(this.gamepadMap));
+      } catch {
+        // ignore storage quota errors
+      }
+    }
+    return this.getGamepadMap();
+  }
+
+  public resetGamepadMap(): GamepadButtonMap {
+    this.gamepadMap = cloneDefaultGamepadMap();
+    try {
+      window.localStorage.removeItem(GAMEPAD_MAP_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    return this.getGamepadMap();
+  }
+
+  public setUiCaptureMode(active: boolean): void {
+    this.uiCaptureMode = active;
+  }
+
+  private onVisibilityChange = (): void => {
+    if (document.hidden) {
+      this.keys.clear();
+      this.clearTouchState();
+    }
+  };
+
+  /**
+   * Auto-heal stale multi-touch pointers if mobile Chrome/WebView ever drops a pointerup/pointercancel:
+   * when zero physical fingers remain on the touchscreen, clear any leaked stick/action pointers immediately!
+   */
+  private onGlobalTouchEnd = (e: TouchEvent): void => {
+    if (e.touches.length === 0 && (this.actionPointers.size > 0 || this.stickPointerId !== null)) {
+      this.clearTouchState();
+    }
+  };
+
+  private onGlobalTouchCancel = (): void => {
+    this.clearTouchState();
+  };
 
   private onWindowLayoutChanged = (): void => {
     this.padRectsDirty = true;
@@ -338,10 +503,11 @@ export class Vf1InputController {
   };
 
   /**
-   * Poll gamepad system buttons (Start/Menu -> Pause/Rematch/Exit Demo, Any button -> Audio Unlock/Exit Demo)
-   * even while paused, in Attract Demo, or on Match End screen!
+   * Poll gamepad system buttons (Start/Menu -> Pause, Any -> Audio Unlock/Demo,
+   * D-Pad/Stick/Confirm -> UI navigation on TAP TO PLAY & REMATCH / 終了してデモへ,
+   * and raw button rising edges for interactive button remapping in Settings!).
    */
-  public pollGamepadSystem(): { startPressed: boolean; anyPressed: boolean; count: number } {
+  public pollGamepadSystem(): GamepadSystemPoll {
     const pads = this.getConnectedGamepads();
     const count = pads.length;
     if (count !== this.lastGpCount) {
@@ -349,24 +515,73 @@ export class Vf1InputController {
     }
     let startDown = false;
     let anyDown = false;
+    let confirmDown = false;
+    let leftDown = false;
+    let rightDown = false;
+    let upDown = false;
+    let downDown = false;
+    let rawPressedButtonIdx = -1;
+
+    const curRawBtns: boolean[] = new Array(16).fill(false);
     for (const gp of pads) {
-      const s = readGamepadState(gp);
+      const s = readGamepadState(gp, this.gamepadMap);
       if (s.start) startDown = true;
       if (s.anyButton) anyDown = true;
+      if (s.confirmButton) confirmDown = true;
+      if (s.left) leftDown = true;
+      if (s.right) rightDown = true;
+      if (s.up) upDown = true;
+      if (s.down) downDown = true;
+      const btns = gp.buttons ?? [];
+      const limit = Math.min(btns.length, 12);
+      for (let bi = 0; bi < limit; bi++) {
+        if (isGpMappedBtnPressed(btns, bi)) {
+          curRawBtns[bi] = true;
+        }
+      }
     }
+    for (let bi = 0; bi < 12; bi++) {
+      if (curRawBtns[bi] && !this.prevGpRawBtns[bi] && rawPressedButtonIdx < 0) {
+        rawPressedButtonIdx = bi;
+      }
+      this.prevGpRawBtns[bi] = curRawBtns[bi];
+    }
+
     const startPressed = startDown && !this.prevGpStart;
     const anyPressed = anyDown && !this.prevGpAny;
+    const confirmPressed = confirmDown && !this.prevGpConfirm;
+    const leftPressed = leftDown && !this.prevGpLeft;
+    const rightPressed = rightDown && !this.prevGpRight;
+    const upPressed = upDown && !this.prevGpUp;
+    const downPressed = downDown && !this.prevGpDown;
+
     this.prevGpStart = startDown;
     this.prevGpAny = anyDown;
+    this.prevGpConfirm = confirmDown;
+    this.prevGpLeft = leftDown;
+    this.prevGpRight = rightDown;
+    this.prevGpUp = upDown;
+    this.prevGpDown = downDown;
 
-    if (anyPressed && this.gamepadAnyPressCallback) {
-      this.gamepadAnyPressCallback();
+    if (!this.uiCaptureMode) {
+      if (anyPressed && this.gamepadAnyPressCallback) {
+        this.gamepadAnyPressCallback();
+      }
+      if (startPressed && this.enabled) {
+        if (this.pauseCallback) this.pauseCallback();
+      }
     }
-    if (startPressed && this.enabled) {
-      if (this.rematchCallback) this.rematchCallback();
-      if (this.pauseCallback) this.pauseCallback();
-    }
-    return { startPressed, anyPressed, count };
+    return {
+      startPressed,
+      anyPressed,
+      confirmPressed,
+      leftPressed,
+      rightPressed,
+      upPressed,
+      downPressed,
+      rawPressedButtonIdx,
+      count,
+    };
   }
 
   public setEnabled(enabled: boolean): void {
@@ -476,6 +691,12 @@ export class Vf1InputController {
 
   private onGlobalPointerMove = (e: PointerEvent): void => {
     if (this.editMode) return;
+    if (e.pointerType === 'mouse' && e.buttons === 0) {
+      if (this.stickPointerId === e.pointerId || this.actionPointers.has(e.pointerId)) {
+        this.onGlobalPointerEnd(e);
+      }
+      return;
+    }
     if (this.stickPointerId === e.pointerId) {
       this.updateStickFromPoint(e.clientX, e.clientY);
       return;
@@ -788,7 +1009,9 @@ export class Vf1InputController {
     const act = this.activeActions;
     const allowArrows = !this.local2p;
     const pads = this.getConnectedGamepads();
-    const gp1 = readGamepadState(pads[0]);
+    const gp1 = this.uiCaptureMode
+      ? readGamepadState(null)
+      : readGamepadState(pads[0], this.gamepadMap);
 
     const rawLeft = k.has('KeyA') || (allowArrows && k.has('ArrowLeft')) || sd.left || gp1.left;
     const rawRight = k.has('KeyD') || (allowArrows && k.has('ArrowRight')) || sd.right || gp1.right;
@@ -906,7 +1129,9 @@ export class Vf1InputController {
   public sampleP2(facingRight: boolean): FighterInput {
     const k = this.keys;
     const pads = this.getConnectedGamepads();
-    const gp2 = readGamepadState(pads[1]);
+    const gp2 = this.uiCaptureMode
+      ? readGamepadState(null)
+      : readGamepadState(pads[1], this.gamepadMap);
 
     const rawLeft = k.has('ArrowLeft') || gp2.left;
     const rawRight = k.has('ArrowRight') || gp2.right;
@@ -972,9 +1197,12 @@ export class Vf1InputController {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onBlur);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     window.removeEventListener('pointermove', this.onGlobalPointerMove);
     window.removeEventListener('pointerup', this.onGlobalPointerEnd);
     window.removeEventListener('pointercancel', this.onGlobalPointerEnd);
+    window.removeEventListener('touchend', this.onGlobalTouchEnd);
+    window.removeEventListener('touchcancel', this.onGlobalTouchCancel);
     window.removeEventListener('resize', this.onWindowLayoutChanged);
     window.removeEventListener('gamepadconnected', this.onGamepadStatusChanged);
     window.removeEventListener('gamepaddisconnected', this.onGamepadStatusChanged);

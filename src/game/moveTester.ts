@@ -914,10 +914,10 @@ export class MoveTestController {
     const p2 = engine.p2;
     p1.hp = p1.maxHp; p1.trailHp = p1.maxHp;
     p2.hp = p2.maxHp; p2.trailHp = p2.maxHp;
-    p1.state = 'idle'; p1.stateFrame = 0; p1.moveId = null; p1.moveFrame = 0; p1.bufferedChain = null;
+    p1.state = 'idle'; p1.stateFrame = 0; p1.moveId = null; p1.moveFrame = 0; p1.bufferedChain = null; p1.nextBufferedChain = null;
     p1.y = 0; p1.vx = 0; p1.vy = 0; p1.vz = 0; p1.comboCount = 0;
     p2.y = 0; p2.vx = 0; p2.vy = 0; p2.vz = 0; p2.invulnFrames = 0; p2.downHitTaken = false;
-    p2.moveId = null; p2.moveFrame = 0; p2.bufferedChain = null;
+    p2.moveId = null; p2.moveFrame = 0; p2.bufferedChain = null; p2.nextBufferedChain = null;
 
     // Authentic tight VF1 spacing (close/guarding=0.86m, downed=1.00m, mid=1.08m) so every ROM hitbox contacts naturally
     const halfDist =

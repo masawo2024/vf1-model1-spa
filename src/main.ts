@@ -42,7 +42,12 @@ import {
   type MatchHudSnapshot,
 } from './game/combatEngine';
 import { getFighterCommandList } from './game/moves';
-import { Vf1InputController } from './game/inputController';
+import {
+  GAMEPAD_BUTTON_OPTIONS,
+  readGamepadState,
+  Vf1InputController,
+  type GamepadActionKey,
+} from './game/inputController';
 import { formatInputGlyphs, MoveTestController } from './game/moveTester';
 import { Vf1AttractDemoDirector } from './game/attractDemo';
 import { decodeRomTitleLogoDataUrl } from './model1/titleLogoDecoder';
@@ -194,6 +199,12 @@ class Vf1ViewerApp {
   );
   private allowAppExit = false;
   private lastHudKey = '';
+  private matchEndFocusIdx: 0 | 1 = 0;
+  private matchEndWasVisible = false;
+  private uiNavCooldownFrames = 0;
+  private gamepadCaptureAction: GamepadActionKey | null = null;
+  private triggerHudRematchFn: (() => void) | null = null;
+  private triggerHudExitDemoFn: (() => void) | null = null;
 
   // Arena / Fighter state
   private arenaVersus = true;
@@ -247,6 +258,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v138 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -423,6 +435,20 @@ class Vf1ViewerApp {
               </div>
               <div style="font-size:10px;color:var(--muted);line-height:1.45;">
                 「⚙ スワイプ配置」ON中、レバーや G / P / K / P+G を1つずつスワイプ移動＆⤢ハンドルでサイズ変更できます（−/＋で微調整、自動保存）。
+              </div>
+            </div>
+
+            <div class="section" id="gamepad-map-section">
+              <div class="section-title">
+                <span>物理コントローラ設定 (Gamepad)</span>
+                <span id="gp-status-badge" class="gp-status-badge">未接続</span>
+              </div>
+              <div id="gp-map-grid" class="gp-map-grid"></div>
+              <div class="row" style="margin-top:8px;">
+                <button type="button" id="btn-gp-reset" class="btn secondary btn-sm" style="flex:1;">↺ デフォルトに戻す</button>
+              </div>
+              <div id="gp-capture-hint" style="font-size:10px;color:var(--muted);line-height:1.45;">
+                各ボタンをプルダウン選択、または「割当」押下後にコントローラのボタンを押して変更できます（自動保存）。
               </div>
             </div>
 
@@ -710,29 +736,25 @@ class Vf1ViewerApp {
         </aside>
 
         <main id="viewport-wrap" class="viewport-wrap">
-          <!-- Safe-Area Top Chrome Bar (safely below camera notch / rounded corners, above HP gauges!) -->
-          <div id="top-chrome-bar" class="top-chrome-bar">
-            <div class="top-chrome-left">
-              <div class="hud-top-right">
-                <div class="hud-build-ts" id="hud-build-ts">v137 · ${__VF1_BUILD_TIME__}</div>
-                <div class="hud-stat-row">
-                  <span class="hud-fps" id="hud-fps">-- FPS</span>
-                  <span id="hud-framems">-- ms</span>
-                  <span id="hud-tris">Tris: --</span>
-                  <span id="hud-dpr">DPR: --</span>
-                </div>
-              </div>
-              <button id="btn-audio-pill" class="audio-pill active" title="音声 ON / OFF 切替">🔊</button>
-            </div>
-            <div class="top-chrome-right">
-              <button id="btn-hud-pause" class="hud-pause-pill" title="一時停止 / 再開">⏸</button>
-              <button id="btn-exit-fs" class="btn btn-sm btn-exit-fs">☰ Setup / Exit</button>
-              <button id="btn-mobile-menu" class="btn btn-sm mobile-toggle">☰ Controls</button>
-            </div>
-          </div>
-
           <div id="game-screen" class="game-screen">
             <div id="viewport" style="width:100%;height:100%;"></div>
+
+            <!-- Transparent Top HUD Utility Overlay:
+                 Left-aligned above 1P HP: FPS only
+                 Immediately left of TIME: Sound icon
+                 Right-aligned above 2P HP: Pause & Controls / Exit Fullscreen -->
+            <div id="hud-utility-bar" class="hud-utility-bar">
+              <div class="hud-util-left">
+                <span class="hud-fps" id="hud-fps">-- FPS</span>
+                <button id="btn-audio-pill" class="audio-pill active" title="音声 ON / OFF 切替">🔊</button>
+              </div>
+              <div class="hud-util-center"></div>
+              <div class="hud-util-right">
+                <button id="btn-hud-pause" class="hud-pause-pill" title="一時停止 / 再開">⏸</button>
+                <button id="btn-exit-fs" class="btn btn-sm btn-exit-fs">☰ Setup / Exit</button>
+                <button id="btn-mobile-menu" class="btn btn-sm mobile-toggle">☰ Controls</button>
+              </div>
+            </div>
 
             <!-- 1993 VIRTUA FIGHTER 1 ARCADE HUD (Exact 1993 Model 1 Layout) -->
             <div id="arcade-hud" class="arcade-hud">
@@ -825,13 +847,13 @@ class Vf1ViewerApp {
                   <canvas id="cs-fg-canvas" class="cs-fg-canvas" width="496" height="384"></canvas>
                 </div>
               </div>
-              <!-- Live Lever & Button Input Monitor (Auto & Manual Verification) -->
+              <!-- Live Lever & Button Input Monitor (Auto & Manual Verification: G, P, K arcade order) -->
               <div id="input-monitor-hud" class="input-monitor-hud">
                 <span id="im-mode" class="im-badge manual">MANUAL</span>
                 <span id="im-arrow" class="im-arrow">●</span>
+                <span id="im-btn-g" class="im-btn">G</span>
                 <span id="im-btn-p" class="im-btn">P</span>
                 <span id="im-btn-k" class="im-btn">K</span>
-                <span id="im-btn-g" class="im-btn">G</span>
                 <span id="im-move" class="im-move">READY</span>
               </div>
             </div>
@@ -1010,6 +1032,7 @@ class Vf1ViewerApp {
     this.applyVPadLayout();
     this.input.bindVirtualPad(this.el('virtual-pad'));
     this.bindVPadLayoutEditor();
+    this.renderGamepadMapEditor();
 
     // Load Move Name & Button/Input HUD visibility preference
     try {
@@ -1112,6 +1135,7 @@ class Vf1ViewerApp {
       if (now - lastMatchEndActionAt < 300) return;
       lastMatchEndActionAt = now;
       this.el('hud-match-end-actions').classList.remove('visible');
+      this.matchEndWasVisible = false;
       if (this.isPaused) this.togglePauseState();
       void this.audio.unlock().then((ok) => {
         if (ok) this.startPlayBgmIfReady();
@@ -1125,15 +1149,20 @@ class Vf1ViewerApp {
       if (now - lastMatchEndActionAt < 300) return;
       lastMatchEndActionAt = now;
       this.el('hud-match-end-actions').classList.remove('visible');
+      this.matchEndWasVisible = false;
       if (this.isPaused) this.togglePauseState();
       this.arcadeModeActive = false;
       this.spectateMode = false;
       this.el<HTMLInputElement>('chk-spectate-mode').checked = false;
       this.startAttractDemo(false);
     };
+    this.triggerHudRematchFn = triggerHudRematch;
+    this.triggerHudExitDemoFn = triggerHudExitDemo;
     this.el('btn-hud-rematch').addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      this.matchEndFocusIdx = 0;
+      this.syncMatchEndFocusUi();
       triggerHudRematch();
     });
     this.el('btn-hud-rematch').addEventListener('click', (e) => {
@@ -1143,6 +1172,8 @@ class Vf1ViewerApp {
     this.el('btn-hud-exit-demo').addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      this.matchEndFocusIdx = 1;
+      this.syncMatchEndFocusUi();
       triggerHudExitDemo();
     });
     this.el('btn-hud-exit-demo').addEventListener('click', (e) => {
@@ -1263,6 +1294,20 @@ class Vf1ViewerApp {
         e.preventDefault();
         this.beginOpeningDemoAfterInitialTap();
         return;
+      }
+      if (this.matchEndWasVisible && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'a' || e.key === 'd') {
+          e.preventDefault();
+          this.matchEndFocusIdx = this.matchEndFocusIdx === 0 ? 1 : 0;
+          this.syncMatchEndFocusUi();
+          return;
+        }
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          if (this.matchEndFocusIdx === 0) this.triggerHudRematchFn?.();
+          else this.triggerHudExitDemoFn?.();
+          return;
+        }
       }
       if (this.attractDemo.active && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
@@ -1522,11 +1567,13 @@ class Vf1ViewerApp {
       this.togglePauseState();
     });
     this.input.onPauseShortcut(() => {
-      if (!this.isPlayMode || this.attractDemo.active) return;
-      if (this.combat.phase === 'match_end') return; // rematchShortcut handles match_end
+      if (!this.isPlayMode || this.attractDemo.active || this.waitingInitialTap) return;
+      if (this.combat.phase === 'match_end' || this.matchEndWasVisible) return; // match-end UI navigation handles Start!
       this.togglePauseState();
     });
     this.input.onGamepadAnyPress(() => {
+      if (this.gamepadCaptureAction !== null) return;
+      if (this.waitingInitialTap || this.uiNavCooldownFrames > 0) return;
       if (!this.audioUserMuted) {
         void this.audio.unlock().then((ok) => {
           if (ok) this.startPlayBgmIfReady();
@@ -1540,6 +1587,7 @@ class Vf1ViewerApp {
     this.input.onGamepadChange((count, label) => {
       this.connectedGamepadCount = count;
       this.connectedGamepadLabel = label;
+      this.updateGamepadStatusUi();
       this.updatePlayBottomHint();
     });
     this.el<HTMLInputElement>('chk-touch-pad').addEventListener('change', (e) => {
@@ -1680,8 +1728,53 @@ class Vf1ViewerApp {
     this.viewer.onCombatStep(() => {
       if (!this.isPlayMode) return null;
 
-      // Always poll connected Xbox / Android / iOS gamepads for system buttons (Start=Pause/Rematch, Any=Exit Demo/Audio Unlock)
-      this.input.pollGamepadSystem();
+      // Always poll connected Xbox / Android / iOS gamepads (UI nav, button remap capture, pause, demo start)
+      const gpSys = this.input.pollGamepadSystem();
+      if (this.uiNavCooldownFrames > 0) {
+        this.uiNavCooldownFrames--;
+      }
+
+      // Interactive Settings button-remap capture: bind the first physical button pressed!
+      if (this.gamepadCaptureAction !== null) {
+        if (gpSys.rawPressedButtonIdx >= 0) {
+          const action = this.gamepadCaptureAction;
+          this.input.setGamepadMap({ [action]: gpSys.rawPressedButtonIdx });
+          this.setGamepadCaptureAction(null);
+          this.syncGamepadMapUi();
+          this.uiNavCooldownFrames = 18;
+        }
+      }
+
+      // Physical controller support for startup TAP TO PLAY overlay!
+      if (this.waitingInitialTap) {
+        document
+          .getElementById('btn-tap-to-play')
+          ?.classList.toggle('gp-focused', gpSys.count > 0);
+        if (
+          this.gamepadCaptureAction === null &&
+          this.uiNavCooldownFrames === 0 &&
+          (gpSys.anyPressed || gpSys.confirmPressed || gpSys.startPressed)
+        ) {
+          this.uiNavCooldownFrames = 22;
+          this.beginOpeningDemoAfterInitialTap();
+        }
+      }
+
+      // Physical controller D-pad / Stick navigation & selection on REMATCH / 終了してデモへ!
+      if (this.matchEndWasVisible && this.gamepadCaptureAction === null) {
+        if (gpSys.leftPressed || gpSys.rightPressed || gpSys.upPressed || gpSys.downPressed) {
+          this.matchEndFocusIdx = this.matchEndFocusIdx === 0 ? 1 : 0;
+          this.syncMatchEndFocusUi();
+          this.playCombatSfx({ kind: 'whoosh', fighterId: this.p1FighterId, whooshTier: 'light' });
+        } else if (this.uiNavCooldownFrames === 0 && (gpSys.confirmPressed || gpSys.startPressed)) {
+          this.uiNavCooldownFrames = 20;
+          if (this.matchEndFocusIdx === 0) {
+            this.triggerHudRematchFn?.();
+          } else {
+            this.triggerHudExitDemoFn?.();
+          }
+        }
+      }
 
       // === 1:1 1993 VF1 ROM CHARACTER SELECT SCREEN (0xFCE3AE..0xFCEFFF) ===
       if (this.charSelectActive) {
@@ -2226,14 +2319,11 @@ class Vf1ViewerApp {
       }
     });
 
-    // Live FPS telemetry (compact single-row in top-left safe header above 1P HP gauge)
+    // Live FPS telemetry (FPS ONLY, aligned directly above the left edge of 1P health bar)
     this.viewer.onTelemetry((stats) => {
       const fpsEl = this.el('hud-fps');
       fpsEl.textContent = `${stats.fps.toFixed(1)} FPS`;
       fpsEl.classList.toggle('warn', stats.fps < 28);
-      this.el('hud-framems').textContent = `${stats.frameMs.toFixed(1)}ms`;
-      this.el('hud-tris').textContent = `${stats.triangles.toLocaleString()} tris`;
-      this.el('hud-dpr').textContent = `${stats.dpr.toFixed(1)}x`;
     });
 
     // Morph animation tick
@@ -2489,6 +2579,7 @@ class Vf1ViewerApp {
 
     this.viewer.setPlayMode(true);
     this.el('hud-match-end-actions').classList.remove('visible');
+    this.matchEndWasVisible = false;
     this.lastHudKey = '';
     this.renderArcadeHud(this.combat.getHudSnapshot());
     this.startPlayBgmIfReady();
@@ -2509,6 +2600,9 @@ class Vf1ViewerApp {
     this.el('sidebar-backdrop').classList.toggle('visible', open);
     if (open) {
       this.renderMoveTesterList();
+      this.syncGamepadMapUi();
+    } else if (this.gamepadCaptureAction !== null) {
+      this.setGamepadCaptureAction(null);
     }
   }
 
@@ -2519,16 +2613,23 @@ class Vf1ViewerApp {
   private applyViewportAspectLayout(): void {
     const w = window.innerWidth;
     const h = window.innerHeight;
+    const isPortrait = h > w;
     const isPortraitNarrow = h > w * 1.05;
-    // Compact smartphone landscape (no top camera punch-hole -> full vertical height 4:3 with left/right outer HUD!)
+    // Compact smartphone landscape (no top camera punch-hole -> full vertical height 4:3!)
     const isLandscapePhone = w > h * 1.1 && h <= 600;
     const usePortrait43 = isPortraitNarrow && !this.fullScreenAspect;
     const useLandscape43 = isLandscapePhone && !this.fullScreenAspect;
 
-    this.el('viewport-wrap').classList.toggle('portrait-43', usePortrait43);
-    this.el('app-layout').classList.toggle('portrait-43', usePortrait43);
-    this.el('viewport-wrap').classList.toggle('landscape-43', useLandscape43);
-    this.el('app-layout').classList.toggle('landscape-43', useLandscape43);
+    const wrap = this.el('viewport-wrap');
+    const layout = this.el('app-layout');
+    wrap.classList.toggle('is-portrait', isPortrait);
+    wrap.classList.toggle('is-landscape', !isPortrait);
+    layout.classList.toggle('is-portrait', isPortrait);
+    layout.classList.toggle('is-landscape', !isPortrait);
+    wrap.classList.toggle('portrait-43', usePortrait43);
+    layout.classList.toggle('portrait-43', usePortrait43);
+    wrap.classList.toggle('landscape-43', useLandscape43);
+    layout.classList.toggle('landscape-43', useLandscape43);
 
     // Automatically swap between saved Portrait and Landscape virtual pad layouts on orientation change!
     const nextOrient = this.detectVPadOrientation();
@@ -2633,6 +2734,7 @@ class Vf1ViewerApp {
     this.viewer.setCharSelectView(false);
     this.el('char-select-overlay').classList.remove('visible');
     this.el('hud-match-end-actions').classList.remove('visible');
+    this.matchEndWasVisible = false;
     if (!this.isPlayMode || !this.viewer.getRigs().p1) {
       this.enterPlayMode(false);
     }
@@ -2682,6 +2784,7 @@ class Vf1ViewerApp {
     this.el('attract-overlay').classList.remove('visible');
     this.el('attract-full-logo').classList.remove('visible');
     this.el('hud-match-end-actions').classList.remove('visible');
+    this.matchEndWasVisible = false;
     this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo');
     this.el('viewport-wrap').classList.add('playing', 'char-select-mode');
     this.el('char-select-overlay').classList.add('visible');
@@ -2782,24 +2885,22 @@ class Vf1ViewerApp {
     }
     if (typeof navigator === 'undefined' || !navigator.getGamepads) return;
     const pads = navigator.getGamepads();
+    const gpMap = this.input.getGamepadMap();
     for (let i = 0; i < pads.length; i++) {
       const gp = pads[i];
       if (!gp || !gp.connected) continue;
-      const ax = gp.axes[0] ?? 0;
-      const right = ax > 0.5 || gp.buttons[15]?.pressed;
-      const left = ax < -0.5 || gp.buttons[14]?.pressed;
-      const ok = gp.buttons[0]?.pressed || gp.buttons[2]?.pressed || gp.buttons[9]?.pressed;
-      if (ok) {
+      const s = readGamepadState(gp, gpMap);
+      if (s.confirmButton) {
         this.charSelectPadCooldown = 20;
         this.confirmCharSelect();
         return;
       }
-      if (right) {
+      if (s.right) {
         this.charSelectPadCooldown = 12;
         this.selectCharCursor(this.charSelectIdx + 1);
         return;
       }
-      if (left) {
+      if (s.left) {
         this.charSelectPadCooldown = 12;
         this.selectCharCursor(this.charSelectIdx - 1);
         return;
@@ -2968,6 +3069,7 @@ class Vf1ViewerApp {
     }
     this.isPlayMode = false;
     this.el('hud-match-end-actions').classList.remove('visible');
+    this.matchEndWasVisible = false;
     this.moveTester.stopAuto();
     this.bgm.stop();
     this.input.setEnabled(false);
@@ -2996,23 +3098,128 @@ class Vf1ViewerApp {
 
   private updatePlayBottomHint(): void {
     const bar = this.el('hud-bottom');
-    if (!this.showMoveAndInputHud || (this.showTouchPad && this.connectedGamepadCount === 0)) {
+    // Hide bottom hint bar when physical controller is connected, when virtual pad is active, or when Move HUD is OFF!
+    if (!this.showMoveAndInputHud || this.connectedGamepadCount > 0 || this.showTouchPad) {
       bar.style.display = 'none';
       return;
     }
     bar.style.display = 'flex';
-    if (this.connectedGamepadCount > 0) {
-      const padTag =
-        this.connectedGamepadCount >= 2
-          ? `🎮 ${this.connectedGamepadLabel} x${this.connectedGamepadCount}`
-          : `🎮 ${this.connectedGamepadLabel}`;
-      bar.textContent = `${padTag} · Stick/D-Pad: 移動 · X: P · Y/B: K · A/LB: G · RB: 投げ(P+G) · RT: P+K · LT: K+G · Start: ポーズ`;
-      return;
-    }
     bar.textContent =
       this.cpuDifficulty === 'human'
         ? '1P: WASD + J(P)/K(K)/L(G) · 投げ: J+L / U · 2P: Arrows + N/M/, · 投げ: N+, / .'
         : 'Move: A/D/W/S · P: J · K: K · G: L · 投げ: P+G (J+L / U) · ↖+K: サマーソルト · ダウン攻撃: ↑+P / ↓+P';
+  }
+
+  private syncMatchEndFocusUi(): void {
+    document
+      .getElementById('btn-hud-rematch')
+      ?.classList.toggle('gp-focused', this.matchEndFocusIdx === 0);
+    document
+      .getElementById('btn-hud-exit-demo')
+      ?.classList.toggle('gp-focused', this.matchEndFocusIdx === 1);
+  }
+
+  private updateGamepadStatusUi(): void {
+    const badge = document.getElementById('gp-status-badge');
+    if (!badge) return;
+    if (this.connectedGamepadCount > 0) {
+      const tag =
+        this.connectedGamepadCount >= 2
+          ? `🎮 ${this.connectedGamepadLabel} x${this.connectedGamepadCount}`
+          : `🎮 ${this.connectedGamepadLabel} 接続中`;
+      badge.textContent = tag;
+      badge.classList.add('connected');
+    } else {
+      badge.textContent = '未接続';
+      badge.classList.remove('connected');
+    }
+  }
+
+  private setGamepadCaptureAction(action: GamepadActionKey | null): void {
+    this.gamepadCaptureAction = action;
+    this.input.setUiCaptureMode(action !== null);
+    document.querySelectorAll<HTMLButtonElement>('[data-gp-listen]').forEach((btn) => {
+      const isMe = action !== null && btn.dataset.gpListen === action;
+      btn.className = isMe ? 'btn btn-sm active-pose' : 'btn secondary btn-sm';
+      btn.textContent = isMe ? '入力待ち…' : '割当';
+    });
+    const hint = document.getElementById('gp-capture-hint');
+    if (hint) {
+      hint.textContent = action
+        ? 'コントローラの割り当てたいボタンを押してください（もう一度「入力待ち…」を押すとキャンセル）。'
+        : '各ボタンをプルダウン選択、または「割当」押下後にコントローラのボタンを押して変更できます（自動保存）。';
+    }
+  }
+
+  private syncGamepadMapUi(): void {
+    const map = this.input.getGamepadMap();
+    document.querySelectorAll<HTMLSelectElement>('[data-gp-select]').forEach((sel) => {
+      const key = sel.dataset.gpSelect as GamepadActionKey;
+      if (key in map) {
+        sel.value = String(map[key]);
+      }
+    });
+  }
+
+  private renderGamepadMapEditor(): void {
+    const grid = document.getElementById('gp-map-grid');
+    if (!grid) return;
+    const rows: Array<{ key: GamepadActionKey; label: string }> = [
+      { key: 'g', label: 'G (ガード)' },
+      { key: 'p', label: 'P (パンチ)' },
+      { key: 'k', label: 'K (キック)' },
+      { key: 'thr', label: 'P+G (投げ)' },
+      { key: 'pk', label: 'P+K' },
+      { key: 'kg', label: 'K+G' },
+      { key: 'start', label: 'Start / ポーズ' },
+    ];
+    const map = this.input.getGamepadMap();
+    grid.innerHTML = '';
+    for (const r of rows) {
+      const lbl = document.createElement('span');
+      lbl.className = 'gp-map-lbl';
+      lbl.textContent = r.label;
+
+      const sel = document.createElement('select');
+      sel.className = 'gp-map-sel';
+      sel.dataset.gpSelect = r.key;
+      for (const optDef of GAMEPAD_BUTTON_OPTIONS) {
+        const opt = document.createElement('option');
+        opt.value = String(optDef.index);
+        opt.textContent = optDef.label;
+        sel.appendChild(opt);
+      }
+      sel.value = String(map[r.key]);
+      sel.addEventListener('change', () => {
+        const nextIdx = Number(sel.value);
+        this.input.setGamepadMap({ [r.key]: Number.isFinite(nextIdx) ? nextIdx : -1 });
+        if (this.gamepadCaptureAction === r.key) {
+          this.setGamepadCaptureAction(null);
+        }
+      });
+
+      const listenBtn = document.createElement('button');
+      listenBtn.type = 'button';
+      listenBtn.className = 'btn secondary btn-sm gp-listen-btn';
+      listenBtn.dataset.gpListen = r.key;
+      listenBtn.textContent = '割当';
+      listenBtn.addEventListener('click', () => {
+        if (this.gamepadCaptureAction === r.key) {
+          this.setGamepadCaptureAction(null);
+        } else {
+          this.setGamepadCaptureAction(r.key);
+        }
+      });
+
+      grid.append(lbl, sel, listenBtn);
+    }
+
+    document.getElementById('btn-gp-reset')?.addEventListener('click', () => {
+      this.setGamepadCaptureAction(null);
+      this.input.resetGamepadMap();
+      this.syncGamepadMapUi();
+    });
+    this.updateGamepadStatusUi();
   }
 
   private renderMoveTesterList(): void {
@@ -3173,6 +3380,12 @@ class Vf1ViewerApp {
       !this.spectateMode &&
       !this.attractDemo.active &&
       !this.charSelectActive;
+    if (showEndChoices && !this.matchEndWasVisible) {
+      this.matchEndFocusIdx = 0;
+      this.uiNavCooldownFrames = 18;
+      this.syncMatchEndFocusUi();
+    }
+    this.matchEndWasVisible = showEndChoices;
     this.el('hud-match-end-actions').classList.toggle('visible', showEndChoices);
 
     const p1Pct = Math.max(0, Math.min(100, (snap.p1.hp / snap.p1.maxHp) * 100));

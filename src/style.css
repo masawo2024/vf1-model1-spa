@@ -120,6 +120,59 @@ body,
   margin-top: 2px;
 }
 
+.sidebar-build-ts {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  color: #fde047;
+  letter-spacing: 0.02em;
+  margin-top: 3px;
+}
+
+/* Gamepad Button Mapping Editor inside Settings Menu */
+.gp-status-badge {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(51, 65, 85, 0.7);
+  color: #94a3b8;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.gp-status-badge.connected {
+  background: rgba(16, 185, 129, 0.2);
+  color: #6ee7b7;
+  border-color: rgba(52, 211, 153, 0.5);
+}
+
+.gp-map-grid {
+  display: grid;
+  grid-template-columns: 92px 1fr auto;
+  align-items: center;
+  gap: 5px 6px;
+}
+
+.gp-map-lbl {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #e2e8f0;
+  white-space: nowrap;
+}
+
+.gp-map-sel {
+  width: 100%;
+  font-size: 10.5px !important;
+  padding: 4px 6px !important;
+}
+
+.gp-listen-btn {
+  padding: 4px 7px !important;
+  font-size: 10px !important;
+  white-space: nowrap;
+}
+
 .badge {
   font-size: 10px;
   font-family: var(--font-mono);
@@ -457,51 +510,66 @@ input[type='range'] {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: radial-gradient(circle at 50% 35%, #162442 0%, #090e1a 68%, #05070d 100%);
+  background: #04070f;
 }
 
-/* Safe-Area Top Chrome Bar: Date/FPS + Audio/Pause (top-left above 1P HP) & Controls/Exit (top-right above 2P HP) */
-.top-chrome-bar {
-  flex: 0 0 auto;
-  width: 100%;
+/* Portrait-ONLY top camera-avoidance black spacer on mobile / PWA / fullscreen.
+   Landscape fullscreen & desktop NEVER add a top black band! */
+@media (max-width: 820px), (display-mode: fullscreen), (display-mode: standalone) {
+  .viewport-wrap.is-portrait {
+    padding-top: max(38px, calc(12px + var(--safe-top)));
+  }
+}
+
+.layout.fullscreen-play .viewport-wrap.is-portrait {
+  padding-top: max(38px, calc(12px + var(--safe-top)));
+}
+
+.viewport-wrap.is-landscape,
+.layout.fullscreen-play .viewport-wrap.is-landscape {
+  padding-top: 0 !important;
+}
+
+/* Transparent Top Utility Overlay aligned 1:1 with .vf-topbar:
+   - Left col left: FPS only (directly above left edge of 1P HP bar)
+   - Left col right: Sound icon (immediately left of TIME)
+   - Right col right: Pause + Controls / Setup (directly above 2P HP bar) */
+.hud-utility-bar {
+  position: absolute;
+  top: 4px;
+  left: calc(10px + var(--safe-left));
+  right: calc(10px + var(--safe-right));
+  height: 22px;
+  display: grid;
+  grid-template-columns: 1fr 108px 1fr;
+  align-items: center;
+  gap: 8px;
+  z-index: 36;
+  pointer-events: none;
+}
+
+.hud-util-left {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  padding: max(6px, var(--safe-top)) calc(10px + var(--safe-right)) 6px calc(10px + var(--safe-left));
-  background: rgba(6, 10, 20, 0.94);
-  border-bottom: 1px solid var(--panel-border);
-  z-index: 35;
-}
-
-@media (display-mode: fullscreen), (display-mode: standalone) {
-  .top-chrome-bar {
-    padding-top: max(38px, calc(12px + var(--safe-top)));
-    padding-left: max(14px, calc(12px + var(--safe-left)));
-    padding-right: max(14px, calc(12px + var(--safe-right)));
-  }
-}
-
-.layout.fullscreen-play .top-chrome-bar {
-  padding-top: max(38px, calc(12px + var(--safe-top)));
-  padding-left: max(14px, calc(12px + var(--safe-left)));
-  padding-right: max(14px, calc(12px + var(--safe-right)));
-}
-
-.top-chrome-left,
-.top-chrome-right {
-  display: flex;
-  align-items: center;
-  gap: 6px;
   min-width: 0;
 }
 
-.top-chrome-left {
-  flex: 1 1 auto;
+.hud-util-center {
+  pointer-events: none;
 }
 
-.top-chrome-right {
-  flex: 0 0 auto;
+.hud-util-right {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  min-width: 0;
+}
+
+.hud-utility-bar button {
+  pointer-events: auto;
 }
 
 .game-screen {
@@ -536,8 +604,7 @@ input[type='range'] {
   bottom: 8px;
 }
 
-/* Smartphone Landscape 4:3 mode: full vertical height (100dvh) centered 4:3 screen,
-   with FPS/timestamp/audio in the LEFT outer pillar and Pause/Controls/Config in the RIGHT outer pillar! */
+/* Smartphone Landscape 4:3 mode: full vertical height (100dvh) centered 4:3 screen, ZERO top black band! */
 .layout.landscape-43 {
   grid-template-columns: 1fr;
 }
@@ -568,37 +635,6 @@ input[type='range'] {
   align-items: center;
   justify-content: center;
   background: #04070f;
-}
-
-.viewport-wrap.landscape-43 .top-chrome-bar {
-  display: contents;
-}
-
-.viewport-wrap.landscape-43 .top-chrome-left {
-  position: absolute;
-  top: 8px;
-  left: max(8px, var(--safe-left));
-  z-index: 35;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  max-width: max(96px, calc((100vw - 133.33dvh) * 0.5 - 12px));
-}
-
-.viewport-wrap.landscape-43 .top-chrome-left .hud-stat-row {
-  flex-wrap: wrap;
-  white-space: normal;
-  gap: 2px 5px;
-}
-
-.viewport-wrap.landscape-43 .top-chrome-right {
-  position: absolute;
-  top: 8px;
-  right: max(8px, var(--safe-right));
-  z-index: 35;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
 }
 
 .viewport-wrap.landscape-43 .game-screen {
@@ -713,13 +749,14 @@ input[type='range'] {
 .hud-pause-pill {
   position: static;
   z-index: 40;
-  background: rgba(15, 23, 42, 0.88);
-  border: 1px solid var(--panel-border);
+  background: rgba(10, 16, 32, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.4);
   border-radius: 999px;
   color: #f8fafc;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 700;
-  padding: 4px 9px;
+  line-height: 1;
+  padding: 3px 8px;
   cursor: pointer;
   flex-shrink: 0;
 }
@@ -731,13 +768,27 @@ input[type='range'] {
 }
 
 .hud-fps {
+  font-family: var(--font-mono);
   font-size: 11px;
-  font-weight: 700;
+  font-weight: 800;
+  line-height: 1;
   color: var(--ok);
+  background: rgba(6, 10, 20, 0.62);
+  padding: 3px 6px;
+  border-radius: 5px;
+  text-shadow: 0 1px 2px #000;
+  white-space: nowrap;
 }
 
 .hud-fps.warn {
   color: var(--accent-2);
+}
+
+.hud-utility-bar .mobile-toggle,
+.hud-utility-bar .btn-exit-fs {
+  padding: 3px 8px;
+  font-size: 10.5px;
+  line-height: 1.1;
 }
 
 /* Startup TAP TO PLAY audio-unlock overlay */
@@ -885,12 +936,6 @@ input[type='range'] {
     grid-template-columns: 1fr;
   }
 
-  .top-chrome-bar {
-    padding-top: max(38px, calc(12px + var(--safe-top)));
-    padding-left: max(14px, calc(12px + var(--safe-left)));
-    padding-right: max(14px, calc(12px + var(--safe-right)));
-  }
-
   .sidebar {
     position: absolute;
     top: 0;
@@ -909,12 +954,6 @@ input[type='range'] {
 
   .mobile-toggle {
     display: inline-flex;
-  }
-}
-
-@media (max-width: 480px) {
-  #hud-dpr {
-    display: none;
   }
 }
 
@@ -953,7 +992,8 @@ input[type='range'] {
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 600;
-  padding: 4px 9px;
+  line-height: 1;
+  padding: 3px 7px;
   border-radius: 999px;
   cursor: pointer;
   flex-shrink: 0;
@@ -1009,7 +1049,7 @@ input[type='range'] {
   display: flex;
   flex-direction: column;
   gap: 0;
-  padding-top: 15px;
+  padding-top: 24px;
 }
 
 .vf-side.p2 {
@@ -1653,6 +1693,16 @@ input[type='range'] {
 .vf-exit-demo-btn:hover {
   border-color: #38bdf8;
   color: #fff;
+}
+
+/* Physical Gamepad / Keyboard Focus Ring on TAP TO PLAY, REMATCH & 終了してデモへ */
+.tap-to-play-btn.gp-focused,
+.vf-rematch-btn.gp-focused,
+.vf-exit-demo-btn.gp-focused {
+  outline: 3px solid #fde047;
+  outline-offset: 2px;
+  box-shadow: 0 0 20px rgba(250, 204, 21, 0.85), 0 4px 16px rgba(0, 0, 0, 0.7);
+  transform: scale(1.04);
 }
 
 /* =========================================================
@@ -2301,16 +2351,25 @@ input[type='range'] {
 }
 
 @media (max-width: 820px) {
+  .hud-utility-bar {
+    grid-template-columns: 1fr 84px 1fr;
+    gap: 5px;
+    left: calc(6px + var(--safe-left));
+    right: calc(6px + var(--safe-right));
+    top: 3px;
+    height: 20px;
+  }
+
   .vf-topbar {
     grid-template-columns: 1fr 84px 1fr;
     gap: 5px;
     left: calc(6px + var(--safe-left));
     right: calc(6px + var(--safe-right));
-    top: 6px;
+    top: 5px;
   }
 
   .vf-side {
-    padding-top: 12px;
+    padding-top: 22px;
   }
 
   .vf-name-row {
