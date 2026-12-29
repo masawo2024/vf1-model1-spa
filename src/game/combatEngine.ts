@@ -1263,17 +1263,17 @@ export class Vf1CombatEngine {
   }
 
   /**
-   * V60 bit 0xF (downed/pounce-targetable): set by opcode 0xFC (0xfedc8b) and NOT cleared
-   * until the fighter finishes rising / rolling away (0xfee1b6: and.w #4170, -36[R25]).
+   * V60 bit 0xF (downed/pounce-targetable): set by opcode 0xFC (0xfedc8b) and cleared by 0xfee1b6
+   * (and.w #4170, -36[R25]) once the fighter rolls clear or rises upright out of the downed phase.
    */
   private isOpponentDownTargetable(opp: FighterState, juggleMaxY = 0.45): boolean {
     if (opp.state === 'knockdown' || opp.state === 'ko') return true;
     if (opp.state === 'getup') {
       const gk = opp.getupKind ?? 'normal';
-      if (gk === 'normal') return opp.stateFrame < 40;
-      if (gk === 'midKick' || gk === 'lowKick') return opp.stateFrame < 24;
-      // Roll wakeups remain briefly pounceable while still flat on the mat before rolling clear
-      return opp.stateFrame < 12;
+      if (gk === 'normal') return opp.stateFrame < 24;
+      if (gk === 'midKick' || gk === 'lowKick') return opp.stateFrame < 14;
+      // Wake-up rolls (B1#92/#93/#128/#136) clear down-targetable status once the roll initiates (f >= 8)!
+      return opp.stateFrame < 8;
     }
     return opp.state === 'juggle' && opp.y < juggleMaxY && opp.vy <= 0;
   }
@@ -1388,19 +1388,18 @@ export class Vf1CombatEngine {
           this.startAttack(f, 'sigKG');
           return;
         }
-        // V60 0xFEAF10..0xFEAF64: promote jumpDur60 (639[R19]) to high jump once ↑ is held past instant tap
-        if (inp.up && f.stateFrame >= 2) {
+        // V60 0xFEAF10..0xFEAF64: promote jumpDur60 (639[R19]) to high jump once ↑ is held past instant tap (3f+ = 50ms+)
+        if (inp.up && f.stateFrame >= 3) {
           f.jumpDur60 = fKey0 === 'kage' ? 44 : 36;
         }
-        // Authentic 1993 VF1 V60 0xFE9CAA..0xFE9ECF / HighJump 0x0C:
-        // - jumpDur60 < 36  (208[R17]): Small Down Attack (ROM Bank 2 rY arc)
-        // - jumpDur60 >= 36 (278[R17]): High-Leap Down Attack (separate V60 damage/timing + tall ballistic arc)
-        // - Allow across the full rising & apex window (<= 34f on high jump, <= 22f on short hop) and
-        //   replay a buffered P press captured during recovery right before jump takeoff!
+        // Authentic 1993 VF1 V60 0xFE9CB6..0xFE9CF0 (66E = 7 @ 30Hz = 14f @ 60Hz):
+        // - 0..2f (0..33ms, jumpDur60 < 36) : Small Down Attack (208[R17])
+        // - 3..14f (50..233ms, jumpDur60 >= 36): High-Leap Down Attack (278[R17]) — differentiated by slightly longer ↑ hold!
+        // - > 14f (high up in mid-air): locked out per V60 0xFE9CBB (bge FE9F1F) -> normal Jump Punch (jp)!
         const recBufJ = this.recoveryInputBuf[sIdx];
         const pounceTriggerP = inp.pPressed || (recBufJ.ttl > 0 && recBufJ.p && f.jumpDur60 >= 36);
         const isHighJump = f.jumpDur60 >= 36;
-        const maxPounceFrame = isHighJump ? 34 : 22;
+        const maxPounceFrame = 14;
         const oppTargetableForPounce =
           this.isOpponentDownTargetable(opp, isHighJump ? 1.15 : 0.45) && !opp.downHitTaken;
         if (
@@ -1630,10 +1629,15 @@ export class Vf1CombatEngine {
         f.downHitReactFrames--;
       }
       const isLongDummy = this.autoTestLongDown && f.slot === 1;
-      const mashed = !isLongDummy && (inp.pPressed || inp.kPressed || inp.gPressed);
+      const mashCountTick = isLongDummy
+        ? 0
+        : (inp.pPressed ? 1 : 0) + (inp.kPressed ? 1 : 0) + (inp.gPressed ? 1 : 0);
 
-      // Authentic 1993 VF1 arcade wake-up buffering during knockdown (using exact V60 k53..k68 ROM clips):
-      // Only K (NOT P) triggers wake-up kicks, and requires genuine mashing (>= 3 presses) so 1 tap never fires a kick!
+      // Authentic 1993 VF1 V60 0xFEB835..0xFEB852 knockdown button mashing & wake-up selection:
+      // - Every button press (P / K / G) adds to 641[R25] and shaves `3` frames @ 30Hz = `6` frames @ 60Hz
+      //   off the knockdown lie-down timer (0xFEB845: `mul.h #3, 641[R25]; cmp.h R0, -20[R25]`)!
+      // - G / ↑ queues Side Roll (B1#92/93), → queues Forward Roll (B1#136), ← queues Back Roll (B1#128);
+      //   K mashed >= 3x queues Wake-Up Mid/Low Kick (B1#119/115); P mashing speeds up normal quick-stand!
       if (!isLongDummy) {
         if (inp.kPressed) {
           f.getupMashCount++;
@@ -1647,18 +1651,19 @@ export class Vf1CombatEngine {
         } else if (inp.backstepPressed || inp.back) {
           if (!f.queuedGetup) f.queuedGetup = 'rollBack';
         }
-        // Button mashing speeds up recovery slightly (classic 1993 VF1 feel without cutting fall animation short!)
-        if (mashed) {
-          f.stateFrame += 2;
+        // Exact V60 0xFEB845: each button press shaves 6 frames @ 60Hz (3f @ 30Hz) off lie-down recovery!
+        if (mashCountTick > 0) {
+          f.stateFrame += mashCountTick * 6;
         }
       }
 
       // Authentic 1993 VF1 ROM knockdown duration:
-      // - Grounded sweep (B1#26 = 30f@30Hz = 60f@60Hz fall+bounce) + lie-down time -> 96f (1.60s)
-      // - Post-throw / juggle landing (already horizontal on impact) -> 76f (1.27s)
+      // - Unmashed: Grounded sweep -> 96f (1.60s), Post-throw / juggle landing -> 76f (1.27s)
+      // - Mashed (V60 0xFEB848): once initial floor impact settles (minWake = 16f flat / 30f sweep),
+      //   rapid button mashing wakes up / rolls out early so players CAN evade slow/late down attacks!
       const isFlatLand = f.postThrowDown || f.airLandBounce;
       const kdDuration = isLongDummy ? 240 : isFlatLand ? 76 : 96;
-      const minEarlyWake = isFlatLand ? 44 : 60;
+      const minEarlyWake = isFlatLand ? 16 : 30;
       const earlyRollReady =
         !isLongDummy &&
         (f.queuedGetup === 'rollFwd' ||
@@ -1666,14 +1671,15 @@ export class Vf1CombatEngine {
           f.queuedGetup === 'rollLeft' ||
           f.queuedGetup === 'rollRight') &&
         f.stateFrame >= minEarlyWake &&
-        (inp.gPressed || inp.dashFwdPressed || inp.backstepPressed);
+        (mashCountTick > 0 || inp.dashFwdPressed || inp.backstepPressed);
       const earlyKickReady =
         !isLongDummy &&
         (f.queuedGetup === 'midKick' || f.queuedGetup === 'lowKick') &&
         f.getupMashCount >= 3 &&
         f.stateFrame >= minEarlyWake &&
-        (inp.kPressed || inp.pPressed);
-      if (f.downHitReactFrames === 0 && (earlyRollReady || earlyKickReady || f.stateFrame >= kdDuration)) {
+        mashCountTick > 0;
+      const wakeTimeout = f.stateFrame >= kdDuration;
+      if (f.downHitReactFrames === 0 && (earlyRollReady || earlyKickReady || wakeTimeout)) {
         const chosen: GetupKind = f.queuedGetup ?? 'normal';
         f.state = 'getup';
         f.stateFrame = 0;
@@ -3246,13 +3252,11 @@ export class Vf1CombatEngine {
     }
 
     // Handle VF1 Down Attacks (Pounce / Ground Strike — including post-KO follow-up pounces!):
+    // Exact V60 0xFEE1B6: once the defender rolls clear (roll stateFrame >= 8) or rises out of the grounded
+    // phase (normal getup stateFrame >= 24, wakeup kick >= 14), bit 0xF clears and down attacks WHIFF!
     const isLandingDownHit =
       spec.hitsDowned &&
-      (def.state === 'knockdown' ||
-        isPostKoFollowUp ||
-        (spec.isPounce && def.state === 'getup') ||
-        (def.state === 'getup' && (def.getupKind ?? 'normal') === 'normal' && def.stateFrame < 40) ||
-        (def.state === 'juggle' && def.y < 0.35));
+      (isPostKoFollowUp || this.isOpponentDownTargetable(def, 0.35));
     if (isLandingDownHit) {
       if (!spec.hitsDowned) return;
       // On high-leap pounce, attacker MUST have actually touched down (y <= 0.12) so hit & animation frame 670 align 1:1!
