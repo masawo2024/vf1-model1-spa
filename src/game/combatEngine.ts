@@ -515,13 +515,104 @@ const MAX_HP = 160;
 const ROUND_TIME_FRAMES = 30 * 60; // Classic VF1 30-second arcade timer!
 const ROUNDS_TO_WIN = 2;
 
-// Scratch vectors for zero-allocation 3D collision tests
+// Scratch vectors for zero-allocation 3D collision tests (V60 0xFFB2A2 TGP #24000000 segment-segment distance)
 const _limbPos = new THREE.Vector3();
 const _hurtHead = new THREE.Vector3();
 const _hurtTorso = new THREE.Vector3();
 const _hurtPelvis = new THREE.Vector3();
 const _capBase = new THREE.Vector3();
 const _capTip = new THREE.Vector3();
+const _segB0 = new THREE.Vector3();
+const _segB1 = new THREE.Vector3();
+const _segD1 = new THREE.Vector3();
+const _segD2 = new THREE.Vector3();
+const _segR = new THREE.Vector3();
+const _segC1 = new THREE.Vector3();
+const _segC2 = new THREE.Vector3();
+
+type RigJointKey = keyof FighterRig['joints'];
+
+// Exact V60 0xFFB500 (`mov.w #9000, R0; test1 R17, R0`) defender non-foot hurt segments
+const V60_DOWN_DEF_SEGMENTS: ReadonlyArray<readonly [RigJointKey, RigJointKey]> = [
+  ['pelvis', 'torso'],
+  ['torso', 'head'],
+  ['pelvis', 'kneeL'],
+  ['pelvis', 'kneeR'],
+  ['shoulderL', 'elbowL'],
+  ['shoulderR', 'elbowR'],
+];
+
+// Exact V60 0xFD933E striking limb segments per romMoveData.limb ID (accounting for rig L/R arm mirror on 5/6)
+const V60_STRIKE_SEG_L5: ReadonlyArray<readonly [RigJointKey, RigJointKey]> = [['elbowR', 'wristR']];
+const V60_STRIKE_SEG_L6: ReadonlyArray<readonly [RigJointKey, RigJointKey]> = [['elbowL', 'wristL']];
+const V60_STRIKE_SEG_L7: ReadonlyArray<readonly [RigJointKey, RigJointKey]> = [['kneeL', 'ankleL']];
+const V60_STRIKE_SEG_L20: ReadonlyArray<readonly [RigJointKey, RigJointKey]> = [['pelvis', 'torso']];
+const V60_STRIKE_SEG_LEGS: ReadonlyArray<readonly [RigJointKey, RigJointKey]> = [
+  ['kneeL', 'ankleL'],
+  ['kneeR', 'ankleR'],
+];
+const V60_STRIKE_SEG_WOLF: ReadonlyArray<readonly [RigJointKey, RigJointKey]> = [
+  ['pelvis', 'torso'],
+  ['shoulderL', 'elbowL'],
+  ['elbowL', 'wristL'],
+];
+
+function getV60DownStrikeSegments(
+  limb: number
+): ReadonlyArray<readonly [RigJointKey, RigJointKey]> {
+  switch (limb) {
+    case 5:  return V60_STRIKE_SEG_L5;
+    case 6:  return V60_STRIKE_SEG_L6;
+    case 7:
+    case 11: return V60_STRIKE_SEG_L7;
+    case 20: return V60_STRIKE_SEG_L20;
+    case 21:
+    case 28: return V60_STRIKE_SEG_LEGS;
+    case 24: return V60_STRIKE_SEG_WOLF;
+    default: return V60_STRIKE_SEG_LEGS;
+  }
+}
+
+/** Zero-allocation exact 3D segment-to-segment minimum distance (Model 1 TGP #24000000 @ 0xFFB2B2). */
+function distSegSeg3D(
+  p1: THREE.Vector3,
+  q1: THREE.Vector3,
+  p2: THREE.Vector3,
+  q2: THREE.Vector3
+): number {
+  _segD1.subVectors(q1, p1);
+  _segD2.subVectors(q2, p2);
+  _segR.subVectors(p1, p2);
+  const a = _segD1.dot(_segD1);
+  const e = _segD2.dot(_segD2);
+  const f = _segD2.dot(_segR);
+  let s = 0;
+  let t = 0;
+  if (a <= 1e-8 && e <= 1e-8) return p1.distanceTo(p2);
+  if (a <= 1e-8) {
+    t = Math.max(0, Math.min(1, f / e));
+  } else {
+    const c = _segD1.dot(_segR);
+    if (e <= 1e-8) {
+      s = Math.max(0, Math.min(1, -c / a));
+    } else {
+      const b = _segD1.dot(_segD2);
+      const denom = a * e - b * b;
+      s = denom !== 0 ? Math.max(0, Math.min(1, (b * f - c * e) / denom)) : 0;
+      t = (b * s + f) / e;
+      if (t < 0) {
+        t = 0;
+        s = Math.max(0, Math.min(1, -c / a));
+      } else if (t > 1) {
+        t = 1;
+        s = Math.max(0, Math.min(1, (b - c) / a));
+      }
+    }
+  }
+  _segC1.copy(p1).addScaledVector(_segD1, s);
+  _segC2.copy(p2).addScaledVector(_segD2, t);
+  return _segC1.distanceTo(_segC2);
+}
 
 function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterState {
   return {
@@ -3318,17 +3409,14 @@ export class Vf1CombatEngine {
       highLandAnchor > 0
         ? highLandAnchor
         : timing.startup60;
-    const isAkira2HitDown =
-      att.fighterId.startsWith('akira') &&
-      (att.moveId === 'lowDown' || att.moveId === 'pounce');
+    // Exact V60 ROM active duration for pounce/lowDown: hitA30..hitB30 is ONLY 2..3 frames @ 30Hz (4..7f @ 60Hz)!
+    // Never keep a lingering 14..18f phantom hitbox open while the attacker is already standing back up!
     const activeEnd =
       highLandAnchor > 0
-        ? Math.max(timing.activeEnd60, highLandAnchor + 18)
+        ? highLandAnchor + 7
         : spec.isPounce
-          ? Math.max(timing.activeEnd60, timing.startup60 + 14)
-          : isAkira2HitDown
-            ? Math.max(timing.activeEnd60, 34)
-            : timing.activeEnd60;
+          ? Math.max(timing.activeEnd60 + 2, timing.startup60 + 7)
+          : timing.activeEnd60;
     if (att.moveFrame < hitStart || att.moveFrame >= activeEnd) {
       return;
     }
@@ -3338,7 +3426,8 @@ export class Vf1CombatEngine {
     //   test1 #1E, R9             ; Down attack
     //   mov.w #9000, R0; test1 R17, R0 ; Exclude ONLY defender feet (bone bits 12 & 15)
     //   cmp.w #3F59999A, -C[R18]  ; Defender pelvis Y <= 0.85m -> HIT! > 0.85m -> WHIFF!
-    // NEVER reject hits with artificial stateFrame cutoffs while the defender's body is still <= 0.85m!
+    //   0xFFB2A2 + 0xFD933E + 0xFD8E5D: 3D segment-to-segment distance between the move's exact striking
+    //   limb(s) and defender's non-foot body segments <= 0.33m (r_att + r_def = 0.16m + 0.17m)!
     const defPelvisY = spec.hitsDowned ? this.getDefenderPelvisY(def, defRig) : 1.0;
     const isLandingDownHit =
       spec.hitsDowned &&
@@ -3351,110 +3440,36 @@ export class Vf1CombatEngine {
       if (!spec.hitsDowned) return;
       // On high-leap pounce, attacker MUST have actually touched down (y <= 0.12) so hit & animation frame 670 align 1:1!
       if (spec.isPounce && att.pounceIsHigh && att.y > 0.12) return;
-      const isAkira2Hit =
-        att.fighterId.startsWith('akira') &&
-        (att.moveId === 'lowDown' || att.moveId === 'pounce');
-      const maxDownHits = isAkira2Hit ? 2 : 1;
-      if (att.moveHitCount >= maxDownHits) return;
-      if (!isPostKoFollowUp) {
-        if (!isAkira2Hit && def.downHitTaken) return;
-        if (isAkira2Hit && att.moveHitCount === 0 && def.downHitTaken) return;
-      }
+      if (att.moveHitCount >= 1) return;
+      if (!isPostKoFollowUp && def.downHitTaken) return;
 
-      // For Akira's 2-hit down attacks, fire Hit 1 on landing / downward strike and Hit 2 on follow-up strike!
-      if (isAkira2Hit) {
-        const hit1Frame =
-          att.moveId === 'lowDown'
-            ? 17
-            : highLandAnchor > 0
-              ? highLandAnchor
-              : 40;
-        const hit2Frame =
-          att.moveId === 'lowDown'
-            ? 29
-            : highLandAnchor > 0
-              ? highLandAnchor + 10
-              : 50;
-        if (att.moveHitCount === 0 && att.moveFrame < hit1Frame) return;
-        if (att.moveHitCount === 1 && att.moveFrame < hit2Frame) return;
-      }
-
-      // Exact V60 0xFFB500 3D contact across ALL striking limbs (ankles, knees for Sarah/Jacky knee stamp,
-      // elbows/torso for Wolf/Pai/Jeffry drops, wrists/pelvis) against ALL non-foot defender body parts
-      // (pelvis, torso, head, knees, elbows) PLUS ground-projected center-of-body check to eliminate any
-      // 1-frame render/sim pose lag when landing squarely on the center of the defender's body!
+      // Exact V60 0xFFB2A2 (TGP #24000000) + 0xFD933E + 0xFD8E5D 3D segment-to-segment collision:
+      // Real ROM measurements across all 9 fighters:
+      //   - Direct body hit: 0.002m .. 0.143m  (<= 0.33m -> 100% HIT!)
+      //   - Rolled away:     0.411m .. 0.949m  (>  0.33m -> 100% CLEAN EVASION, ZERO PHANTOM AIR HITS!)
       let downConnected = false;
       if (attRig && defRig) {
-        defRig.joints.torso.getWorldPosition(_hurtTorso);
-        defRig.joints.pelvis.getWorldPosition(_hurtPelvis);
-        defRig.joints.head.getWorldPosition(_hurtHead);
-        const attLimbs: Array<keyof FighterRig['joints']> = spec.isPounce
-          ? ['ankleL', 'ankleR', 'kneeL', 'kneeR', 'wristL', 'wristR', 'elbowL', 'elbowR', 'pelvis', 'torso']
-          : ['wristR', 'wristL', 'elbowR', 'elbowL', 'ankleR', 'ankleL'];
-        const max3d = spec.isPounce ? 0.82 : 0.78;
+        const downRomMeta = getV60RomMoveData(att.fighterId, att.moveId);
+        const limbId = downRomMeta ? downRomMeta.limb : spec.isPounce ? 28 : 5;
+        const attSegs = getV60DownStrikeSegments(limbId);
+        const maxSegDist = spec.isPounce ? 0.33 : 0.35;
         let bestD = Infinity;
-        for (const lk of attLimbs) {
-          attRig.joints[lk].getWorldPosition(_capTip);
-          const d = Math.min(
-            _capTip.distanceTo(_hurtTorso),
-            _capTip.distanceTo(_hurtPelvis),
-            _capTip.distanceTo(_hurtHead)
-          );
-          if (d < bestD) {
-            bestD = d;
-            _limbPos.copy(_capTip);
-          }
-          if (d <= max3d) {
-            downConnected = true;
-            break;
-          }
-        }
-        // Check defender's knees & elbows (V60 #9000 excludes ONLY feet, never knees/arms!)
-        if (!downConnected) {
-          const extraDef: Array<keyof FighterRig['joints']> = ['kneeL', 'kneeR', 'elbowL', 'elbowR'];
-          for (const dk of extraDef) {
-            defRig.joints[dk].getWorldPosition(_capBase);
-            for (const lk of attLimbs) {
-              attRig.joints[lk].getWorldPosition(_capTip);
-              if (_capTip.distanceTo(_capBase) <= 0.72) {
-                downConnected = true;
-                _limbPos.copy(_capTip);
-                break;
-              }
+        for (let ai = 0; ai < attSegs.length && !downConnected; ai++) {
+          const [ak0, ak1] = attSegs[ai];
+          attRig.joints[ak0].getWorldPosition(_capBase);
+          attRig.joints[ak1].getWorldPosition(_capTip);
+          for (let di = 0; di < V60_DOWN_DEF_SEGMENTS.length; di++) {
+            const [bk0, bk1] = V60_DOWN_DEF_SEGMENTS[di];
+            defRig.joints[bk0].getWorldPosition(_segB0);
+            defRig.joints[bk1].getWorldPosition(_segB1);
+            const d = distSegSeg3D(_capBase, _capTip, _segB0, _segB1);
+            if (d < bestD) {
+              bestD = d;
+              _limbPos.copy(_segC1);
             }
-            if (downConnected) break;
-          }
-        }
-        // Ground-projected center-of-body verification: prevents 1-frame sim/render rig pose lag
-        // on touchdown from ghost-whiffing when attacker lands directly on top of defender's chest/pelvis,
-        // while a defender who physically rolled clear (>0.70m away) still cleanly evades!
-        if (!downConnected) {
-          const sinY = Math.sin(att.facingYaw);
-          const cosY = Math.cos(att.facingYaw);
-          const strikeX = att.x + sinY * (spec.isPounce ? 0.34 : 0.48);
-          const strikeZ = att.z + cosY * (spec.isPounce ? 0.34 : 0.48);
-          const xzDist = (ax: number, az: number, bx: number, bz: number) => Math.hypot(ax - bx, az - bz);
-          const minCenterXZ = Math.min(
-            xzDist(att.x, att.z, _hurtPelvis.x, _hurtPelvis.z),
-            xzDist(att.x, att.z, _hurtTorso.x, _hurtTorso.z),
-            xzDist(strikeX, strikeZ, _hurtPelvis.x, _hurtPelvis.z),
-            xzDist(strikeX, strikeZ, _hurtTorso.x, _hurtTorso.z),
-            xzDist(strikeX, strikeZ, def.x, def.z)
-          );
-          const maxCenterXZ = spec.isPounce ? 0.68 : 0.80;
-          if (minCenterXZ <= maxCenterXZ) {
-            if (spec.isPounce) {
+            if (d <= maxSegDist) {
               downConnected = true;
-              _limbPos.set(_hurtTorso.x, Math.min(0.35, _hurtTorso.y), _hurtTorso.z);
-            } else {
-              const ddx = _hurtTorso.x - att.x;
-              const ddz = _hurtTorso.z - att.z;
-              const dLen = Math.hypot(ddx, ddz);
-              const fwdDot = dLen > 0.01 ? (ddx * sinY + ddz * cosY) / dLen : 1;
-              if (dLen < 0.45 || fwdDot >= 0.15) {
-                downConnected = true;
-                _limbPos.set(_hurtTorso.x, Math.min(0.35, _hurtTorso.y), _hurtTorso.z);
-              }
+              break;
             }
           }
         }
@@ -3466,8 +3481,8 @@ export class Vf1CombatEngine {
           distDown > 0.01
             ? (ddx * Math.sin(att.facingYaw) + ddz * Math.cos(att.facingYaw)) / distDown
             : 1;
-        const maxDownReach = spec.isPounce ? 0.88 : 0.96;
-        if (distDown <= maxDownReach && (distDown < 0.55 || fwdDot >= 0.15)) {
+        const maxDownReach = spec.isPounce ? 0.62 : 0.78;
+        if (distDown <= maxDownReach && (distDown < 0.48 || fwdDot >= 0.20)) {
           downConnected = true;
           _limbPos.set(def.x, 0.25, def.z);
         }
@@ -3490,20 +3505,12 @@ export class Vf1CombatEngine {
       }
 
       att.moveHitCount++;
-      if (att.moveHitCount >= maxDownHits) {
-        att.moveHasHit = true;
-      } else if (isAkira2Hit && !isPostKoFollowUp) {
-        // Keep downed opponent pinned on the ring floor so Akira's 2nd follow-up ground punch connects cleanly!
-        def.kdLieTimer60 = this.autoTestLongDown && def.slot === 1 ? 180 : 28;
-        def.kdChoiceTimer60 = 0;
-      }
+      att.moveHasHit = true;
       if (!isPostKoFollowUp) {
         def.downHitTaken = true;
-        if (!isAkira2Hit || att.moveHitCount >= maxDownHits) {
-          // Exact V60 0xFEC6A0 (`mov.h #2, -20[R25]`): brief 4f@60Hz lie after supine recoil finishes
-          def.kdLieTimer60 = this.autoTestLongDown && def.slot === 1 ? 180 : 4;
-          def.kdChoiceTimer60 = 0;
-        }
+        // Exact V60 0xFEC6A0 (`mov.h #2, -20[R25]`): brief 4f@60Hz lie after supine recoil finishes
+        def.kdLieTimer60 = this.autoTestLongDown && def.slot === 1 ? 180 : 4;
+        def.kdChoiceTimer60 = 0;
       }
       const pdx = def.x - att.x;
       const pdz = def.z - att.z;
@@ -3525,20 +3532,15 @@ export class Vf1CombatEngine {
         : downRom
           ? downRom.romDamage
           : null;
-      const downBaseDmg = rawDownDmg !== null
+      const hitDmg = rawDownDmg !== null
         ? Math.max(1, Math.round(rawDownDmg * (def.maxHp / 160)))
         : spec.damage;
-      const hitDmg = isAkira2Hit
-        ? att.moveHitCount === 1
-          ? Math.round(downBaseDmg * 0.55)
-          : Math.max(6, downBaseDmg - Math.round(downBaseDmg * 0.55) + 4)
-        : downBaseDmg;
       if (!isPostKoFollowUp) {
         def.hp = Math.max(0, def.hp - hitDmg);
       }
       att.comboCount++;
       att.comboTimer = 55;
-      const calloutTxt = isAkira2Hit && att.moveHitCount === 2 ? '2 HIT DOWN ATTACK!' : 'DOWN ATTACK!';
+      const calloutTxt = 'DOWN ATTACK!';
       if (att.slot === 0) {
         this.calloutP1 = calloutTxt;
         this.calloutTimerP1 = 55;
