@@ -49,6 +49,7 @@ export type CombatSfxKind =
   | 'ringOut'
   | 'timeOver'
   | 'roundStart'
+  | 'roundReady'
   | 'roundGo'
   | 'victory';
 
@@ -1002,18 +1003,19 @@ export class Vf1CombatEngine {
     this.phaseFrame++;
 
     if (this.phase === 'intro') {
-      // Exact V60 H1 -> H3 -> H4 (0xFF8F40..0xFF8FE8) + 0xFD15CA..0xFD16C2 round-start sequence:
-      //   f0..23 : "SET <N>" at top (row 9) during stage camera fly-in & "ROUND ONE"
-      //   f24..55: "SET <N>" + giant "READY" (row 14, above fighters!)
-      //   f56    : H4 clears SET & READY immediately and plays Announcer "GO!" voice (NO GO text in VF1 ROM!)
-      if (this.phaseFrame === 24) {
+      // Exact V60 H1 -> H2 -> H3 -> H4 (0xFF8F30..0xFF8FE8, 0xFE2005, 0xFE2109) round-start sequence:
+      //   f0..45 : "SET <N>" at top (row 9) during stage camera fly-in & Announcer "FIGHT!" (#184) -> "ONE/TWO..." (#185+)
+      //   f46..77: "SET <N>" + giant "READY" (row 14) + Announcer "READY!" (#183)
+      //   f78    : H4 clears SET & READY immediately and plays Announcer "GO!" (#206) (NO GO text in VF1 ROM!)
+      if (this.phaseFrame === 46) {
         this.bannerTitle = `SET ${this.roundNumber}`;
         this.bannerSub = 'READY';
-      } else if (this.phaseFrame === 56) {
+        this.sfxQueue.push({ kind: 'roundReady' });
+      } else if (this.phaseFrame === 78) {
         this.bannerTitle = '';
         this.bannerSub = '';
         this.sfxQueue.push({ kind: 'roundGo' });
-      } else if (this.phaseFrame >= 68) {
+      } else if (this.phaseFrame >= 88) {
         this.phase = 'fighting';
         this.phaseFrame = 0;
         this.bannerTitle = '';
@@ -5302,7 +5304,12 @@ export class Vf1CombatEngine {
     const tickSfx: CombatSfxEvent[] = [];
     for (let i = this.frameSfxStartIdx; i < this.sfxQueue.length; i++) {
       const ev = this.sfxQueue[i];
-      if (ev.kind !== 'roundStart' && ev.kind !== 'roundGo' && ev.kind !== 'victory') {
+      if (
+        ev.kind !== 'roundStart' &&
+        ev.kind !== 'roundReady' &&
+        ev.kind !== 'roundGo' &&
+        ev.kind !== 'victory'
+      ) {
         tickSfx.push({ ...ev });
       }
     }
@@ -5383,7 +5390,7 @@ export class Vf1CombatEngine {
       cameraShake: this.cameraShake,
       replayProgress: 0,
       replayWinnerSlot: this.roundWinnerSlot,
-      introProgress: this.phase === 'intro' ? Math.min(1, this.phaseFrame / 60) : 1,
+      introProgress: this.phase === 'intro' ? Math.min(1, this.phaseFrame / 76) : 1,
     };
   }
 

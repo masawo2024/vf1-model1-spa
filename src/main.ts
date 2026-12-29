@@ -259,7 +259,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v149 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v150 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -3610,8 +3610,8 @@ class Vf1ViewerApp {
    * Trigger 100% authentic MultiPCM Chip 1 (mpr-16124.4 + mpr-16125.5, 4 MB banked) ROM combat SFX & voices!
    * Exact NEC V60 hardware voice table proved from epr-16080.4 + epr-16081.5 @ 0x00fda6d7 (0x1a6f3..0x1a843)
    * indexed directly by [fighter + 0x0cb0] (0=LAU, 1=JACKY, 2=KAGE, 4=WOLF, 5=DURAL, 6=SARAH, 7=PAI, 8=JEFFRY, 11=AKIRA):
-   *   Announcer: #205 "ROUND", #185..189 "1..5", #183 "READY", #206 "GO!", #165 "K.O.!",
-   *              #178 "RING OUT!", #168 "TIME OVER!", #181 "EXCELLENT!", #176 "YOU WIN!"
+   *   Announcer: #184 "FIGHT" (V60 0xFF8F30 R0=0x19), #185..193 "1..9", #183 "READY" (0xFE2005), #206 "GO!" (0xFE2109),
+   *              #165 "K.O.!", #178 "RING OUT!", #168 "TIME OVER!", #181 "EXCELLENT!", #176 "YOU WIN!"
    *   Victory Voices (V60 0x1a7b3 / 0x1a7e3):
    *     Akira #217 ("十年早いんだよ！"), Lau #223 ("ハッハッハッハッハ！"), Jacky #220 ("YEAH!!"),
    *     Kage #253 ("南無ーー！") / #252 ("修行が足りん！"), Wolf #209 ("アォーーーウ！"),
@@ -3653,7 +3653,7 @@ class Vf1ViewerApp {
 
     // EXACT Yamaha YMW-258-F Register 3 (b1) playback rates proved from epr-16120.7 DrumBank 2/3 (@0x5910/@0x5ad4):
     //   b1 = 0x00 (OCT=0,  FNS=0/16 -> 1.0000x): 24000 Hz (#165 K.O., #183 READY, #206 GO, all combat SFX)
-    //   b1 = 0xF6 (OCT=-1, FNS=6/16 -> 0.6875x): 16500 Hz (#176 YOU WIN, #178 RING OUT, #168 TIME OVER, #205 ROUND)
+    //   b1 = 0xF6 (OCT=-1, FNS=6/16 -> 0.6875x): 16500 Hz (#176 YOU WIN, #178 RING OUT, #168 TIME OVER, #184 FIGHT, #185+ ONE..NINE)
     //   b1 = 0xF5 (OCT=-1, FNS=5/16 -> 0.65625x): 15750 Hz (ALL Fighter Voices: Akira #217, Pai #229, Kage #252...)
     const RATE_REG3_00 = 24000;
     const RATE_REG3_F6 = 16500;
@@ -3782,15 +3782,19 @@ class Vf1ViewerApp {
         triggerChip1(168, RATE_REG3_F6, 0.96, 0);
         break;
       case 'roundStart': {
-        // Authentic mpr-16125.5 Announcer "ROUND" (#205, 0xF6) -> "ONE/TWO/THREE" (#185+, 0xF6) -> "READY!" (#183, 0x00)
+        // Exact V60 0xFF8F30 (R0=0x19 -> 0xFDA52D -> 68k 0xB3 -> Chip 1 #184 "FIGHT", Reg3=0xF6)
+        // followed by V60 0xFF8F9A (R0=0x1A+rn-1 -> 68k 0xB4+ -> Chip 1 #185..193 "ONE..NINE", Reg3=0xF6)
         const rn = Math.max(1, Math.min(9, ev.roundNumber ?? 1));
-        triggerChip1(205, RATE_REG3_F6, 0.9, 0);
-        window.setTimeout(() => triggerChip1(184 + rn, RATE_REG3_F6, 0.9, 0), 420);
-        window.setTimeout(() => triggerChip1(183, RATE_REG3_00, 0.92, 0), 820);
+        triggerChip1(184, RATE_REG3_F6, 0.94, 0);
+        window.setTimeout(() => triggerChip1(184 + rn, RATE_REG3_F6, 0.94, 0), 390);
         break;
       }
+      case 'roundReady':
+        // Exact V60 0xFE2005 (R0=0x2E -> 0xFDA5D5 -> 68k 0xB2 -> Chip 1 #183 "READY!", Reg3=0x00)
+        triggerChip1(183, RATE_REG3_00, 0.95, 0);
+        break;
       case 'roundGo':
-        // Authentic mpr-16125.5 Announcer "GO!" (#206, Reg3=0x00)
+        // Exact V60 0xFE2109 (R0=0x2F -> 0xFDA5DD -> 68k 0xC9 -> Chip 1 #206 "GO!", Reg3=0x00)
         triggerChip1(206, RATE_REG3_00, 0.98, 0);
         break;
       case 'victory': {

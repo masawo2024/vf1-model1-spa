@@ -1324,6 +1324,12 @@ input[type='range'] {
   50%, 100% { opacity: 0.45; }
 }
 
+/* Exact V60 0xFF95CB..0xFF95FF: test1 #2, 501144 toggles REPLAY draw (FF3986) / erase (FF38EB) every 4f@30Hz (0.267s) */
+@keyframes vf-replay-rom-flash {
+  0%, 49.9% { opacity: 1; }
+  50%, 100% { opacity: 0; }
+}
+
 .vf-replay-badge {
   display: none;
   position: absolute;
@@ -1336,7 +1342,8 @@ input[type='range'] {
   background: transparent;
   border: none;
   pointer-events: none;
-  animation: vf-replay-blink 0.55s steps(2, start) infinite;
+  z-index: 25;
+  animation: vf-replay-rom-flash 0.27s steps(1, end) infinite;
 }
 
 .vf-replay-badge.visible {
@@ -2536,12 +2543,6 @@ input[type='range'] {
 
   .vf-timer-cs {
     font-size: 14.5px;
-  }
-
-  .vf-replay-badge {
-    top: 60px;
-    font-size: 12px;
-    padding: 3px 10px;
   }
 
   .astro-stick-base {

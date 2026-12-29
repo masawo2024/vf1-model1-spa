@@ -163,7 +163,7 @@ export class Model1Viewer {
   private camRawPrev = [0, 0, 0, 0]; // [p1x, p1z, p2x, p2z]
   private camVel = [0, 0, 0, 0];     // [v1x, v1z, v2x, v2z]
   private camTrack = [0, 0, 0, 0];   // [t1x, t1z, t2x, t2z]
-  private camSmoothedDist = 5.363;
+  private camSmoothedDist = 4.618;
   private camAxisSide = 1;
   private stageVerticalOffsetPct = 0;
   private currentStageThemeId: ArcadeStageThemeId = 'akira';
@@ -1090,8 +1090,10 @@ export class Model1Viewer {
             this.camera.position.copy(this.camCurrentPos);
             this.camera.lookAt(this.camCurrentLook);
           } else {
-            if (Math.abs(this.camera.fov - 42) > 0.05) {
-              this.camera.fov = 42;
+            // Exact 1993 Sega Model 1 V60 Combat Projection (0xFF1CD7: R13 = 0x405DAAA4 = 3.463540 -> fovV = 32.209°!)
+            const v60PlayFov = 32.209;
+            if (Math.abs(this.camera.fov - v60PlayFov) > 0.05) {
+              this.camera.fov = v60PlayFov;
               this.camera.updateProjectionMatrix();
             }
             this.updatePlayCamera(
@@ -1107,6 +1109,10 @@ export class Model1Viewer {
           }
         }
       } else {
+        if (!this.charSelectMode && Math.abs(this.camera.fov - 42) > 0.05) {
+          this.camera.fov = 42;
+          this.camera.updateProjectionMatrix();
+        }
         if (this.options.autoRotate) {
           this.rotAngle += dtSec * 0.45;
           this.modelGroup.rotation.y = this.rotAngle;
@@ -1296,8 +1302,6 @@ export class Model1Viewer {
     const midZ = (p1z + p2z) * 0.5;
     const maxY = Math.max(Math.max(0, p1.y), Math.max(0, p2.y));
     const clampedMinY = Math.max(-2.2, Math.min(p1.y, p2.y));
-    // Exact V60 0xFF0EF1 (1.239m) eye-level framing with vertical tracking on jumps/ring-outs
-    const midY = 1.12 + maxY * 0.42 + (clampedMinY < 0 ? clampedMinY * 0.35 : 0);
 
     const dx = p2x - p1x;
     const dz = p2z - p1z;
@@ -1316,38 +1320,43 @@ export class Model1Viewer {
       }
     }
 
-    // Exact 1993 NEC V60 Combat Camera (0xFF0EFA = 5.363m, 0xFF0EF1 = 1.239m, 0xFF1CD7 = 3.46354 + 0.77419*dist)!
-    // - Close combat (dist <= 2.45m) holds rock-steady at V60's 5.363m floor (ZERO zoom pumping on jab exchanges!).
-    // - At Wide (16:9+) or Narrow Portrait (Full-Screen mobile): auto-adapt distance via exact frustum projection!
+    // Exact 1993 NEC V60 Combat Camera Frustum Solver (0xFF1CD7..0xFF2637):
+    //   R13 = 0x405DAAA4 = 3.463540 (Model 1 vertical focal factor -> fovV = 32.209°)
+    //   R14 = R13 / aspect          (at Model 1 496/384 = 1.2917 -> exact V60 0xFF1CE6 R14 = 2.681445!)
+    //   R10 = (maxY + 0.90) * R13 / 1.80            (0xFF241F..0xFF2468: vertical jump framing)
+    //   R11 = (dist + 0.80) * R14 / (2.0 * 0.75)    (0xFF246B..0xFF24D2: 75%-width horizontal framing)
+    //   R12 = (1.80 * R13) / 1.35 = 4.61805m        (0xFF24D5..0xFF24FB: authentic close-combat minimum distance!)
+    // At melee range (dist <= 1.78m on 4:3), fighters fill ~64.5% of screen height just like the 1993 arcade cabinet,
+    // while V60 0xFF1E13 slew-rate damping + R12 floor keep close jab exchanges rock-steady with ZERO zoom pumping!
+    const V60_R13 = 3.46354;
     const safeAspect = Math.max(0.35, this.camera.aspect);
     const halfFovVRad = (this.camera.fov * Math.PI) / 360;
-    const tanHalfV = Math.tan(halfFovVRad);
-    const tanHalfH = tanHalfV * safeAspect;
-    const is43Aspect = safeAspect >= 1.20 && safeAspect <= 1.48;
-    const sideMargin = is43Aspect ? 0.90 : safeAspect > 1.48 ? 1.15 : 0.95;
-    const fitHorizDist = (dist * 0.5 + sideMargin) / Math.max(0.12, tanHalfH);
-    const fitVertDist = (1.60 + maxY * 0.65) / Math.max(0.18, tanHalfV);
-    // Exact V60 0xFF0EFA (5.363m) close-combat floor + 0xFF1CD7 far separation formula
-    const v60BaseDist = Math.max(5.363, 3.46354 + dist * 0.77419 + maxY * 0.55);
-    const wideScale = safeAspect > 1.48 ? Math.max(0.84, Math.min(1.0, 1.38 / safeAspect)) : 1.0;
-    const targetArcadeDist = is43Aspect ? v60BaseDist : Math.max(4.75, v60BaseDist * wideScale);
-    const rawCamDist = Math.min(
-      22.0,
-      Math.max(targetArcadeDist, fitHorizDist, fitVertDist)
-    );
-    // Smooth distance damping with calm zoom-in (3.2/s) and small 0.05m deadzone so close punches never pump!
+    const tanHalfH = Math.tan(halfFovVRad) * safeAspect;
+    const r14Aspect = V60_R13 / safeAspect;
+    const r10Vert = ((maxY + 0.9) * V60_R13) / 1.8;
+    const r11Horiz = ((dist + 0.8) * r14Aspect) / 1.5;
+    const r12MinClose = (1.8 * V60_R13) / 1.35; // 4.61805m @ fovV=32.209°
+    const rawCamDist = Math.min(22.0, Math.max(r10Vert, r11Horiz, r12MinClose));
+    // Smooth distance damping with calm zoom-in (3.4/s) and tiny 0.04m deadzone so close punches never pump!
     if (snapTracker || phase !== 'fighting') {
       this.camSmoothedDist = rawCamDist;
     } else {
       const distErr = rawCamDist - this.camSmoothedDist;
-      if (Math.abs(distErr) > 0.05) {
-        const dSpeed = distErr > 0 ? 6.5 : 3.2;
+      if (Math.abs(distErr) > 0.04) {
+        const dSpeed = distErr > 0 ? 6.5 : 3.4;
         this.camSmoothedDist += distErr * (1 - Math.exp(-dSpeed * dtSec));
       }
     }
     const camDist = this.camSmoothedDist;
-    // Exact V60 0xFF0EF1 (1.239m) broadcast height, rising gently when pulled far back
-    const camHeight = 1.239 + maxY * 0.36 + (dist > 3.8 ? 0.16 : 0) + Math.max(0, camDist - 6.8) * 0.075;
+    // Exact V60 0xFF25FE..0xFF2637 camera height: camY = (0.80 * camDist) / R13
+    // (= 1.067m at close range 4.618m, 1.239m at round-start 5.363m = exact 0xFF0EF1!)
+    const camHeight =
+      (0.8 * camDist) / V60_R13 + maxY * 0.28 + (clampedMinY < 0 ? clampedMinY * 0.25 : 0);
+    // Exact V60 level broadcast framing (feet ~12% from bottom, heads ~77% with clean sky under HP bars!)
+    const midY = Math.max(
+      0.45,
+      camHeight - 0.08 + maxY * 0.14 + (clampedMinY < 0 ? clampedMinY * 0.18 : 0)
+    );
 
     let hardCut = false;
     if (phase === 'intro' && introProgress < 1) {
@@ -1427,10 +1436,10 @@ export class Model1Viewer {
 
       const angle = this.replayBaseYaw + this.replayOrbitDir * 0.92 * t;
       const rDist = Math.min(
-        14.0,
+        18.0,
         Math.max(
-          2.85,
-          Math.max(2.6 + dist * 0.68, (dist * 0.5 + 0.8) / Math.max(0.12, tanHalfH))
+          3.8,
+          Math.max(3.45 + dist * 0.9, (dist * 0.5 + 0.8) / Math.max(0.12, tanHalfH))
         )
       );
       const rHeight = Math.max(0.55, 0.86 + t * 0.52 + maxY * 0.34);
@@ -1474,7 +1483,7 @@ export class Model1Viewer {
         const sweepT = Math.min(1, this.victoryCamTime / 3.4);
         const smoothT = sweepT * sweepT * (3 - 2 * sweepT);
         const camYaw = victoryWinner.facingYaw - 0.34 + smoothT * 0.68;
-        const closeDist = (1.38 + smoothT * 0.24) * Math.max(1.0, 1.18 / Math.max(0.65, this.camera.aspect));
+        const closeDist = (1.84 + smoothT * 0.32) * Math.max(1.0, 1.18 / Math.max(0.65, this.camera.aspect));
         const camH = 1.32 + smoothT * 0.10;
         this.camDesiredLook.set(victoryWinner.x, 1.34, victoryWinner.z);
         this.camDesiredPos.set(
