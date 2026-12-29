@@ -303,7 +303,12 @@ const DT = 1 / 60;
 const VF1_GRAVITY = -14.8; // Jump gravity (tuned to VF1_JUMP_VY = 7.5)
 // Exact V60 0xFE01F9 (40B200 = #3C32675B = 0.0108889 m/frame30² -> * 900 = -9.80001 m/s²) for hit launches/juggles!
 const VF1_V60_GRAVITY = -9.80001;
+// Authentic 1993 VF1 V60 0xFEAF10..0xFEAF64 + 0xFEC146 Short Hop vs High Jump vertical velocities:
+//   - Short Hop (↑ released < 6f@60Hz / 66E-1): peak ~0.73m, ~38f@60Hz (~19f@30Hz)
+//   - High Jump (↑ held >= 6f@60Hz):            peak ~1.90m (Kage 2.35m), ~61f@60Hz (Kage ~68f)
+const VF1_SHORT_JUMP_VY = 4.65;
 const VF1_JUMP_VY = 7.5;
+const VF1_KAGE_HIGH_JUMP_VY = 8.35;
 // Exact V60 ROM-measured native walk speeds (|rootZDelta| / frames * 30Hz, 1.0x unscaled!):
 //   walkFwd (268[R17]): Akira 1.18, Pai 1.37, Lau 1.18, Wolf 0.85, Jeffry 0.89, Kage 1.30, Sarah 1.37, Jacky 1.26, Dural 0.78 m/s
 //   walkBack (124[R17]): B1#32 (Akira/Pai/Lau/Wolf/Kage/Dural) = 0.45..0.52 m/s, B1#214 (Sarah/Jacky) = 0.84 m/s, B1#229 (Jeffry) = 0.45 m/s
@@ -1514,20 +1519,32 @@ export class Vf1CombatEngine {
           this.startAttack(f, 'sigKG');
           return;
         }
-        // V60 0xFEAF10..0xFEAF64: promote jumpDur60 (639[R19]) to high jump once ↑ is held past instant tap (3f+ = 50ms+)
-        if (inp.up && f.stateFrame >= 3) {
-          f.jumpDur60 = fKey0 === 'kage' ? 44 : 36;
+        // Authentic 1993 VF1 V60 0xFE9CE3..0xFE9CF9 + 0xFEAF10..0xFEAF64 Short Hop vs High Jump takeoff check:
+        //   - Holding ↑ until takeoff commit (stateFrame === 6, ~100ms, V60 66E-1 = 6f@30Hz):
+        //     promotes cleanly to High Jump (639[R19] = 36 / Kage 44) with smooth delta-vy boost & heavy whoosh (#9E017F)!
+        //   - Releasing ↑ before stateFrame === 6 commits to Short Hop (639[R19] = 18, peak 0.73m, ~0.63s)!
+        if (f.jumpDur60 === 0) {
+          if (!inp.up) {
+            f.jumpDur60 = 18;
+          } else if (f.stateFrame >= 6) {
+            const highVy = fKey0 === 'kage' ? VF1_KAGE_HIGH_JUMP_VY : VF1_JUMP_VY;
+            f.jumpDur60 = fKey0 === 'kage' ? 44 : 36;
+            // Match exact full High Jump apex (~1.90m / Kage ~2.35m) compensating for 6f low-velocity takeoff phase
+            f.vy = highVy - (f.stateFrame - 3) * DT * Math.abs(VF1_GRAVITY);
+            this.sfxQueue.push({ kind: 'whoosh', whooshTier: 'heavy' });
+          }
         }
         // Authentic 1993 VF1 V60 0xFE9CB6..0xFE9CF0 (66E = 7 @ 30Hz = 14f @ 60Hz):
-        // - 0..2f (0..33ms, jumpDur60 < 36) : Small Down Attack (208[R17])
-        // - 3..14f (50..233ms, jumpDur60 >= 36): High-Leap Down Attack (278[R17]) — differentiated by slightly longer ↑ hold!
+        // - 0..2f (0..33ms)         : Small Down Attack (208[R17])
+        // - 3..14f (50..233ms, ↑held): High-Leap Down Attack (278[R17]) — differentiated by slightly longer ↑ hold!
         // - > 14f (high up in mid-air): locked out per V60 0xFE9CBB (bge FE9F1F) -> normal Jump Punch (jp)!
         const recBufJ = this.recoveryInputBuf[sIdx];
-        const pounceTriggerP = inp.pPressed || (recBufJ.ttl > 0 && recBufJ.p && f.jumpDur60 >= 36);
+        const isHighPounceIntent = f.jumpDur60 >= 36 || (inp.up && f.stateFrame >= 3);
+        const pounceTriggerP = inp.pPressed || (recBufJ.ttl > 0 && recBufJ.p && isHighPounceIntent);
         const isHighJump = f.jumpDur60 >= 36;
         const maxPounceFrame = 14;
         const oppTargetableForPounce =
-          this.isOpponentDownTargetable(opp, isHighJump ? 1.15 : 0.45) && !opp.downHitTaken;
+          this.isOpponentDownTargetable(opp, isHighPounceIntent ? 1.15 : 0.45) && !opp.downHitTaken;
         if (
           f.stateFrame <= maxPounceFrame &&
           pounceTriggerP &&
@@ -1535,15 +1552,15 @@ export class Vf1CombatEngine {
           Math.hypot(opp.x - f.x, opp.z - f.z) < 6.5
         ) {
           this.clearRecoveryEdges(sIdx);
-          const highLeapY = isHighJump ? Math.max(f.y, 0.72) : 0;
+          const highLeapY = isHighPounceIntent ? Math.max(f.y, 0.72) : 0;
           this.startPounceAttack(f, opp, highLeapY);
           return;
         }
         // V60 0xFE9F80..0xFE9FB0: Holding ←+K while descending from a High Jump queues landing back-kick (0xA8[R17] = B1#15 / B2#521)!
-        if (f.jumpDur60 >= 36 && f.vy <= 0 && inp.back && inp.k) {
+        if (isHighJump && f.vy <= 0 && inp.back && inp.k) {
           this.pendingLandingBackKick[sIdx] = true;
         }
-        if (inp.kPressed || (f.jumpDur60 >= 36 && f.vy <= 0 && inp.back && inp.k && f.y <= 0.72)) {
+        if (inp.kPressed || (isHighJump && f.vy <= 0 && inp.back && inp.k && f.y <= 0.72)) {
           // V60 0xFE9D1B..0xFEA009 exact jump-kick dispatch:
           // - Short hop (jumpDur60 < 36):
           //     back-jump (Sarah/Jacky/Kage) -> 0x250[R17] ('shortBack', somersault!)
@@ -1556,7 +1573,7 @@ export class Vf1CombatEngine {
           const jkSpec = getV60JumpKickSpec(f.fighterId);
           const fwdVel = f.vx * fwdX + f.vz * fwdZ;
           const oppDist = Math.hypot(opp.x - f.x, opp.z - f.z);
-          if (f.jumpDur60 < 36) {
+          if (!isHighJump) {
             f.jumpAttackKind = fwdVel < -0.5 && jkSpec.hasShortBack ? 'shortBack' : 'short';
           } else if (f.vy > 0) {
             // V60 0xFE9E32..0xFE9E68: forward jump at >= 3.0m (#40400000) dispatches 0x24C[R17] ('highFwd')!
@@ -1572,15 +1589,24 @@ export class Vf1CombatEngine {
           }
           this.startAttack(f, 'jk');
         } else if (inp.pPressed) {
-          f.jumpAttackKind = f.jumpDur60 < 36 ? 'short' : 'highRise';
+          // Exact V60 0xFE9D93 / 0xFEA1D4 / 0xFEA254 Jump-P dispatch across ALL 9 fighters:
+          //   - Short Hop (< 36):        0xB0[R17] ('short': Sarah/Jacky B2#278 Jumping Elbow, Pai/Lau B2#449, Kage B2#268, others B1#123)
+          //   - High Jump Rising (vy>0): 0xB0[R17] ('highRise')
+          //   - High Jump Desc (vy<=0):  0xB4[R17] ('highLow': ALL 9 fighters B1#124 downward air punch!)
+          f.jumpAttackKind = !isHighJump ? 'short' : f.vy > 0 ? 'highRise' : 'highLow';
           this.startAttack(f, 'jp');
+          if ((fKey0 === 'sarah' || fKey0 === 'jacky') && f.jumpAttackKind !== 'highLow') {
+            f.lastMoveLabel = 'ジャンピングエルボー Jumping Elbow (小J/上昇+P)';
+          } else if (f.jumpAttackKind === 'highLow') {
+            f.lastMoveLabel = 'ジャンプパンチ Jump Punch (下降+P)';
+          }
         }
       } else if (f.state === 'attack' && f.moveId) {
         f.moveFrame++;
         const timing = getFighterMoveTiming(f.fighterId, f.moveId);
         this.emitMoveWhooshIfDue(f, timing);
-        // Never switch a pounce or high jump kick (V60 k=50) back into mid-air 'jump' before landing!
-        if (f.moveId !== 'pounce' && f.moveId !== 'jk' && f.moveFrame >= timing.total60) {
+        // Never switch a pounce, jump punch (0xB0/0xB4 finish on landing!), or jump kick back into mid-air 'jump'!
+        if (f.moveId !== 'pounce' && f.moveId !== 'jk' && f.moveId !== 'jp' && f.moveFrame >= timing.total60) {
           f.state = 'jump';
           f.moveId = null;
           f.stateFrame = 0;
@@ -1662,6 +1688,15 @@ export class Vf1CombatEngine {
           this.startAttack(f, 'jk');
         } else if (f.state === 'attack' && f.moveId === 'jk' && f.jumpAttackKind === 'highBack' && f.moveFrame < 44) {
           // Keep landing back-kick (B1#15 / B2#521) animating smoothly on the mat after touchdown!
+          f.vx = 0;
+          f.vz = 0;
+        } else if (
+          f.state === 'attack' &&
+          f.moveId === 'jp' &&
+          f.moveFrame < (f.jumpAttackKind === 'highLow' ? 66 : 80)
+        ) {
+          // Exact V60 0xB0[R17] (s2.670=15..16, hit=17..20, dur=40) & 0xB4[R17] (s2.670=10, hit=14..15, dur=33):
+          // Jump punches land on the mat and COMPLETE their ground-impact strike & recovery!
           f.vx = 0;
           f.vz = 0;
         } else {
@@ -2194,7 +2229,10 @@ export class Vf1CombatEngine {
         this.applyAttackRootAdvance(f, spec, timing, fwdX, fwdZ, 1.0);
       }
 
-      const pounceEnd60 = this.getPounceEndFrame60(f, timing.total60);
+      const pounceEnd60 =
+        f.moveId === 'jp' && f.jumpAttackKind === 'highLow'
+          ? 66
+          : this.getPounceEndFrame60(f, timing.total60);
       // Capture non-combo recovery button edges during the final 8 frames of attack recovery
       // (so post-sweep / post-combo High-Leap Down Attacks & commands never drop when pressed slightly early!)
       if (!f.bufferedChain && pounceEnd60 - f.moveFrame <= 8) {
@@ -2412,6 +2450,22 @@ export class Vf1CombatEngine {
 
     // 2. Check Attacks (P / K + Complete 1993 VF1 Directional Signature Moves, incl. same-frame →→+P / →→+K!)
     if (effInp.pPressed) {
+      // Exact V60 0xFE9D93: Simultaneous ↑ + P vs standing opponent immediately launches Short-Hop Jump Punch 0xB0[R17]
+      // (Sarah/Jacky B2#278 Jumping Elbow, Pai/Lau B2#449, Kage B2#268, Akira/Wolf/Jeffry/Dural B1#123)!
+      if (effInp.up && !effInp.down && !effInp.g) {
+        f.y = 0.02;
+        f.vy = VF1_SHORT_JUMP_VY * 0.86; // ~32f@60Hz (16f@30Hz) low hop matching B0[R17] s2.670 = 15..16!
+        const horiz = effInp.back ? -1.4 : effInp.forward ? 2.55 : 1.65;
+        f.vx = fwdX * horiz;
+        f.vz = fwdZ * horiz;
+        f.jumpDur60 = 18;
+        f.jumpAttackKind = 'short';
+        this.startAttack(f, 'jp');
+        if (fKey0 === 'sarah' || fKey0 === 'jacky') {
+          f.lastMoveLabel = 'ジャンピングエルボー Jumping Elbow (↑+P)';
+        }
+        return;
+      }
       if (dashAvail && fKey0 !== 'akira') {
         this.recentDashFwdFrames[sIdx] = 0;
         this.startAttack(f, 'dashP');
@@ -2463,6 +2517,17 @@ export class Vf1CombatEngine {
       else if (effInp.up && !effInp.forward && !effInp.back && getV60JumpKickSpec(f.fighterId).hasUpKCmd36) {
         // Authentic V60 0xFE95DC..0xFE9621 Cmd[36] (↑+K): Sarah B2#529, Jacky/Dural B2#70, Jeffry B2#541!
         this.startAttack(f, 'sigKG');
+      } else if (effInp.up && !effInp.down && !effInp.g) {
+        // Exact V60 0xFE9D1B..0xFE9D41: Simultaneous ↑+K (when not Cmd[36]/Somersault) launches Short-Hop Jump Kick 0xC0[R17]!
+        f.y = 0.02;
+        f.vy = VF1_SHORT_JUMP_VY;
+        const horiz = effInp.back ? -1.5 : effInp.forward ? 2.4 : 1.3;
+        f.vx = fwdX * horiz;
+        f.vz = fwdZ * horiz;
+        f.jumpDur60 = 18;
+        f.jumpAttackKind =
+          effInp.back && getV60JumpKickSpec(f.fighterId).hasShortBack ? 'shortBack' : 'short';
+        this.startAttack(f, 'jk');
       }
       else if (effInp.down && effInp.forward) this.startAttack(f, 'dfK');
       else if (effInp.down) this.startAttack(f, 'ck');
@@ -2480,17 +2545,18 @@ export class Vf1CombatEngine {
       return;
     }
 
-    // 4. Jump (Up) — iconic VF1 high jump!
+    // 4. Jump (Up) — Authentic V60 0xFE9CE3..0xFEAF64 Short Hop (quick tap < 6f) vs High Jump (hold >= 6f)!
     if (effInp.up) {
       f.state = 'jump';
       f.stateFrame = 0;
-      // Preserve high-jump intent if ↑ was already held during the last frames of recovery!
-      f.jumpDur60 = this.upHoldFrames[sIdx] >= 3 ? (fKey0 === 'kage' ? 44 : 36) : 0;
-      f.vy = VF1_JUMP_VY;
+      const alreadyHeldHigh = this.upHoldFrames[sIdx] >= 6;
+      const highVy = fKey0 === 'kage' ? VF1_KAGE_HIGH_JUMP_VY : VF1_JUMP_VY;
+      f.jumpDur60 = alreadyHeldHigh ? (fKey0 === 'kage' ? 44 : 36) : 0;
+      f.vy = alreadyHeldHigh ? highVy : VF1_SHORT_JUMP_VY;
       const horiz = effInp.forward ? 2.85 : effInp.back ? -2.25 : 0;
       f.vx = fwdX * horiz;
       f.vz = fwdZ * horiz;
-      this.sfxQueue.push({ kind: 'whoosh' });
+      this.sfxQueue.push({ kind: 'whoosh', whooshTier: alreadyHeldHigh ? 'heavy' : 'light' });
       return;
     }
 
@@ -2574,7 +2640,10 @@ export class Vf1CombatEngine {
           f.z = Math.max(-lim, Math.min(lim, f.z));
         }
       }
-      const pounceEnd60 = this.getPounceEndFrame60(f, timing.total60);
+      const pounceEnd60 =
+        f.moveId === 'jp' && f.jumpAttackKind === 'highLow'
+          ? 66
+          : this.getPounceEndFrame60(f, timing.total60);
       if (f.moveFrame >= pounceEnd60) {
         f.state = f.y > 0.01 ? 'jump' : 'idle';
         f.moveId = null;
@@ -3410,10 +3479,14 @@ export class Vf1CombatEngine {
         ? (att.pounceLandedAtFrame > 0 ? att.pounceLandedAtFrame : att.pounceHitFrame60)
         : 0;
     // V60 0xFECE4E: High-leap pounce triggers hit & impact pose (670) right ON touchdown (never 3f early in mid-air!)
+    // V60 0xFEA254: High-jump descending P (0xB4[R17] B1#124) has exact hitA30=14..hitB30=15 -> startup60=26, activeEnd60=33!
+    const isHighDescJp = att.moveId === 'jp' && att.jumpAttackKind === 'highLow';
     const hitStart =
       highLandAnchor > 0
         ? highLandAnchor
-        : timing.startup60;
+        : isHighDescJp
+          ? 24
+          : timing.startup60;
     // Exact V60 ROM active duration for pounce/lowDown: hitA30..hitB30 is ONLY 2..3 frames @ 30Hz (4..7f @ 60Hz)!
     // Never keep a lingering 14..18f phantom hitbox open while the attacker is already standing back up!
     const activeEnd =
@@ -3421,7 +3494,9 @@ export class Vf1CombatEngine {
         ? highLandAnchor + 7
         : spec.isPounce
           ? Math.max(timing.activeEnd60 + 2, timing.startup60 + 7)
-          : timing.activeEnd60;
+          : isHighDescJp
+            ? 33
+            : timing.activeEnd60;
     if (att.moveFrame < hitStart || att.moveFrame >= activeEnd) {
       return;
     }
@@ -3687,9 +3762,13 @@ export class Vf1CombatEngine {
       // === EXACT 1993 VF1 V60 0xFFAF79 + 0xFFB07E 30-SPHERE HIT DETECTION ===
       // Test ONLY the move's exact V60 65C[R19] -> FD933E striking bone spheres against the defender's
       // exact 0xFD8E5D body spheres! Eliminates ALL phantom hits from non-striking arms, planted legs, or torso!
+      const effLimbId =
+        att.moveId === 'jp' && att.jumpAttackKind === 'highLow'
+          ? 5 // V60 0xB4[R17] B1#124 (vid=125) uses fist limb=5 for ALL 9 fighters!
+          : (romMove?.limb ?? 0);
       const limbSpheres =
-        romMove && romMove.limb > 0 && V60_FD933E_LIMBS[romMove.limb]?.length
-          ? V60_FD933E_LIMBS[romMove.limb]
+        effLimbId > 0 && V60_FD933E_LIMBS[effLimbId]?.length
+          ? V60_FD933E_LIMBS[effLimbId]
           : spec.activeLimb === 'wristR'
             ? V60_FD933E_LIMBS[5]
             : spec.activeLimb === 'wristL'

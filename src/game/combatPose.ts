@@ -932,10 +932,14 @@ export function selectRomClip(
         }
       }
       else if (moveId === 'jp') {
-        // Exact V60 0xB0[R17] Jump Punch clips (dur30=40, dmg=30):
-        //   Lau/Pai -> B2#449, Jacky/Sarah -> B2#278, Kage -> B2#268, Akira/Wolf/Jeffry/Dural -> B1#123
+        // Exact V60 0xFE9D93 / 0xFEA1D4 / 0xFEA254 Jump Punch clips across ALL 9 fighters:
+        //   - Descending High Jump P (0xB4[R17], jumpAttackKind === 'highLow'): ALL 9 fighters -> B1#124 (vid=125, dur=33, fist)
+        //   - Short-Hop P / Rising High Jump P (0xB0[R17]):
+        //       Lau/Pai -> B2#449, Jacky/Sarah -> B2#278 (Jumping Elbow!), Kage -> B2#268, Akira/Wolf/Jeffry/Dural -> B1#123
         const baseId = normalizeFighterBaseId(f.fighterId);
-        if (baseId === 'lau' || baseId === 'pai') {
+        if (f.jumpAttackKind === 'highLow') {
+          clip = b1.get(124) ?? b1.get(123) ?? b1.get(VF1_BANK1_MOTIONS.jp);
+        } else if (baseId === 'lau' || baseId === 'pai') {
           clip = catalog.bank2.get(449) ?? b1.get(123);
         } else if (baseId === 'jacky' || baseId === 'sarah') {
           clip = catalog.bank2.get(278) ?? b1.get(123);
@@ -993,7 +997,9 @@ export function selectRomClip(
       // V60 0xFFB73C..0xFFB827: normal strikes are NEVER halted or reversed on guard — attacker completes full ROM motion!
       // V60 0xFECE35..0xFECE76: during high-leap pounce (278[R17]), hold clip at sec[2] 66F while airborne so the
       // attacker's ground-impact frame (670) & post-hit reaction trigger on the EXACT touchdown/hit frame!
-      const isGroundedLandingKick = moveId === 'jk' && f.jumpAttackKind === 'highBack' && f.y <= 0.05;
+      const isGroundedLandingAir =
+        (moveId === 'jk' && f.jumpAttackKind === 'highBack' && f.y <= 0.05) ||
+        (moveId === 'jp' && f.y <= 0.05);
       let frameFloat = clip ? Math.min(clip.frameCount - 1, f.moveFrame * 0.5) : 0;
       if (clip && moveId === 'pounce' && f.pounceIsHigh) {
         const hold66F = f.pounceHold66F ?? 18;
@@ -1012,7 +1018,7 @@ export function selectRomClip(
         clip,
         frameFloat,
         loop: false,
-        useRomY: !spec.isAir || isGroundedLandingKick,
+        useRomY: !spec.isAir || isGroundedLandingAir,
       };
     }
 
