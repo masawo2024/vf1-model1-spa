@@ -198,10 +198,14 @@ export interface FighterState extends PoseInputState {
   getupKind: GetupKind;
   /** Prevents wake-up kick from hitting twice */
   getupHasHit: boolean;
-  /** Pending wake-up choice buffered via button mashing during knockdown */
+  /** Pending wake-up choice buffered near end of knockdown lie-down */
   queuedGetup: GetupKind | null;
-  /** Number of K/P button presses registered during current knockdown (requires >= 3 real mashes for wake-up kick!) */
+  /** V60 641[R25]: button/lever mash count accumulated during knockdown (each mash shaves 3f@30Hz = 6f@60Hz off lie-down!) */
   getupMashCount: number;
+  /** V60 -20[R25]*2: remaining lie-down countdown frames @ 60Hz (starts ONLY after fall/bounce finishes per 0xFEB806; -1 = not yet in lie phase) */
+  kdLieTimer60: number;
+  /** V60 -30[R25]*2: Phase 3 wake-up command wait window @ 60Hz after bit #1C clears (0xFEB868) */
+  kdChoiceTimer60: number;
   /** Cycling authentic ROM Victory variant (0 = Row4 WinA, 1 = Row5 WinB, 2 = Row6 WinC) */
   victoryVariant: 0 | 1 | 2;
   /** Attacker fighterId when locked in a synchronized ROM throw ('thrown' state) */
@@ -572,6 +576,8 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     getupHasHit: false,
     queuedGetup: null,
     getupMashCount: 0,
+    kdLieTimer60: -1,
+    kdChoiceTimer60: 0,
     victoryVariant: 0,
     lastMoveLabel: '',
   };
@@ -787,6 +793,8 @@ export class Vf1CombatEngine {
       f.getupHasHit = false;
       f.queuedGetup = null;
       f.getupMashCount = 0;
+      f.kdLieTimer60 = -1;
+      f.kdChoiceTimer60 = 0;
       f.directRomMotion = undefined;
       f.lastMoveLabel = '';
     };
@@ -1263,19 +1271,46 @@ export class Vf1CombatEngine {
   }
 
   /**
-   * V60 bit 0xF (downed/pounce-targetable): set by opcode 0xFC (0xfedc8b) and cleared by 0xfee1b6
-   * (and.w #4170, -36[R25]) once the fighter rolls clear or rises upright out of the downed phase.
+   * V60 bit 0xF (downed/pounce-command initiation check @ 0xFE9CB6):
+   * Determines whether ↑+P / ↘+P initiates a Down Attack instead of a normal jump/standing attack.
+   * NOTE: Active Down-Attack HIT COLLISION does NOT use this timer — it uses exact V60 0xFFB4EB..0xFFB519
+   * (3D bone overlap excluding feet + defender pelvis Y <= 0.85m [#3F59999A]) in checkAttackHit()!
    */
   private isOpponentDownTargetable(opp: FighterState, juggleMaxY = 0.45): boolean {
     if (opp.state === 'knockdown' || opp.state === 'ko') return true;
     if (opp.state === 'getup') {
       const gk = opp.getupKind ?? 'normal';
-      if (gk === 'normal') return opp.stateFrame < 24;
-      if (gk === 'midKick' || gk === 'lowKick') return opp.stateFrame < 14;
-      // Wake-up rolls (B1#92/#93/#128/#136) clear down-targetable status once the roll initiates (f >= 8)!
-      return opp.stateFrame < 8;
+      if (gk === 'normal') return opp.stateFrame < 28;
+      if (gk === 'midKick' || gk === 'lowKick') return opp.stateFrame < 18;
+      return opp.stateFrame < 12;
     }
     return opp.state === 'juggle' && opp.y < juggleMaxY && opp.vy <= 0;
+  }
+
+  /**
+   * Exact V60 0xFFB50D (`cmp.w #3F59999A, -C[R18]; bgt FFBBD5`):
+   * Returns defender's live pelvis height (meters) for Down-Attack (bit 0x1E) hit eligibility (<= 0.85m).
+   */
+  private getDefenderPelvisY(def: FighterState, defRig: FighterRig | null): number {
+    if (def.state === 'knockdown' || def.state === 'ko') return 0.15;
+    if (def.state === 'juggle') return def.y + 0.30;
+    if (def.state === 'getup') {
+      if (defRig && def.stateFrame > 2) {
+        defRig.joints.pelvis.getWorldPosition(_hurtPelvis);
+        return _hurtPelvis.y;
+      }
+      const gk = def.getupKind ?? 'normal';
+      const dur = V60_WAKEUP_DUR_60HZ[gk];
+      const p = Math.max(0, Math.min(1, def.stateFrame / dur));
+      // Authentic ROM getup pelvis elevation curve: stays <= 0.85m while low/rolling, rises > 0.85m in final ~28%
+      const riseStart = gk === 'normal' ? 0.40 : 0.48;
+      const riseEnd = gk === 'normal' ? 0.78 : 0.84;
+      if (p <= riseStart) return 0.18;
+      if (p >= riseEnd) return 0.96;
+      const u = (p - riseStart) / (riseEnd - riseStart);
+      return 0.18 + u * (0.96 - 0.18);
+    }
+    return def.y + 0.98;
   }
 
   private captureRecoveryEdges(slot: 0 | 1, inp: FighterInput): void {
@@ -1604,6 +1639,12 @@ export class Vf1CombatEngine {
     }
 
     if (f.state === 'knockdown') {
+      if (f.stateFrame === 1) {
+        f.kdLieTimer60 = -1;
+        f.kdChoiceTimer60 = 0;
+        f.getupMashCount = 0;
+        f.queuedGetup = null;
+      }
       f.x += f.vx * DT;
       f.z += f.vz * DT;
       // V60 0xFED104..0xFED20E exact per-fighter weight Coulomb deceleration (Pai 50kg slides farther than Jeffry 110kg!)
@@ -1631,87 +1672,118 @@ export class Vf1CombatEngine {
       const isLongDummy = this.autoTestLongDown && f.slot === 1;
       const mashCountTick = isLongDummy
         ? 0
-        : (inp.pPressed ? 1 : 0) + (inp.kPressed ? 1 : 0) + (inp.gPressed ? 1 : 0);
+        : (inp.pPressed ? 1 : 0) +
+          (inp.kPressed ? 1 : 0) +
+          (inp.gPressed ? 1 : 0) +
+          (inp.dashFwdPressed ? 1 : 0) +
+          (inp.backstepPressed ? 1 : 0);
 
-      // Authentic 1993 VF1 V60 0xFEB835..0xFEB852 knockdown button mashing & wake-up selection:
-      // - Every button press (P / K / G) adds to 641[R25] and shaves `3` frames @ 30Hz = `6` frames @ 60Hz
-      //   off the knockdown lie-down timer (0xFEB845: `mul.h #3, 641[R25]; cmp.h R0, -20[R25]`)!
-      // - G / ↑ queues Side Roll (B1#92/93), → queues Forward Roll (B1#136), ← queues Back Roll (B1#128);
-      //   K mashed >= 3x queues Wake-Up Mid/Low Kick (B1#119/115); P mashing speeds up normal quick-stand!
-      if (!isLongDummy) {
-        if (inp.kPressed) {
-          f.getupMashCount++;
-          if (f.getupMashCount >= 3) {
-            f.queuedGetup = inp.down ? 'lowKick' : 'midKick';
-          }
-        } else if (inp.gPressed || inp.up) {
-          if (!f.queuedGetup) f.queuedGetup = f.z >= 0 ? 'rollLeft' : 'rollRight';
-        } else if (inp.dashFwdPressed || inp.forward) {
-          if (!f.queuedGetup) f.queuedGetup = 'rollFwd';
-        } else if (inp.backstepPressed || inp.back) {
-          if (!f.queuedGetup) f.queuedGetup = 'rollBack';
+      // Authentic 1993 VF1 V60 State 0x18 (0xFEB7F4..0xFEB8C8 + 0xFE9BA0..0xFE9C2C):
+      // Phase 1 (0xFEB806): Fall / mat-bounce clip MUST finish first (NEVER skip mid-fall on 1 tap!).
+      //   - Grounded sweep (B1#26 dur30=30, impact@27): 54f @ 60Hz
+      //   - Juggle air-bounce (B1#26 f19..29 = 11f@30Hz): 22f @ 60Hz
+      //   - Post-throw flat slam settle (8f@30Hz):       16f @ 60Hz
+      // Phase 2 (0xFEB835..0xFEB852, bit #1C set): Lie-down countdown (-20[R25]).
+      //   - Each button/lever mash increments 641[R25] (+1) and NEVER mutates stateFrame!
+      //   - Lie-down exits ONLY when remaining <= mashCount * 6 (exact V60 `mul.h #3, 641[R25]` @ 30Hz -> *2 @ 60Hz!).
+      // Phase 3 (0xFEB857..0xFEB8C8, bit #1C cleared): Wake-up action selection (G/K/↑/→/← immediate, else stand_D8 after timeout).
+      if (!isLongDummy && mashCountTick > 0) {
+        f.getupMashCount = Math.min(20, f.getupMashCount + mashCountTick);
+      }
+
+      const fallFrames60 = f.postThrowDown ? 16 : f.airLandBounce ? 22 : 54;
+      if (f.downHitReactFrames > 0 || f.stateFrame < fallFrames60) {
+        return;
+      }
+
+      // Enter Phase 2 (0xFEB81E..0xFEB832): initialize V60 -20[R25]*2 lie-down countdown once fall completes
+      if (f.kdLieTimer60 < 0) {
+        f.kdLieTimer60 = isLongDummy
+          ? 180
+          : f.downHitTaken
+            ? 4 // Exact V60 0xFEC6A0: `mov.h #2, -20[R25]` after taking a down-attack hit
+            : f.postThrowDown
+              ? 38
+              : 34;
+        f.kdChoiceTimer60 = 0;
+      }
+
+      // Phase 2 countdown (0xFEB835..0xFEB852)
+      if (f.kdLieTimer60 > 0) {
+        // Buffer directional/button intent only near the end of lie-down so crisp inputs aren't lost on the 1f transition
+        if (!isLongDummy && f.kdLieTimer60 <= f.getupMashCount * 6 + 10) {
+          if (inp.gPressed) f.queuedGetup = f.z >= 0 ? 'rollLeft' : 'rollRight';
+          else if (inp.kPressed) f.queuedGetup = inp.down ? 'lowKick' : 'midKick';
+          else if (inp.dashFwdPressed) f.queuedGetup = 'rollFwd';
+          else if (inp.backstepPressed) f.queuedGetup = 'rollBack';
         }
-        // Exact V60 0xFEB845: each button press shaves 6 frames @ 60Hz (3f @ 30Hz) off lie-down recovery!
-        if (mashCountTick > 0) {
-          f.stateFrame += mashCountTick * 6;
+        if (!isLongDummy && f.kdLieTimer60 <= f.getupMashCount * 6) {
+          // Exact V60 0xFEB852..0xFEB857: lie-down countdown satisfied -> clear bit #1C and enter Phase 3!
+          f.kdLieTimer60 = 0;
+        } else {
+          f.kdLieTimer60--;
+          return;
         }
       }
 
-      // Authentic 1993 VF1 ROM knockdown duration:
-      // - Unmashed: Grounded sweep -> 96f (1.60s), Post-throw / juggle landing -> 76f (1.27s)
-      // - Mashed (V60 0xFEB848): once initial floor impact settles (minWake = 16f flat / 30f sweep),
-      //   rapid button mashing wakes up / rolls out early so players CAN evade slow/late down attacks!
-      const isFlatLand = f.postThrowDown || f.airLandBounce;
-      const kdDuration = isLongDummy ? 240 : isFlatLand ? 76 : 96;
-      const minEarlyWake = isFlatLand ? 16 : 30;
-      const earlyRollReady =
-        !isLongDummy &&
-        (f.queuedGetup === 'rollFwd' ||
-          f.queuedGetup === 'rollBack' ||
-          f.queuedGetup === 'rollLeft' ||
-          f.queuedGetup === 'rollRight') &&
-        f.stateFrame >= minEarlyWake &&
-        (mashCountTick > 0 || inp.dashFwdPressed || inp.backstepPressed);
-      const earlyKickReady =
-        !isLongDummy &&
-        (f.queuedGetup === 'midKick' || f.queuedGetup === 'lowKick') &&
-        f.getupMashCount >= 3 &&
-        f.stateFrame >= minEarlyWake &&
-        mashCountTick > 0;
-      const wakeTimeout = f.stateFrame >= kdDuration;
-      if (f.downHitReactFrames === 0 && (earlyRollReady || earlyKickReady || wakeTimeout)) {
-        const chosen: GetupKind = f.queuedGetup ?? 'normal';
-        f.state = 'getup';
-        f.stateFrame = 0;
-        f.getupKind = chosen;
-        f.getupHasHit = false;
-        f.queuedGetup = null;
-        f.getupMashCount = 0;
-        f.postThrowDown = false;
-        f.airLandBounce = false;
-        f.downHitReactFrames = 0;
-        f.y = 0;
-        f.vy = 0;
-        f.vx = 0;
-        f.vz = 0;
-        // V60 fee1b6: NEVER slap fake invulnFrames on frame 0 while the fighter is still lying on the mat!
-        // Only grant brief roll-evasion invulnerability after the body actually starts rolling (f >= 12).
-        f.invulnFrames = 0;
-
-        if (chosen === 'rollFwd') {
-          f.lastMoveLabel = 'Wake-Up Forward Roll (B1#136)';
-          this.sfxQueue.push({ kind: 'whoosh', whooshTier: 'light' });
-        } else if (chosen === 'rollBack') {
-          f.lastMoveLabel = 'Wake-Up Back Roll (B1#128)';
-          this.sfxQueue.push({ kind: 'whoosh', whooshTier: 'light' });
-        } else if (chosen === 'rollLeft' || chosen === 'rollRight') {
-          f.lastMoveLabel = chosen === 'rollLeft' ? 'Wake-Up Left Roll (B1#93)' : 'Wake-Up Right Roll (B1#92)';
-          this.sfxQueue.push({ kind: 'whoosh', whooshTier: 'light' });
-        } else if (chosen === 'midKick') {
-          f.lastMoveLabel = 'Wake-Up Mid Kick (B1#119)';
-        } else if (chosen === 'lowKick') {
-          f.lastMoveLabel = 'Wake-Up Low Sweep (B1#115)';
+      // Phase 3 (0xFEB868..0xFEB8C8 + 0xFE9BC2..0xFE9C2C): Wake-up action dispatch!
+      let chosen: GetupKind | null = null;
+      if (!isLongDummy) {
+        if (inp.g || inp.gPressed) {
+          chosen = f.z >= 0 ? 'rollLeft' : 'rollRight';
+        } else if (inp.k || inp.kPressed) {
+          chosen = inp.down ? 'lowKick' : 'midKick';
+        } else if (inp.up) {
+          chosen = f.z >= 0 ? 'rollLeft' : 'rollRight';
+        } else if (inp.forward || inp.dashFwdPressed) {
+          chosen = 'rollFwd';
+        } else if (inp.back || inp.backstepPressed) {
+          chosen = 'rollBack';
+        } else if (f.queuedGetup) {
+          chosen = f.queuedGetup;
         }
+      }
+
+      if (!chosen) {
+        f.kdChoiceTimer60++;
+        if (f.kdChoiceTimer60 < 16) {
+          return;
+        }
+        chosen = 'normal';
+      }
+
+      f.state = 'getup';
+      f.stateFrame = 0;
+      f.getupKind = chosen;
+      f.getupHasHit = false;
+      f.queuedGetup = null;
+      f.getupMashCount = 0;
+      f.kdLieTimer60 = -1;
+      f.kdChoiceTimer60 = 0;
+      f.postThrowDown = false;
+      f.airLandBounce = false;
+      f.downHitReactFrames = 0;
+      f.y = 0;
+      f.vy = 0;
+      f.vx = 0;
+      f.vz = 0;
+      // Exact V60 0xFFB50D: NO artificial invulnFrames! Evading a down attack works purely via physical
+      // 3D displacement (rolling out of hitbox) or rising past pelvisY > 0.85m (#3F59999A)!
+      f.invulnFrames = 0;
+
+      if (chosen === 'rollFwd') {
+        f.lastMoveLabel = 'Wake-Up Forward Roll (B1#136)';
+        this.sfxQueue.push({ kind: 'whoosh', whooshTier: 'light' });
+      } else if (chosen === 'rollBack') {
+        f.lastMoveLabel = 'Wake-Up Back Roll (B1#128)';
+        this.sfxQueue.push({ kind: 'whoosh', whooshTier: 'light' });
+      } else if (chosen === 'rollLeft' || chosen === 'rollRight') {
+        f.lastMoveLabel = chosen === 'rollLeft' ? 'Wake-Up Left Roll (B1#93)' : 'Wake-Up Right Roll (B1#92)';
+        this.sfxQueue.push({ kind: 'whoosh', whooshTier: 'light' });
+      } else if (chosen === 'midKick') {
+        f.lastMoveLabel = 'Wake-Up Mid Kick (B1#119)';
+      } else if (chosen === 'lowKick') {
+        f.lastMoveLabel = 'Wake-Up Low Sweep (B1#115)';
       }
       return;
     }
@@ -1799,34 +1871,37 @@ export class Vf1CombatEngine {
     const isRomRollGetup =
       gk === 'rollFwd' || gk === 'rollBack' || gk === 'rollLeft' || gk === 'rollRight';
     if (isRomRollGetup) {
-      // Authentic per-frame root motion integration: advance logical (f.x, f.z) smoothly every 60Hz tick
-      // instead of batch-teleporting on getup end (eliminates visual/logical desync & end-of-roll warps!).
-      const cosY = Math.cos(f.facingYaw);
-      const sinY = Math.sin(f.facingYaw);
-      const totalDxRom = gk === 'rollLeft' ? 1.18 : gk === 'rollRight' ? -1.19 : 0;
-      const totalDzRom = gk === 'rollFwd' ? 2.05 : gk === 'rollBack' ? -1.08 : 0.38;
-      const stepDxRom = totalDxRom / dur;
-      const stepDzRom = totalDzRom / dur;
-      let wdx = -stepDxRom * cosY + stepDzRom * sinY;
-      let wdz = stepDxRom * sinY + stepDzRom * cosY;
+      // Authentic 1993 VF1 Bank 1 roll clips (B1#92/#93/#128/#136): the body rolls across the mat during
+      // the first ~62% of the clip and rises cleanly to stance in place during the final ~38% (zero foot slide!).
+      const rollActiveFrames = Math.max(1, Math.round(dur * 0.62));
+      if (f.stateFrame <= rollActiveFrames) {
+        const cosY = Math.cos(f.facingYaw);
+        const sinY = Math.sin(f.facingYaw);
+        const totalDxRom = gk === 'rollLeft' ? 1.18 : gk === 'rollRight' ? -1.19 : 0;
+        const totalDzRom = gk === 'rollFwd' ? 2.05 : gk === 'rollBack' ? -1.08 : 0.38;
+        const stepDxRom = totalDxRom / rollActiveFrames;
+        const stepDzRom = totalDzRom / rollActiveFrames;
+        let wdx = -stepDxRom * cosY + stepDzRom * sinY;
+        let wdz = stepDxRom * sinY + stepDzRom * cosY;
 
-      // Prevent forward roll from crossing through a standing opponent
-      if (gk === 'rollFwd' && Math.abs(opp.y - f.y) < 0.95) {
-        const nextX = f.x + wdx;
-        const nextZ = f.z + wdz;
-        const distNow = Math.hypot(opp.x - f.x, opp.z - f.z);
-        const distNext = Math.hypot(opp.x - nextX, opp.z - nextZ);
-        if (distNext < MIN_SEPARATION && distNext < distNow) {
-          wdx = 0;
-          wdz = 0;
+        // Prevent forward roll from crossing through a standing opponent
+        if (gk === 'rollFwd' && Math.abs(opp.y - f.y) < 0.95) {
+          const nextX = f.x + wdx;
+          const nextZ = f.z + wdz;
+          const distNow = Math.hypot(opp.x - f.x, opp.z - f.z);
+          const distNext = Math.hypot(opp.x - nextX, opp.z - nextZ);
+          if (distNext < MIN_SEPARATION && distNext < distNow) {
+            wdx = 0;
+            wdz = 0;
+          }
         }
-      }
-      f.x += wdx;
-      f.z += wdz;
-      if (!this.ringOutEnabled) {
-        const lim = this.ringHalfExtent - 0.12;
-        f.x = Math.max(-lim, Math.min(lim, f.x));
-        f.z = Math.max(-lim, Math.min(lim, f.z));
+        f.x += wdx;
+        f.z += wdz;
+        if (!this.ringOutEnabled) {
+          const lim = this.ringHalfExtent - 0.12;
+          f.x = Math.max(-lim, Math.min(lim, f.x));
+          f.z = Math.max(-lim, Math.min(lim, f.z));
+        }
       }
     }
 
@@ -2933,9 +3008,11 @@ export class Vf1CombatEngine {
       f.pounceStepZ = dz / flightFrames60;
     } else {
       // Grounded short-hop pounce (V60 208[R17] -> FEE054): drive vertical arc from ROM Bank 2 rY curve.
-      const hitFrame60 = pTbl ? pTbl.shortHit30 * 2 : timing.startup60;
-      const remainingFrames = Math.max(1, Math.max(timing.startup60, hitFrame60) - f.moveFrame + 1);
-      f.pounceHitFrame60 = Math.max(timing.startup60, hitFrame60);
+      // CRITICAL: Arrive ON the exact ROM Bank 2 ground-impact frame `timing.startup60` (hitA30*2),
+      // NOT the limb index stored in shortHit30 (which made Sarah/Jacky/Wolf arrive AFTER activeEnd expired!).
+      const hitFrame60 = Math.max(12, timing.startup60);
+      const remainingFrames = Math.max(1, hitFrame60 - f.moveFrame + 1);
+      f.pounceHitFrame60 = hitFrame60;
       f.pounceStepX = dx / remainingFrames;
       f.pounceStepZ = dz / remainingFrames;
       f.y = 0;
@@ -3241,22 +3318,35 @@ export class Vf1CombatEngine {
       highLandAnchor > 0
         ? highLandAnchor
         : timing.startup60;
+    const isAkira2HitDown =
+      att.fighterId.startsWith('akira') &&
+      (att.moveId === 'lowDown' || att.moveId === 'pounce');
     const activeEnd =
       highLandAnchor > 0
         ? Math.max(timing.activeEnd60, highLandAnchor + 18)
         : spec.isPounce
           ? Math.max(timing.activeEnd60, timing.startup60 + 14)
-          : timing.activeEnd60;
+          : isAkira2HitDown
+            ? Math.max(timing.activeEnd60, 34)
+            : timing.activeEnd60;
     if (att.moveFrame < hitStart || att.moveFrame >= activeEnd) {
       return;
     }
 
     // Handle VF1 Down Attacks (Pounce / Ground Strike — including post-KO follow-up pounces!):
-    // Exact V60 0xFEE1B6: once the defender rolls clear (roll stateFrame >= 8) or rises out of the grounded
-    // phase (normal getup stateFrame >= 24, wakeup kick >= 14), bit 0xF clears and down attacks WHIFF!
+    // Exact V60 0xFFB4EB..0xFFB519:
+    //   test1 #1E, R9             ; Down attack
+    //   mov.w #9000, R0; test1 R17, R0 ; Exclude ONLY defender feet (bone bits 12 & 15)
+    //   cmp.w #3F59999A, -C[R18]  ; Defender pelvis Y <= 0.85m -> HIT! > 0.85m -> WHIFF!
+    // NEVER reject hits with artificial stateFrame cutoffs while the defender's body is still <= 0.85m!
+    const defPelvisY = spec.hitsDowned ? this.getDefenderPelvisY(def, defRig) : 1.0;
     const isLandingDownHit =
       spec.hitsDowned &&
-      (isPostKoFollowUp || this.isOpponentDownTargetable(def, 0.35));
+      (isPostKoFollowUp ||
+        def.state === 'knockdown' ||
+        def.state === 'ko' ||
+        (def.state === 'juggle' && defPelvisY <= 0.85) ||
+        (def.state === 'getup' && defPelvisY <= 0.85));
     if (isLandingDownHit) {
       if (!spec.hitsDowned) return;
       // On high-leap pounce, attacker MUST have actually touched down (y <= 0.12) so hit & animation frame 670 align 1:1!
@@ -3289,17 +3379,19 @@ export class Vf1CombatEngine {
         if (att.moveHitCount === 1 && att.moveFrame < hit2Frame) return;
       }
 
-      // Accurate 3D contact verification across ALL striking limbs (feet, hands, AND pelvis for body drops!)
-      // against opponent's head/torso/pelvis/knees — fixes stomping pounces where pelvis sits 0.95m above mat!
+      // Exact V60 0xFFB500 3D contact across ALL striking limbs (ankles, knees for Sarah/Jacky knee stamp,
+      // elbows/torso for Wolf/Pai/Jeffry drops, wrists/pelvis) against ALL non-foot defender body parts
+      // (pelvis, torso, head, knees, elbows) PLUS ground-projected center-of-body check to eliminate any
+      // 1-frame render/sim pose lag when landing squarely on the center of the defender's body!
       let downConnected = false;
       if (attRig && defRig) {
         defRig.joints.torso.getWorldPosition(_hurtTorso);
         defRig.joints.pelvis.getWorldPosition(_hurtPelvis);
         defRig.joints.head.getWorldPosition(_hurtHead);
         const attLimbs: Array<keyof FighterRig['joints']> = spec.isPounce
-          ? ['ankleL', 'ankleR', 'wristL', 'wristR', 'pelvis']
-          : ['wristR', 'wristL', 'ankleR', 'ankleL'];
-        const max3d = spec.isPounce ? 0.78 : 0.72;
+          ? ['ankleL', 'ankleR', 'kneeL', 'kneeR', 'wristL', 'wristR', 'elbowL', 'elbowR', 'pelvis', 'torso']
+          : ['wristR', 'wristL', 'elbowR', 'elbowL', 'ankleR', 'ankleL'];
+        const max3d = spec.isPounce ? 0.82 : 0.78;
         let bestD = Infinity;
         for (const lk of attLimbs) {
           attRig.joints[lk].getWorldPosition(_capTip);
@@ -3317,15 +3409,52 @@ export class Vf1CombatEngine {
             break;
           }
         }
-        // Also check horizontal torso/pelvis proximity when attacker's stomp lands right beside opponent's legs
-        if (!downConnected && spec.isPounce) {
-          defRig.joints.kneeL.getWorldPosition(_capBase);
-          for (const lk of ['ankleL', 'ankleR', 'wristR'] as const) {
-            attRig.joints[lk].getWorldPosition(_capTip);
-            if (_capTip.distanceTo(_capBase) <= 0.68) {
+        // Check defender's knees & elbows (V60 #9000 excludes ONLY feet, never knees/arms!)
+        if (!downConnected) {
+          const extraDef: Array<keyof FighterRig['joints']> = ['kneeL', 'kneeR', 'elbowL', 'elbowR'];
+          for (const dk of extraDef) {
+            defRig.joints[dk].getWorldPosition(_capBase);
+            for (const lk of attLimbs) {
+              attRig.joints[lk].getWorldPosition(_capTip);
+              if (_capTip.distanceTo(_capBase) <= 0.72) {
+                downConnected = true;
+                _limbPos.copy(_capTip);
+                break;
+              }
+            }
+            if (downConnected) break;
+          }
+        }
+        // Ground-projected center-of-body verification: prevents 1-frame sim/render rig pose lag
+        // on touchdown from ghost-whiffing when attacker lands directly on top of defender's chest/pelvis,
+        // while a defender who physically rolled clear (>0.70m away) still cleanly evades!
+        if (!downConnected) {
+          const sinY = Math.sin(att.facingYaw);
+          const cosY = Math.cos(att.facingYaw);
+          const strikeX = att.x + sinY * (spec.isPounce ? 0.34 : 0.48);
+          const strikeZ = att.z + cosY * (spec.isPounce ? 0.34 : 0.48);
+          const xzDist = (ax: number, az: number, bx: number, bz: number) => Math.hypot(ax - bx, az - bz);
+          const minCenterXZ = Math.min(
+            xzDist(att.x, att.z, _hurtPelvis.x, _hurtPelvis.z),
+            xzDist(att.x, att.z, _hurtTorso.x, _hurtTorso.z),
+            xzDist(strikeX, strikeZ, _hurtPelvis.x, _hurtPelvis.z),
+            xzDist(strikeX, strikeZ, _hurtTorso.x, _hurtTorso.z),
+            xzDist(strikeX, strikeZ, def.x, def.z)
+          );
+          const maxCenterXZ = spec.isPounce ? 0.68 : 0.80;
+          if (minCenterXZ <= maxCenterXZ) {
+            if (spec.isPounce) {
               downConnected = true;
-              _limbPos.copy(_capTip);
-              break;
+              _limbPos.set(_hurtTorso.x, Math.min(0.35, _hurtTorso.y), _hurtTorso.z);
+            } else {
+              const ddx = _hurtTorso.x - att.x;
+              const ddz = _hurtTorso.z - att.z;
+              const dLen = Math.hypot(ddx, ddz);
+              const fwdDot = dLen > 0.01 ? (ddx * sinY + ddz * cosY) / dLen : 1;
+              if (dLen < 0.45 || fwdDot >= 0.15) {
+                downConnected = true;
+                _limbPos.set(_hurtTorso.x, Math.min(0.35, _hurtTorso.y), _hurtTorso.z);
+              }
             }
           }
         }
@@ -3337,8 +3466,8 @@ export class Vf1CombatEngine {
           distDown > 0.01
             ? (ddx * Math.sin(att.facingYaw) + ddz * Math.cos(att.facingYaw)) / distDown
             : 1;
-        const maxDownReach = spec.isPounce ? 1.05 : 0.96;
-        if (distDown <= maxDownReach && (distDown < 0.50 || fwdDot >= 0.15)) {
+        const maxDownReach = spec.isPounce ? 0.88 : 0.96;
+        if (distDown <= maxDownReach && (distDown < 0.55 || fwdDot >= 0.15)) {
           downConnected = true;
           _limbPos.set(def.x, 0.25, def.z);
         }
@@ -3349,7 +3478,7 @@ export class Vf1CombatEngine {
       // (preserve 'ko' state during post-KO follow-up!)
       if (!isPostKoFollowUp && (def.state === 'juggle' || def.state === 'getup')) {
         def.state = 'knockdown';
-        def.stateFrame = 18;
+        def.stateFrame = 22;
         def.getupKind = 'normal';
         def.getupHasHit = false;
         def.queuedGetup = null;
@@ -3365,14 +3494,16 @@ export class Vf1CombatEngine {
         att.moveHasHit = true;
       } else if (isAkira2Hit && !isPostKoFollowUp) {
         // Keep downed opponent pinned on the ring floor so Akira's 2nd follow-up ground punch connects cleanly!
-        const kdDuration =
-          this.autoTestLongDown && def.slot === 1 ? 240 : def.postThrowDown ? 42 : 56;
-        def.stateFrame = Math.min(def.stateFrame, kdDuration - 22);
+        def.kdLieTimer60 = this.autoTestLongDown && def.slot === 1 ? 180 : 28;
+        def.kdChoiceTimer60 = 0;
       }
       if (!isPostKoFollowUp) {
         def.downHitTaken = true;
-        const kdCap = this.autoTestLongDown && def.slot === 1 ? 240 - 58 : 76 - 58;
-        def.stateFrame = Math.min(def.stateFrame, kdCap);
+        if (!isAkira2Hit || att.moveHitCount >= maxDownHits) {
+          // Exact V60 0xFEC6A0 (`mov.h #2, -20[R25]`): brief 4f@60Hz lie after supine recoil finishes
+          def.kdLieTimer60 = this.autoTestLongDown && def.slot === 1 ? 180 : 4;
+          def.kdChoiceTimer60 = 0;
+        }
       }
       const pdx = def.x - att.x;
       const pdz = def.z - att.z;
@@ -4469,7 +4600,7 @@ export class Vf1CombatEngine {
       me.state !== 'getup' &&
       dist < 4.6
     ) {
-      if (me.state === 'jump' && me.stateFrame >= 6 && me.stateFrame <= 18) {
+      if (me.state === 'jump' && me.stateFrame >= 4 && me.stateFrame <= 14) {
         inp.up = true;
         inp.p = true;
         inp.pPressed = true;
