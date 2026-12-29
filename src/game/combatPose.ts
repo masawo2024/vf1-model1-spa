@@ -554,7 +554,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) アッパーカット Uppercut (↘+P, MID, dmg=20)!
     dfK: { bank: 2, id: 625 },       // Cmd[37] (25f) ジャックナイフキック Jackknife Kick (↘+K, yaw=-77°, AL y=1.57m, MID, dmg=30)!
     lowKG: { bank: 2, id: 272 },     // Cmd[18] (30f) レッグスライサー Leg Slicer (↓+K+G, pelY=0.73..0.77, AR y=0.79m, LOW, dmg=26)!
-    dashP: { bank: 2, id: 309 },     // k=5     (15f) ストレート / 強打 (→→+P, replaces turn-around k=23 B2#35)!
+    dashP: { bank: 1, id: 56 },      // 234[R17] vid=57 (20f, limb=3, MID, dmg=12) ライジングエルボー Rising Elbow (was mistakenly B2#309 straight punch!)
     dashK: { bank: 2, id: 463 },     // Cmd[31] (34f) ダッシュニー / フライングキック Flying Kick (→→+K, dZ:+1.96m, MID, dmg=30)!
     sigPK: { bank: 2, id: 373 },     // k=13    (24f) ハイステップキック Step High Kick (P+K, AL y=1.42m, HIGH, dmg=24; replaces air-landing k=44 B2#278)!
     sigKG: { bank: 2, id: 529 },     // Cmd[36] (27f) スピンサイドキック Spin Side Kick (K+G, yaw=-77°, AL y=1.13m, MID, dmg=24)!

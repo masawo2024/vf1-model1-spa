@@ -215,7 +215,7 @@ export const V60_ROM_MOVE_DATA: Record<string, Partial<Record<MoveId, V60RomMove
     dfP: { vid: 559, bank: 2, id: 317, dur30: 24, hitA30: 6, hitB30: 8, hitLevel: 'mid', romDamage: 20, endsGrounded: false, romReachM: 1.00, limb: 5, kbIdx: 1, kdE: false, reactIdx: 7 },
     dfK: { vid: 867, bank: 2, id: 625, dur30: 25, hitA30: 6, hitB30: 8, hitLevel: 'mid', romDamage: 30, endsGrounded: false, romReachM: 1.10, limb: 10, kbIdx: 0, kdE: false, reactIdx: 7 },
     lowKG: { vid: 514, bank: 2, id: 272, dur30: 30, hitA30: 9, hitB30: 10, hitLevel: 'low', romDamage: 26, endsGrounded: false, romReachM: 1.10, limb: 9, kbIdx: 0, kdE: false, reactIdx: 1 },
-    dashP: { vid: 551, bank: 2, id: 309, dur30: 15, hitA30: 4, hitB30: 5, hitLevel: 'high', romDamage: 10, endsGrounded: false, romReachM: 1.50, limb: 5, kbIdx: 0, kdE: false, reactIdx: 1 },
+    dashP: { vid: 57, bank: 1, id: 56, dur30: 20, hitA30: 6, hitB30: 7, hitLevel: 'mid', romDamage: 12, endsGrounded: false, romReachM: 0.70, limb: 3, kbIdx: 0, kdE: false, reactIdx: 6 },
     dashK: { vid: 705, bank: 2, id: 463, dur30: 34, hitA30: 7, hitB30: 9, hitLevel: 'mid', romDamage: 30, endsGrounded: false, romReachM: 0.90, limb: 8, kbIdx: 0, kdE: false, reactIdx: 3 },
     sigPK: { vid: 615, bank: 2, id: 373, dur30: 24, hitA30: 7, hitB30: 8, hitLevel: 'high', romDamage: 24, endsGrounded: false, romReachM: 0.90, limb: 10, kbIdx: 0, kdE: false, reactIdx: 3 },
     sigKG: { vid: 771, bank: 2, id: 529, dur30: 27, hitA30: 10, hitB30: 11, hitLevel: 'mid', romDamage: 24, endsGrounded: false, romReachM: 0.90, limb: 10, kbIdx: 1, kdE: false, reactIdx: 7 },

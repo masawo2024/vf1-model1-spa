@@ -979,7 +979,7 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     bk: 'スピンハイキック Spin High Kick (←+K)',
     dfP: 'アッパーカット Uppercut (↘+P)',
     dfK: 'ジャックナイフキック Jackknife (↘+K)',
-    dashP: 'ライジングエルボー Elbow (→→+P)',
+    dashP: 'ライジングエルボー Rising Elbow (→+P / →→+P)',
     dashK: 'ダッシュニー / フライングキック (→→+K)',
     sigPK: 'ハイステップキック Step High Kick (P+K)',
     sigKG: 'スピンサイドキック Spin Side (K+G)',
@@ -1102,6 +1102,7 @@ export function getFighterMoveLabel(fighterId: string, moveId: MoveId): string {
       if (moveId === 'pk') return '連捶派生 K止め (→→+P+K, K)';
       if (moveId === 'ppk') return '連捶派生 PK止め (→→+P+K, P, K)';
     }
+    if (key === 'sarah' && moveId === 'fp') return 'ライジングエルボー Rising Elbow (→+P)';
     if (moveId === 'bp') return fl.bp;
     if (moveId === 'bk') return fl.bk;
     if (moveId === 'dfP') return fl.dfP;
@@ -1198,9 +1199,9 @@ export function getFighterComboNext(
     return press === 'k' && key === 'jacky' ? 'kk' : null;
   }
 
-  if (curMove === 'fp') {
-    // V60 ROM verified: Sarah →+P (B1#56) chains on K to Double Joint Butt (Elbow + Knee)!
-    return press === 'k' && key === 'sarah' ? 'pk' : null;
+  if (curMove === 'fp' || (curMove === 'dashP' && key === 'sarah')) {
+    // V60 ROM verified: Sarah →+P (0x234[R17] vid=57 B1#56) chains on K (bit 22) to Knee (ダブルジョイントバット)!
+    return press === 'k' && key === 'sarah' ? 'fk' : null;
   }
 
   return null;
@@ -1265,6 +1266,7 @@ export function getFighterCommandList(fighterId: string): Array<[string, string]
   const rows: Array<[string, string]> = [
     ['Move / Jump', 'A D W S (or ← → ↑ ↓) · Double-tap Dash'],
     ['ROM Combos', combos],
+    ...(key === 'sarah' ? [['→ + P', 'ライジングエルボー Rising Elbow (中・K派生でダブルジョイントバット)'] as [string, string]] : []),
     ['↘ + P', fl.dfP],
     ['↘ + K', fl.dfK],
     ['← + P', fl.bp],
@@ -1423,7 +1425,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     dfP: [24, 6, 10, 0],     // B2#317 Cmd[0] アッパーカット (hit30=6..8, MID, dmg=20)
     dfK: [25, 6, 10, 0],     // B2#625 Cmd[37] ジャックナイフキック (yaw=-77°, AL y=1.57m, MID, dmg=30)
     lowKG: [30, 9, 12, 0],   // B2#272 Cmd[18] レッグスライサー (hit30=9..10, LOW, dmg=26)
-    dashP: [20, 6, 9, 0],    // B2#35 k=23 ライジングエルボー (hit30=6..7)
+    dashP: [20, 6, 7, 7],    // B1#56 234[R17] ライジングエルボー Rising Elbow (hit30=6..7, chains on K!)
     dashK: [34, 7, 11, 0],   // B2#463 Cmd[31] ダッシュニー / フライングキック (hit30=7..9, MID, dmg=30)
     sigPK: [24, 7, 10, 0],   // B2#373 k=13 ハイステップキック (hit30=7..8, AL y=1.42m, HIGH, dmg=24)
     sigKG: [27, 10, 13, 0],  // B2#529 Cmd[36] スピンサイドキック (hit30=10..11, MID, dmg=24)
