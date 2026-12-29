@@ -1240,9 +1240,9 @@ export function selectRomClip(
           allowNegativeRootY: true,
         };
       }
-      // Airborne / Throw / Self-attack Ring-Out: ALWAYS keep useRomY=true with horizontal fall/supine clip
-      // so pelvis Y rides smoothly on top of f.y (0.0 -> -0.50m) with ZERO +0.88m upward teleport on impact or bounce!
-      if (f.y <= -0.46 || f.airLandBounce || f.postThrowDown) {
+      // Airborne / Throw / Self-attack Ring-Out: ALWAYS keep useRomY=true with smooth ballistic fall clip (B1#26)
+      // transitioning cleanly into flat supine rest (B1#116) once landed & settled on OUTER_GROUND_Y (-0.50m)!
+      if (f.airLandBounce && f.y <= -0.48) {
         const kdClip = b1.get(116) ?? b1.get(VF1_BANK1_MOTIONS.knockdown);
         return {
           clip: kdClip,
@@ -1252,9 +1252,11 @@ export function selectRomClip(
         };
       }
       const clip = b1.get(26) ?? b1.get(VF1_BANK1_MOTIONS.juggle);
+      const maxAirF = clip ? Math.min(clip.frameCount - 1, f.airLandBounce ? 26 : 19) : 0;
+      const startAirF = f.postThrowDown ? 15 : 8;
       return {
         clip,
-        frameFloat: clip ? Math.min(18, 10 + f.stateFrame * 0.45) : 0,
+        frameFloat: clip ? Math.min(maxAirF, startAirF + f.stateFrame * 0.42) : 0,
         loop: false,
         useRomY: true,
       };

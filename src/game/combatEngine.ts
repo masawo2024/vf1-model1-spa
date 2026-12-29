@@ -1172,9 +1172,12 @@ export class Vf1CombatEngine {
           roundWinner.victoryVariant = ((roundWinner.victoryVariant + 1) % 3) as 0 | 1 | 2;
           roundWinner.vx = 0;
           roundWinner.vz = 0;
-          // Exact V60 0xFF93DE..0xFF942F: on deciding round (Stage Clear / Match End), immediately trigger
-          // 68k BGM #07 (WINNER Victory Fanfare, 3.42s) or #08 (YOU LOSE Jingle, 3.98s) alongside the victory pose!
+          // Exact V60 0xFF93DE..0xFF942F: on deciding round (Stage Clear / Match End), immediately display
+          // WINNER / YOU LOSE and trigger 68k BGM #07 (Victory Fanfare) or #08 (You Lose Jingle) simultaneously!
           if (this.p1.wins >= ROUNDS_TO_WIN || this.p2.wins >= ROUNDS_TO_WIN) {
+            this.winnerSlot = roundWinner.slot;
+            this.bannerTitle = `${roundWinner.name} WINS`;
+            this.bannerSub = '';
             this.sfxQueue.push({
               kind: 'stageClearFanfare',
               fighterId: roundWinner.fighterId,
@@ -2790,42 +2793,55 @@ export class Vf1CombatEngine {
         f.vy = 0;
         return;
       }
-      f.vy += VF1_GRAVITY * 1.15 * DT;
-      f.vx *= 0.985;
-      f.vz *= 0.985;
-      f.x += f.vx * DT;
-      f.y += f.vy * DT;
-      f.z += f.vz * DT;
-      // Clear the raised ring pedestal completely on ANY ring size (8m/12m/etc.)
-      // so the lying 1.75m body lands cleanly on the outer arena ground (V60 #BF000000 = -0.50m) with ZERO clipping!
-      const clearDist = this.ringHalfExtent + 1.15;
-      if (Math.abs(f.x) >= Math.abs(f.z)) {
-        const sx = Math.sign(f.x) || 1;
-        if (Math.abs(f.x) < clearDist && f.y < 0.05) {
-          f.x += sx * 4.6 * DT;
-          if (Math.abs(f.x) > clearDist) f.x = sx * clearDist;
+      // Exact V60 0xFED188..0xFED7D2 airborne Ring-Out ballistic physics:
+      // Pure parabolic trajectory (standard VF1_GRAVITY, ZERO artificial air drag, ZERO mid-air magnet snap!),
+      // single weighty bounce onto OUTER_GROUND_Y (-0.50m) with authentic outer-floor thud, then ground friction slide.
+      const onOuterGround = f.y <= OUTER_GROUND_Y + 0.002 && Math.abs(f.vy) < 0.05 && f.airLandBounce;
+      if (onOuterGround) {
+        f.y = OUTER_GROUND_Y;
+        f.vy = 0;
+        f.vx *= 0.82;
+        f.vz *= 0.82;
+        if (Math.hypot(f.vx, f.vz) < 0.05) {
+          f.vx = 0;
+          f.vz = 0;
         }
+        f.x += f.vx * DT;
+        f.z += f.vz * DT;
       } else {
-        const sz = Math.sign(f.z) || 1;
-        if (Math.abs(f.z) < clearDist && f.y < 0.05) {
-          f.z += sz * 4.6 * DT;
-          if (Math.abs(f.z) > clearDist) f.z = sz * clearDist;
+        f.vy += VF1_GRAVITY * DT;
+        f.x += f.vx * DT;
+        f.y += f.vy * DT;
+        f.z += f.vz * DT;
+      }
+      // Gentle ring-pedestal wall clearance ONLY if fighter actually descends below ring surface inside pedestal margin
+      const wallMargin = this.ringHalfExtent + 0.42;
+      if (f.y < -0.02 && Math.abs(f.x) < wallMargin && Math.abs(f.z) < wallMargin) {
+        if (Math.abs(f.x) >= Math.abs(f.z)) {
+          const sx = Math.sign(f.x) || 1;
+          f.x = sx * wallMargin;
+          if (f.vx * sx < 0.6) f.vx = sx * 0.6;
+        } else {
+          const sz = Math.sign(f.z) || 1;
+          f.z = sz * wallMargin;
+          if (f.vz * sz < 0.6) f.vz = sz * 0.6;
         }
       }
-      // Land cleanly ON TOP of the outer arena ground flush with the bottom of the 50cm ring pedestal,
-      // with authentic weighty bounce & mat thud instead of dead-stopping!
+      // Land cleanly on OUTER_GROUND_Y (-0.50m) with single natural V60 FECCF3 bounce & outer-floor SFX!
       if (f.y <= OUTER_GROUND_Y) {
         f.y = OUTER_GROUND_Y;
-        if (Math.abs(f.vy) > 1.8) {
-          f.vy = -f.vy * 0.34;
-          f.vx *= 0.48;
-          f.vz *= 0.48;
-          this.cameraShake = Math.max(this.cameraShake, 0.055);
-          this.sfxQueue.push({ kind: 'matLand' });
+        if (!f.airLandBounce && f.vy < -1.4) {
+          f.airLandBounce = true;
+          f.vy = -f.vy * 0.28;
+          f.vx *= 0.56;
+          f.vz *= 0.56;
+          this.cameraShake = Math.max(this.cameraShake, 0.05);
+          this.sfxQueue.push({ kind: 'matLand', fighterId: f.fighterId, isOutside: true });
         } else {
+          f.airLandBounce = true;
           f.vy = 0;
-          f.vx *= 0.72;
-          f.vz *= 0.72;
+          f.vx *= 0.68;
+          f.vz *= 0.68;
         }
       }
       return;
@@ -3513,35 +3529,37 @@ export class Vf1CombatEngine {
       if (Math.abs(loser.x) > effLim || Math.abs(loser.z) > effLim) {
         const wasAirborneOrAttack =
           !isDowned &&
-          (loser.y > 0.08 ||
-            loser.vy > 0.5 ||
-            loser.state === 'attack' ||
+          (loser.y > 0.06 ||
+            loser.vy > 0.35 ||
             loser.state === 'juggle' ||
             loser.state === 'jump' ||
-            loser.state === 'getup' ||
+            loser.state === 'attack' ||
             loser.state === 'throw_exec' ||
             loser.state === 'thrown');
-        const farPastEdge = Math.max(Math.abs(loser.x), Math.abs(loser.z)) > lim + 0.22;
         loser.state = 'ringout';
         loser.stateFrame = 0;
-        // Authentic 1993 VF1 Ring Out: ZERO HP damage, ZERO strike sound, ZERO phantom uppercut launch!
+        loser.airLandBounce = false;
+        // Authentic 1993 VF1 Ring Out: ZERO HP damage, ZERO strike sound, ZERO phantom teleport or vy crush!
         const edgeOutX = Math.abs(loser.x) >= Math.abs(loser.z) ? Math.sign(loser.x) : 0;
         const edgeOutZ = Math.abs(loser.z) > Math.abs(loser.x) ? Math.sign(loser.z) : 0;
         const outX = Math.abs(loser.x) > effLim ? Math.sign(loser.x) : Math.sign(loser.vx);
         const outZ = Math.abs(loser.z) > effLim ? Math.sign(loser.z) : Math.sign(loser.vz);
         const fwdDot = outX * Math.sin(loser.facingYaw) + outZ * Math.cos(loser.facingYaw);
-        if (wasAirborneOrAttack || farPastEdge) {
+        if (wasAirborneOrAttack) {
           loser.ringoutKind = 'air';
-          // Push decisively past the ring pedestal edge so gravity drops the fighter onto OUTER_GROUND_Y (-0.50m)
-          // — even when a player attacks, throws, or lunges out at y=0!
+          // Preserve exact natural airborne knockback trajectory (ZERO teleport snap, ZERO crushed upward vy!):
+          // Only ensure modest outward horizontal clearance speed (>= 1.85 m/s) so a nearly-vertical edge launch clears the pedestal cleanly.
           const sx = edgeOutX;
           const sz = edgeOutZ;
-          if (sx !== 0 && Math.abs(loser.x) < lim + 0.45) loser.x = sx * (lim + 0.45);
-          if (sz !== 0 && Math.abs(loser.z) < lim + 0.45) loser.z = sz * (lim + 0.45);
-          loser.vx = sx !== 0 ? sx * Math.max(2.6, Math.abs(loser.vx)) : loser.vx * 0.7;
-          loser.vz = sz !== 0 ? sz * Math.max(2.6, Math.abs(loser.vz)) : loser.vz * 0.7;
-          if (loser.y >= -0.02 && loser.vy >= 0) {
-            loser.vy = Math.min(loser.vy, 0.4);
+          if (sx !== 0 && loser.vx * sx < 1.85) {
+            loser.vx = sx * 1.85;
+          }
+          if (sz !== 0 && loser.vz * sz < 1.85) {
+            loser.vz = sz * 1.85;
+          }
+          // If attacking/lunging off at ground level (y ~ 0, vy ~ 0), give a slight natural downward step-off velocity
+          if (loser.y <= 0.04 && Math.abs(loser.vy) < 0.25) {
+            loser.vy = -0.35;
           }
         } else if (isDowned) {
           // Exact V60 0xFED663 / 0xFED680 + 0xFED815..0xFED933 (FD1263/FD1233 + #3ECCCCCD + #3D88888D = 1/15):

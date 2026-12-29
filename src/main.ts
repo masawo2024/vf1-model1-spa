@@ -260,7 +260,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v151 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v152 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -3544,7 +3544,10 @@ class Vf1ViewerApp {
         posClass = 'pos-bottom';
         sizeClass = 'callout-48';
       } else if (displayTitle.endsWith('WINS')) {
-        calloutKind = 'winner';
+        // Exact V60 0xFF93DE..0xFF942F: Arcade 1P loss displays YOU LOSE (#1C1B03) with BGM #08; win displays WINNER (#1C18FF) with BGM #07!
+        const isArcadeDefeatBanner =
+          this.arcadeModeActive && snap.p2.wins >= 2 && snap.p1.wins < snap.p2.wins;
+        calloutKind = isArcadeDefeatBanner ? 'youlose' : 'winner';
         posClass = 'pos-bottom';
         sizeClass = 'callout-56';
       }
@@ -3827,18 +3830,15 @@ class Vf1ViewerApp {
         triggerChip1(206, RATE_REG3_00, 0.98, 0);
         break;
       case 'victory': {
-        // Authentic Per-Fighter ROM Victory Voice (V60 0xFDA6D7 rows 5/3/6, Reg3=0xF5 -> 15750 Hz!)
-        // followed by Announcer "YOU WIN!" (#176, Reg3=0xF6 -> 16500 Hz)!
+        // Exact 1993 VF1 V60 ROM (0xFDA6D7 rows 5/3/6, Reg3=0xF5 -> 15750 Hz):
+        // Fighter's own ROM victory voice ONLY — original VF1 arcade ROM has NO "YOU WIN" announcer voice here!
+        // (Dural is completely silent on victory pose in the original ROM.)
         const fid = (ev.fighterId ?? 'akira').replace(/-2p$/, '');
         const rows = V60_VOICE_ROWS_BY_FIGHTER[fid] ?? V60_VOICE_ROWS_BY_FIGHTER.akira;
         const victoryRow = ev.victoryVariant === 1 ? 3 : ev.victoryVariant === 2 ? 6 : 5;
         const voiceIdx = rows[victoryRow];
         if (voiceIdx !== null && voiceIdx !== undefined) {
           triggerChip1(voiceIdx, RATE_REG3_F5, 0.98, 0);
-          window.setTimeout(() => triggerChip1(176, RATE_REG3_F6, 0.92, 0), 1550);
-        } else {
-          // Dural is silent in VF1 ROM -> play Announcer "YOU WIN!" promptly
-          triggerChip1(176, RATE_REG3_F6, 0.95, 0);
         }
         break;
       }

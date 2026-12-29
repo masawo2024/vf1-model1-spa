@@ -177,6 +177,8 @@ export class Model1Viewer {
   private victoryCamTime = 0;
   private replayBaseYaw = 0;
   private replayOrbitDir = 1;
+  private replayPresetIdx = 0;
+  private replayActivePreset = 0;
   private _camWp1 = new THREE.Vector3();
   private _camWp2 = new THREE.Vector3();
 
@@ -1439,39 +1441,68 @@ export class Model1Viewer {
       hardCut = true;
     } else if (phase === 'replay') {
       this.wasIntroCam = false;
-      // Authentic 1993 Sega Model 1 VF1 Instant Replay Camera:
-      // Hard-cuts to a dramatic reverse/diagonal low-angle close-up sweeping smoothly around the finishing blow / Ring Out!
+      // Authentic 1993 Sega Model 1 VF1 Instant Replay Camera (V60 0xFF19FD..0xFF1ABC & 0xFD16E1..0xFD1710):
+      // Exact 4 ROM camera presets cycled each round (including elevated diagonal & steep high-overhead bird's-eye shots!),
+      // plus V60 0xFF1A5A steep overhead camera (y ~ 3.4m) on Ring-Out finishes!
+      const loser = replayWinnerSlot === 0 ? p2 : replayWinnerSlot === 1 ? p1 : p2;
       if (!this.wasReplay) {
         this.wasReplay = true;
         this.wasVictoryCam = false;
         this.replayOrbitDir = -this.replayOrbitDir;
         const broadcastYaw = Math.atan2(perpX, perpZ);
-        // Cut to the opposite/diagonal hero angle (~135 deg from broadcast camera)
-        this.replayBaseYaw = broadcastYaw + this.replayOrbitDir * 2.35;
+        // Cycle exact V60 0xFD16E1 presets (0=eye-level, 1=elevated diagonal +1.5m, 2=low diagonal, 3=steep high-overhead +2.35m)
+        // On Ring-Out finishes, prefer the steep high-diagonal overhead shot (V60 0xFF1A5A #40600000 = 3.5m)!
+        this.replayActivePreset = loser.state === 'ringout' ? 3 : this.replayPresetIdx % 4;
+        this.replayPresetIdx = (this.replayPresetIdx + 1) % 4;
+        // Pick dramatic diagonal reverse/flank yaw per preset
+        const yawOffsetByPreset = [2.25, 0.88, -2.42, 0.62];
+        const yawOff = yawOffsetByPreset[this.replayActivePreset] ?? 2.25;
+        this.replayBaseYaw = broadcastYaw + this.replayOrbitDir * yawOff;
         hardCut = true;
       }
       const t = Math.max(0, Math.min(1, replayProgress));
-      // Smoothly weight focus toward the defeated/falling fighter as the K.O. or Ring-Out plays out
-      const loser = replayWinnerSlot === 0 ? p2 : replayWinnerSlot === 1 ? p1 : p2;
+      // Smoothly weight focus toward the defeated/falling fighter as the K.O. or Ring-Out plays out (V60 0xFF1917)
       const lx = loser === p1 ? p1x : p2x;
       const lz = loser === p1 ? p1z : p2z;
-      const loserWeight = 0.25 + 0.35 * t;
+      const loserWeight = 0.30 + 0.42 * t;
       const focusX = midX + (lx - midX) * loserWeight;
       const focusZ = midZ + (lz - midZ) * loserWeight;
       const focusY =
         0.92 +
         maxY * 0.32 +
-        (loser.state === 'ringout' ? -0.22 * t : clampedMinY < 0 ? clampedMinY * 0.45 : 0);
+        (loser.state === 'ringout' ? Math.max(-0.5, loser.y) * 0.55 : clampedMinY < 0 ? clampedMinY * 0.45 : 0);
 
-      const angle = this.replayBaseYaw + this.replayOrbitDir * 0.92 * t;
+      // Exact V60 0xFD16E1..0xFD1710 height & distance presets (scaled for exact 32.209° Model 1 FOV):
+      //   0: FD16E1 (+0.10, +0.10, +3.00) -> eye-level close-up
+      //   1: FD16F9 ( 0.00, +1.00, +3.00) -> elevated diagonal high shot (~24° looking down)
+      //   2: FD16ED (-1.30, -0.60, +2.70) -> dramatic low-angle diagonal shot
+      //   3: FD1705 ( 0.00, +2.00, +2.50) / FF1A5A (y=3.50) -> steep high diagonal overhead shot (~38-45° looking down!)
+      const preset = this.replayActivePreset;
+      const orbitSpan = preset === 3 ? 0.55 : preset === 1 ? 0.68 : 0.85;
+      const angle = this.replayBaseYaw + this.replayOrbitDir * orbitSpan * t;
+      const baseDistByPreset = [4.0, 4.2, 3.85, 3.65];
+      const baseRDist = baseDistByPreset[preset] ?? 4.0;
       const rDist = Math.min(
         18.0,
         Math.max(
-          3.8,
-          Math.max(3.45 + dist * 0.9, (dist * 0.5 + 0.8) / Math.max(0.12, tanHalfH))
+          baseRDist,
+          Math.max(baseRDist - 0.35 + dist * 0.85, (dist * 0.5 + 0.8) / Math.max(0.12, tanHalfH))
         )
       );
-      const rHeight = Math.max(0.55, 0.86 + t * 0.52 + maxY * 0.34);
+      let rHeight: number;
+      if (preset === 3) {
+        // High diagonal overhead shot (V60 0xFD1705 offY=+2.0m / 0xFF1A5A y=3.5m)
+        rHeight = (loser.state === 'ringout' ? 3.45 : 3.05) + maxY * 0.40 + t * 0.25;
+      } else if (preset === 1) {
+        // Elevated diagonal high shot (V60 0xFD16F9 offY=+1.0m -> y ~ 2.25m)
+        rHeight = 2.15 + maxY * 0.38 + t * 0.35;
+      } else if (preset === 2) {
+        // Low-angle diagonal shot (V60 0xFD16ED offY=-0.60m -> y ~ 0.60m rising slightly)
+        rHeight = Math.max(0.55, 0.65 + t * 0.45 + maxY * 0.30);
+      } else {
+        // Eye-level close-up (V60 0xFD16E1 offY=+0.10m -> y ~ 1.25m)
+        rHeight = 1.22 + t * 0.25 + maxY * 0.32;
+      }
 
       this.camDesiredLook.set(focusX, focusY, focusZ);
       this.camDesiredPos.set(
