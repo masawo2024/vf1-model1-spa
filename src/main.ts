@@ -87,9 +87,18 @@ type VPadLayout = Record<BuiltinVPadWidgetId, VPadWidgetGeom>;
 interface CustomVPadButtonDef {
   id: string;
   combo: VpadMacroCombo;
+  /** Optional facing-aware lever+button command macro (e.g. `→→+P`, `←→→+P+K`, `P, P, ←+K`) */
+  macroExpr?: string;
+  /** Optional short display label on the virtual button (e.g. `鉄山靠`, `サマー`, `ネック`, `P+G`) */
+  shortLabel?: string;
   color: CustomVPadColorKey;
   portrait: VPadWidgetGeom;
   landscape: VPadWidgetGeom;
+}
+
+interface InputHudPos {
+  x: number; // % from left (2..95)
+  y: number; // % from bottom (2..92)
 }
 
 interface ArcadeClearRecord {
@@ -123,6 +132,24 @@ type ArcadeCpuLevel = 'very_easy' | 'easy' | 'normal' | 'hard' | 'very_hard';
 const FULLSCREEN_ASPECT_STORAGE_KEY = 'vf1_fullscreen_aspect_v1';
 const TOUCH_PAD_STORAGE_KEY = 'vf1_show_touch_pad_v1';
 const MOVE_HUD_STORAGE_KEY = 'vf1_show_move_input_hud_v1';
+const TOP_MOVE_HUD_STORAGE_KEY = 'vf1_show_top_move_hud_v1';
+const BOTTOM_INPUT_HUD_STORAGE_KEY = 'vf1_show_bottom_input_hud_v1';
+const INPUT_HUD_POS_STORAGE_KEY = 'vf1_input_hud_pos_v1';
+
+function suggestShortMoveLabel(moveName: string, cmd: string): string {
+  const cleanName = (moveName || '')
+    .replace(/\([^)]*\)/g, '')
+    .replace(/（[^）]*）/g, '')
+    .trim();
+  // Prefer compact Japanese title before English slash/space
+  const jpPart = cleanName.split(/[\/\s・]+/)[0]?.trim() ?? '';
+  if (jpPart && jpPart.length >= 2 && /[^\x00-\x7F]/.test(jpPart)) {
+    return jpPart.length <= 4 ? jpPart : jpPart.slice(0, 4);
+  }
+  if (cleanName && cleanName.length <= 5) return cleanName;
+  const compactCmd = (cmd || '').replace(/\s+/g, '').replace(/\([^)]*\)/g, '');
+  return compactCmd.slice(0, 5) || 'CMD';
+}
 
 const CUSTOM_VPAD_COMBO_LABELS: Record<VpadMacroCombo, string> = {
   pg: 'P+G',
@@ -282,11 +309,17 @@ class Vf1ViewerApp {
   private endingActive = false;
   private endingReplayIdx = 0;
   private endingTotalTicks = 0;
+  private endingInFinale = false;
+  private endingFinaleTicks = 0;
   private endingClearTimeMs = 0;
   private customVpadButtons: CustomVPadButtonDef[] = [];
   private fullScreenAspect = false;
-  private showMoveAndInputHud = true;
+  private showTopMoveHud = true;
   private showInputMonitor = true;
+  private inputHudPos: { portrait: InputHudPos | null; landscape: InputHudPos | null } = {
+    portrait: null,
+    landscape: null,
+  };
   private lastInputHudKey = '';
   private wasAutoTesting = false;
 
@@ -377,7 +410,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v161 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v162 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -511,7 +544,8 @@ class Vf1ViewerApp {
                 <label class="toggle"><input id="chk-play-bgm" type="checkbox" checked /> ROM BGM</label>
                 <label class="toggle"><input id="chk-touch-pad" type="checkbox" /> 仮想パッド表示</label>
                 <label class="toggle"><input id="chk-play-30fps" type="checkbox" /> 30 FPS VF1</label>
-                <label class="toggle" style="grid-column: span 2;"><input id="chk-play-move-hud" type="checkbox" checked /> 技名・操作表示 (プレイ中HUD)</label>
+                <label class="toggle" style="grid-column: span 2;"><input id="chk-play-top-move-hud" type="checkbox" checked /> 画面上部の技名表示 (体力ゲージ下)</label>
+                <label class="toggle" style="grid-column: span 2;"><input id="chk-play-bottom-input-hud" type="checkbox" checked /> 画面下部の操作・技名表示 (長押しで移動可)</label>
                 <label class="toggle" style="grid-column: span 2;"><input id="chk-fullscreen-aspect" type="checkbox" /> 全画面比率表示 (OFF時は縦長画面で4:3上部表示)</label>
                 <label class="toggle" style="grid-column: span 2;"><input id="chk-spectate-mode" type="checkbox" /> 観戦モード (ランダムCPU連続バトル)</label>
               </div>
@@ -577,18 +611,34 @@ class Vf1ViewerApp {
                 </div>
               </div>
               <div class="vpad-custom-adder">
-                <div class="vpad-ca-title">カスタムボタン追加（P+G / P+K+G 等）</div>
+                <div class="vpad-ca-title">カスタムボタン追加（技リスト / 任意コマンド / 同時押し）</div>
+                <label class="vpad-ca-field">
+                  <span>技リスト・同時押しから選択</span>
+                  <select id="vpad-add-move-preset" class="vpad-ca-sel"></select>
+                </label>
                 <div class="vpad-ca-row">
-                  <select id="vpad-add-combo" class="vpad-ca-sel">
-                    <option value="pg">P+G (投げ)</option>
-                    <option value="pk">P+K</option>
-                    <option value="kg">K+G</option>
-                    <option value="pkg">P+K+G</option>
-                    <option value="g">G</option>
-                    <option value="p">P</option>
-                    <option value="k">K</option>
-                  </select>
-                  <select id="vpad-add-color" class="vpad-ca-sel">
+                  <input id="vpad-add-cmd" type="text" class="vpad-ca-input" placeholder="コマンド (例: →→+P / ←→→+P+K / P,P,←+K)" value="P+G" />
+                  <button type="button" id="btn-vpad-cmd-bs" class="btn secondary btn-sm" title="1文字削除">⌫</button>
+                </div>
+                <div id="vpad-token-pad" class="vpad-token-pad">
+                  <button type="button" class="vtp-btn" data-vtp="←">←</button>
+                  <button type="button" class="vtp-btn" data-vtp="→">→</button>
+                  <button type="button" class="vtp-btn" data-vtp="↑">↑</button>
+                  <button type="button" class="vtp-btn" data-vtp="↓">↓</button>
+                  <button type="button" class="vtp-btn" data-vtp="↘">↘</button>
+                  <button type="button" class="vtp-btn" data-vtp="↙">↙</button>
+                  <button type="button" class="vtp-btn" data-vtp="↖">↖</button>
+                  <button type="button" class="vtp-btn" data-vtp="↗">↗</button>
+                  <button type="button" class="vtp-btn vtp-act" data-vtp="G">G</button>
+                  <button type="button" class="vtp-btn vtp-act" data-vtp="P">P</button>
+                  <button type="button" class="vtp-btn vtp-act" data-vtp="K">K</button>
+                  <button type="button" class="vtp-btn" data-vtp="+">+</button>
+                  <button type="button" class="vtp-btn" data-vtp=",">,</button>
+                  <button type="button" class="vtp-btn vtp-clr" data-vtp="CLR">C</button>
+                </div>
+                <div class="vpad-ca-row">
+                  <input id="vpad-add-label" type="text" class="vpad-ca-input" maxlength="6" placeholder="省略名 (例: 鉄山靠)" value="P+G" />
+                  <select id="vpad-add-color" class="vpad-ca-sel" style="flex:0 0 112px;">
                     <option value="cyan">シアン (Cyan)</option>
                     <option value="violet">パープル (Violet)</option>
                     <option value="magenta">マゼンタ (Magenta)</option>
@@ -995,10 +1045,10 @@ class Vf1ViewerApp {
                 <div id="hud-banner-title" class="vf-banner-title" style="display:none;">ROUND 1</div>
                 <div id="hud-banner-sub" class="vf-banner-sub" style="display:none;"></div>
               </div>
-              <!-- Authentic 1993 VF1 Arcade Mode Bottom Footer (Bottom-Left: Stage/Round, Bottom-Right: Clear Time) -->
+              <!-- Authentic 1993 VF1 Arcade Mode Bottom Footer (Exact V60 ROM Bitmap Fonts: Bottom-Left STAGE N / BONUS STAGE, Bottom-Right Clear Time!) -->
               <div id="hud-arcade-footer" class="vf-arcade-footer">
-                <span id="hud-arcade-round" class="vf-arc-round">STAGE 1  ROUND 1</span>
-                <span id="hud-arcade-time" class="vf-arc-time">00'00"00</span>
+                <canvas id="hud-arcade-stage-canvas" class="rom-font-canvas rom-font-arc-stage"></canvas>
+                <canvas id="hud-arcade-time-canvas" class="rom-font-canvas rom-font-arc-time"></canvas>
               </div>
               <!-- 1993 VF1 Opening Attract Demo & Runtime ROM Title Logo / Ranking / ROM Logos Overlay -->
               <div id="attract-overlay" class="attract-overlay">
@@ -1008,7 +1058,7 @@ class Vf1ViewerApp {
                 </div>
                 <div id="attract-full-logo" class="attract-full-logo">
                   <img id="attract-rom-logo-img" class="attract-rom-logo-img" alt="Virtua Fighter 1993 ROM Title Logo" />
-                  <canvas id="title-sega3d-canvas" class="title-sega3d-canvas" width="180" height="104"></canvas>
+                  <canvas id="title-sega3d-canvas" class="title-sega3d-canvas" width="280" height="156"></canvas>
                 </div>
                 <div id="attract-ranking-overlay" class="attract-ranking-overlay">
                   <div class="ranking-card">
@@ -1031,15 +1081,21 @@ class Vf1ViewerApp {
                   <canvas id="attract-press-start-canvas" class="rom-font-canvas rom-font-press-start"></canvas>
                 </div>
               </div>
-              <!-- 1993 VF1 Arcade Clear Ending Overlay (Per-Stage Replays + 1993 SEGA AM2 Staff Roll) -->
+              <!-- 1993 VF1 Arcade Clear Ending Overlay (Per-Stage Replays + 1993 SEGA AM2 Staff Roll + Congratulations Finale) -->
               <div id="ending-overlay" class="ending-overlay">
                 <div class="ending-top">
                   <div class="ending-congrats">CONGRATULATIONS!</div>
                   <div id="ending-summary" class="ending-summary">ALL CLEAR · TIME 00'00"00</div>
                   <div id="ending-stage-tag" class="ending-stage-tag">STAGE 1 REPLAY</div>
                 </div>
-                <div class="ending-credits-mask">
+                <div id="ending-credits-mask" class="ending-credits-mask">
                   <div id="ending-credits-track" class="ending-credits-track"></div>
+                </div>
+                <div id="ending-finale-box" class="ending-finale-box">
+                  <div class="ef-congrats">CONGRATULATIONS!!</div>
+                  <div id="ef-fighter-line" class="ef-fighter-line">AKIRA — CHAMPION</div>
+                  <div id="ef-time-line" class="ef-time-line">CLEAR TIME 00'00"00</div>
+                  <div class="ef-thanks">THANK YOU FOR PLAYING VIRTUA FIGHTER</div>
                 </div>
                 <div class="ending-skip-hint">PRESS START / TAP TO CONTINUE</div>
               </div>
@@ -1243,18 +1299,26 @@ class Vf1ViewerApp {
     this.bindCustomVPadEditor();
     this.renderGamepadMapEditor();
 
-    // Load Move Name & Button/Input HUD visibility preference
+    // Load split Top Move HUD & Bottom Input/Move HUD visibility preferences + saved Bottom HUD position
     try {
-      const savedMoveHud = window.localStorage.getItem(MOVE_HUD_STORAGE_KEY);
-      this.showMoveAndInputHud = savedMoveHud === null ? true : savedMoveHud === '1';
+      const legacy = window.localStorage.getItem(MOVE_HUD_STORAGE_KEY);
+      const savedTop = window.localStorage.getItem(TOP_MOVE_HUD_STORAGE_KEY);
+      const savedBot = window.localStorage.getItem(BOTTOM_INPUT_HUD_STORAGE_KEY);
+      this.showTopMoveHud = savedTop !== null ? savedTop === '1' : legacy === null ? true : legacy === '1';
+      this.showInputMonitor = savedBot !== null ? savedBot === '1' : legacy === null ? true : legacy === '1';
     } catch {
-      this.showMoveAndInputHud = true;
+      this.showTopMoveHud = true;
+      this.showInputMonitor = true;
     }
-    this.showInputMonitor = this.showMoveAndInputHud;
-    this.el<HTMLInputElement>('chk-play-move-hud').checked = this.showMoveAndInputHud;
+    this.el<HTMLInputElement>('chk-play-top-move-hud').checked = this.showTopMoveHud;
+    this.el<HTMLInputElement>('chk-play-bottom-input-hud').checked = this.showInputMonitor;
     this.el<HTMLInputElement>('chk-input-hud').checked = this.showInputMonitor;
-    this.el('viewport-wrap').classList.toggle('hide-move-hud', !this.showMoveAndInputHud);
+    this.el('viewport-wrap').classList.toggle('hide-top-move-hud', !this.showTopMoveHud);
     this.el('input-monitor-hud').classList.toggle('hidden', !this.showInputMonitor);
+    this.loadInputHudPos();
+    this.applyInputHudPos();
+    this.bindInputHudLongPressDrag();
+    this.populateCustomMovePresetOptions();
 
     // Populate palette dropdown
     const palSel = this.el<HTMLSelectElement>('palette-select');
@@ -1551,7 +1615,7 @@ class Vf1ViewerApp {
     // Virtual pad P/K/G buttons work cleanly to start from Opening Demo or confirm on Character Select (when NOT in layout edit mode!)
     this.el('virtual-pad').addEventListener('pointerdown', (e) => {
       if (this.vpadEditMode) return;
-      const btn = (e.target as HTMLElement)?.closest('[data-vbtn], [data-vbtn-combo]');
+      const btn = (e.target as HTMLElement)?.closest('[data-vbtn], [data-vbtn-combo], [data-vbtn-macro]');
       if (!btn) return;
       if (this.waitingInitialTap) {
         this.beginOpeningDemoAfterInitialTap();
@@ -1904,18 +1968,30 @@ class Vf1ViewerApp {
       }
       this.updatePlayBottomHint();
     });
-    this.el<HTMLInputElement>('chk-play-move-hud').addEventListener('change', (e) => {
-      this.showMoveAndInputHud = (e.target as HTMLInputElement).checked;
-      this.showInputMonitor = this.showMoveAndInputHud;
+    this.el<HTMLInputElement>('chk-play-top-move-hud').addEventListener('change', (e) => {
+      this.showTopMoveHud = (e.target as HTMLInputElement).checked;
       try {
-        window.localStorage.setItem(MOVE_HUD_STORAGE_KEY, this.showMoveAndInputHud ? '1' : '0');
+        window.localStorage.setItem(TOP_MOVE_HUD_STORAGE_KEY, this.showTopMoveHud ? '1' : '0');
       } catch {
         // ignore
       }
-      this.el<HTMLInputElement>('chk-input-hud').checked = this.showInputMonitor;
-      this.el('viewport-wrap').classList.toggle('hide-move-hud', !this.showMoveAndInputHud);
-      this.el('input-monitor-hud').classList.toggle('hidden', !this.showInputMonitor);
+      this.el('viewport-wrap').classList.toggle('hide-top-move-hud', !this.showTopMoveHud);
+      this.lastHudKey = '';
+    });
+    const setBottomInputHudVisible = (vis: boolean) => {
+      this.showInputMonitor = vis;
+      try {
+        window.localStorage.setItem(BOTTOM_INPUT_HUD_STORAGE_KEY, vis ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      this.el<HTMLInputElement>('chk-play-bottom-input-hud').checked = vis;
+      this.el<HTMLInputElement>('chk-input-hud').checked = vis;
+      this.el('input-monitor-hud').classList.toggle('hidden', !vis);
       this.updatePlayBottomHint();
+    };
+    this.el<HTMLInputElement>('chk-play-bottom-input-hud').addEventListener('change', (e) => {
+      setBottomInputHudVisible((e.target as HTMLInputElement).checked);
     });
     this.el<HTMLInputElement>('chk-play-30fps').addEventListener('change', (e) => {
       const cap = (e.target as HTMLInputElement).checked ? 30 : 0;
@@ -2001,8 +2077,15 @@ class Vf1ViewerApp {
       this.renderMoveTesterList();
     };
     this.el<HTMLInputElement>('chk-input-hud').addEventListener('change', (e) => {
-      this.showInputMonitor = (e.target as HTMLInputElement).checked;
-      this.el('input-monitor-hud').classList.toggle('hidden', !this.showInputMonitor);
+      const vis = (e.target as HTMLInputElement).checked;
+      this.showInputMonitor = vis;
+      this.el<HTMLInputElement>('chk-play-bottom-input-hud').checked = vis;
+      try {
+        window.localStorage.setItem(BOTTOM_INPUT_HUD_STORAGE_KEY, vis ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      this.el('input-monitor-hud').classList.toggle('hidden', !vis);
     });
     this.el('btn-mt-run-all').addEventListener('click', () => {
       if (!this.isPlayMode) return;
@@ -2090,7 +2173,7 @@ class Vf1ViewerApp {
         }
       }
 
-      // === 1993 VF1 ARCADE MODE CLEAR ENDING (PER-STAGE REPLAYS + STAFF ROLL) ===
+      // === 1993 VF1 ARCADE MODE CLEAR ENDING (PER-STAGE REPLAYS + STAFF ROLL + CONGRATULATIONS FINALE) ===
       if (this.endingActive) {
         if (this.isPaused) {
           return this.combat.getRenderFrame();
@@ -2104,10 +2187,37 @@ class Vf1ViewerApp {
           this.finishArcadeEnding();
           return null;
         }
+
+        // Phase 2: Celebratory CONGRATULATIONS! Afterglow Finale — linger cleanly while player's fighter holds
+        // victory pose and BGM #19 finishes + 8 full seconds (480f) of calm afterglow!
+        if (this.endingInFinale) {
+          this.endingFinaleTicks++;
+          this.combat.p1.state = 'victory';
+          this.combat.p1.stateFrame++;
+          // Wait until BGM #19 finishes naturally PLUS 8 full seconds (480f) of afterglow!
+          if (!this.bgm.isPlaying() && this.endingFinaleTicks >= 480) {
+            this.finishArcadeEnding();
+            return null;
+          }
+          // Safety ceiling (~14s in finale if BGM disabled/muted)
+          if (!this.playBgmEnabled && this.endingFinaleTicks >= 480) {
+            this.finishArcadeEnding();
+            return null;
+          }
+          return {
+            p1: this.combat.p1,
+            p2: this.combat.p2,
+            phase: 'round_end',
+            cameraShake: 0,
+            hideP2: true,
+            customCamera: null,
+          };
+        }
+
+        // Phase 1: Per-Stage Replays + Smooth Scrolling 1993 SEGA AM2 Staff Roll
         const track = document.getElementById('ending-credits-track');
         if (track) {
-          // Smoothly scroll 1993 SEGA AM2 Staff Roll at 26px/sec
-          const scrollPx = Math.max(0, (this.endingTotalTicks / 60) * 26);
+          const scrollPx = Math.max(0, (this.endingTotalTicks / 60) * 24);
           track.style.transform = `translate3d(0, ${-scrollPx.toFixed(1)}px, 0)`;
         }
         const clipDone = this.combat.stepEndingReplay();
@@ -2119,11 +2229,10 @@ class Vf1ViewerApp {
           if (this.endingReplayIdx < this.arcadeStageReplays.length) {
             this.loadEndingReplayStage(this.endingReplayIdx);
           } else if (this.endingTotalTicks >= 1650 || this.arcadeStageReplays.length === 0) {
-            // All stage replays & credits finished (~27.5s+) -> transition cleanly to Attract Ranking!
-            this.finishArcadeEnding();
+            // Enter smooth CONGRATULATIONS! Finale instead of cutting abruptly!
+            this.enterEndingCongratulationsFinale();
             return null;
           } else {
-            // Loop stage replays cleanly until the Staff Roll completes
             this.endingReplayIdx = 0;
             this.loadEndingReplayStage(0);
           }
@@ -2996,12 +3105,13 @@ class Vf1ViewerApp {
       );
     }
 
-    // Update dynamic character-specific command list in Play tab
+    // Update dynamic character-specific command list in Play tab + Custom VPad Move Picker
     this.el('cmd-list-title').textContent = `${this.shortFighterName(p1Def.name)} — Command List`;
     const cmdRows = getFighterCommandList(p1Def.id);
     this.el('play-cmd-list').innerHTML = cmdRows
       .map(([k, v]) => `<span class="ck">${k}</span><span class="cv">${v}</span>`)
       .join('');
+    this.populateCustomMovePresetOptions();
     if (this.moveTester.fighterId !== p1Def.id || this.moveTester.cases.length === 0) {
       this.moveTester.setFighter(p1Def.id);
     } else {
@@ -3084,12 +3194,13 @@ class Vf1ViewerApp {
     wrap.classList.toggle('landscape-169', useLandscape169);
     layout.classList.toggle('landscape-169', useLandscape169);
 
-    // Automatically swap between saved Portrait and Landscape virtual pad layouts on orientation change!
+    // Automatically swap between saved Portrait and Landscape virtual pad & input HUD layouts on orientation change!
     const nextOrient = this.detectVPadOrientation();
     if (nextOrient !== this.vpadOrientation) {
       this.vpadOrientation = nextOrient;
       this.vpadLayout = this.loadVPadLayout(nextOrient);
       this.applyVPadLayout();
+      this.applyInputHudPos();
     }
 
     // Re-sync vertical stage position offset between portrait 4:3, landscape 4:3, and full-screen modes
@@ -3477,6 +3588,8 @@ class Vf1ViewerApp {
   private startArcadeEnding(): void {
     if (!this.romSet || !this.catalog) return;
     this.endingActive = true;
+    this.endingInFinale = false;
+    this.endingFinaleTicks = 0;
     this.endingReplayIdx = 0;
     this.endingTotalTicks = 0;
     this.endingClearTimeMs = this.getArcadeElapsedMs();
@@ -3485,6 +3598,8 @@ class Vf1ViewerApp {
     this.matchEndWasVisible = false;
     this.el('hud-arcade-footer').classList.remove('visible');
     this.el('viewport-wrap').classList.add('ending-mode');
+    this.el('ending-finale-box').classList.remove('visible');
+    this.el('ending-credits-mask').style.display = '';
 
     const summaryEl = this.el('ending-summary');
     const fighterName = this.shortFighterName(this.p1FighterId);
@@ -3502,20 +3617,58 @@ class Vf1ViewerApp {
 
     this.el('ending-overlay').classList.add('visible');
 
-    // Start authentic ROM Ending BGM (#19 Advertize / Ending)
+    // Start authentic ROM Ending BGM (#19 Advertize / Ending, plays full 32.98s cleanly without premature cutoff!)
     if (this.playBgmEnabled && !this.audioUserMuted) {
       const ctx = this.audio.getContext();
       if (ctx && ctx.state === 'running') {
         const endTrack = this.bgm.tracks.find((t) => t.slotId === 19) ?? this.bgm.tracks[0];
-        if (endTrack) this.bgm.playTrack(endTrack.slotId, ctx, true);
+        if (endTrack) this.bgm.playTrack(endTrack.slotId, ctx, false);
       }
     }
 
     if (this.arcadeStageReplays.length > 0) {
       this.loadEndingReplayStage(0);
     } else {
-      this.el('ending-stage-tag').textContent = 'SEGA AM2 STAFF ROLL';
+      this.enterEndingCongratulationsFinale();
     }
+  }
+
+  private enterEndingCongratulationsFinale(): void {
+    if (!this.romSet || !this.catalog) return;
+    this.endingInFinale = true;
+    this.endingFinaleTicks = 0;
+    this.el('ending-credits-mask').style.display = 'none';
+    this.el('ending-stage-tag').textContent = 'CHAMPION — ALL STAGE CLEAR';
+    const fighterName = this.shortFighterName(this.p1FighterId);
+    this.el('ef-fighter-line').textContent = `${fighterName} — WORLD CHAMPION`;
+    this.el('ef-time-line').textContent = `CLEAR TIME  ${formatClearTime(this.endingClearTimeMs)}`;
+    this.el('ending-finale-box').classList.add('visible');
+
+    // Show champion fighter in celebratory victory pose on Dawn stage during afterglow!
+    const p1Def = VF1_FIGHTER_BLOCKS.find((f) => f.id === this.p1FighterId) ?? VF1_FIGHTER_BLOCKS[0];
+    const ringSpec = STAGE_RINGS.find((r) => r.id === 'akira') ?? STAGE_RINGS[0];
+    this.viewer.displayFighterArena(
+      this.romSet,
+      this.catalog,
+      p1Def,
+      this.getPalette(p1Def.defaultPaletteId),
+      null,
+      this.getPalette(p1Def.defaultPaletteId),
+      ringSpec.ringIds,
+      this.getPalette('vf1-arcade'),
+      false,
+      ringSpec.id
+    );
+    this.viewer.setPlayMode(true);
+    this.viewer.setStageRingScale(ringSizeToVisualScale(this.ringSizeMode));
+    this.combat.p1.fighterId = p1Def.id;
+    this.combat.p1.x = 0;
+    this.combat.p1.y = 0;
+    this.combat.p1.z = 0;
+    this.combat.p1.facingYaw = 0;
+    this.combat.p1.state = 'victory';
+    this.combat.p1.stateFrame = 0;
+    this.combat.p1.victoryVariant = 0;
   }
 
   private loadEndingReplayStage(idx: number): void {
@@ -3550,8 +3703,11 @@ class Vf1ViewerApp {
 
   private finishArcadeEnding(): void {
     this.endingActive = false;
+    this.endingInFinale = false;
+    this.endingFinaleTicks = 0;
     this.arcadeModeActive = false;
     this.el('ending-overlay').classList.remove('visible');
+    this.el('ending-finale-box').classList.remove('visible');
     this.el('viewport-wrap').classList.remove('ending-mode');
     this.startAttractDemo(false);
   }
@@ -3757,8 +3913,8 @@ class Vf1ViewerApp {
   private updatePlayBottomHint(): void {
     const bar = this.el('hud-bottom');
     const wrap = this.el('viewport-wrap');
-    // Hide bottom hint bar when physical controller is connected, when virtual pad is active, or when Move HUD is OFF!
-    if (!this.showMoveAndInputHud || this.connectedGamepadCount > 0 || this.showTouchPad) {
+    // Hide bottom hint bar when physical controller is connected, when virtual pad is active, or when Bottom HUD is OFF!
+    if (!this.showInputMonitor || this.connectedGamepadCount > 0 || this.showTouchPad) {
       bar.style.display = 'none';
       wrap.classList.add('no-bottom-hint');
       return;
@@ -4046,7 +4202,9 @@ class Vf1ViewerApp {
       !this.attractDemo.active &&
       !this.charSelectActive;
 
-    // Fast-path Arcade Bottom Footer (Bottom-Left: STAGE/ROUND, Bottom-Right: Elapsed Clear Time MM'SS"CC)
+    // Fast-path Authentic 1993 VF1 ROM Arcade Bottom Footer (V60 0xFE1F7F..0xFE1FD7 & 0xFF43A7):
+    // Bottom-Left: ROM Bitmap `STAGE <N>` (0x1C15A3 + 0x1C0307) / `BONUS STAGE` (NO "ROUND" text!)
+    // Bottom-Right: ROM Bitmap Elapsed Clear Time `MM'SS"CC`
     const showArcFooter =
       this.arcadeModeActive &&
       !this.endingActive &&
@@ -4054,15 +4212,24 @@ class Vf1ViewerApp {
       !this.charSelectActive;
     const arcFooterEl = this.el('hud-arcade-footer');
     const arcTimeStr = showArcFooter ? formatClearTime(this.getArcadeElapsedMs()) : '';
-    const arcStageLbl = this.arcadeStageIdx >= 8 ? 'BONUS' : `STAGE ${this.arcadeStageIdx + 1}`;
-    const arcRoundStr = showArcFooter ? `${arcStageLbl}  ROUND ${snap.roundNumber}` : '';
-    const arcFooterKey = showArcFooter ? `${arcRoundStr}|${arcTimeStr}` : 'OFF';
+    const arcStageNum = this.arcadeStageIdx + 1;
+    const arcFooterKey = showArcFooter ? `${arcStageNum}|${arcTimeStr}` : 'OFF';
     if (arcFooterKey !== this.lastArcadeFooterKey) {
+      const prevStage = this.lastArcadeFooterKey.split('|')[0];
       this.lastArcadeFooterKey = arcFooterKey;
       arcFooterEl.classList.toggle('visible', showArcFooter);
-      if (showArcFooter) {
-        this.el('hud-arcade-round').textContent = arcRoundStr;
-        this.el('hud-arcade-time').textContent = arcTimeStr;
+      if (showArcFooter && this.romFont) {
+        if (prevStage !== String(arcStageNum)) {
+          this.romFont.drawArcadeStageBadgeToCanvas(
+            this.el<HTMLCanvasElement>('hud-arcade-stage-canvas'),
+            arcStageNum
+          );
+        }
+        this.romFont.drawToCanvas(
+          this.el<HTMLCanvasElement>('hud-arcade-time-canvas'),
+          [arcTimeStr],
+          'yellow'
+        );
       }
     }
     if (showEndChoices !== this.matchEndWasVisible) {
@@ -4117,7 +4284,7 @@ class Vf1ViewerApp {
       snap.p2.lastMove,
       snap.phase,
       snap.isReplay ? 1 : 0,
-      this.showMoveAndInputHud ? 1 : 0,
+      this.showTopMoveHud ? 1 : 0,
       this.arcadeModeActive ? 1 : 0,
       this.arcadeStageIdx,
       this.spectateMode ? 1 : 0,
@@ -4150,10 +4317,10 @@ class Vf1ViewerApp {
 
     this.el('hud-replay-badge').classList.toggle('visible', snap.isReplay);
 
-    this.el('hud-p1-move').textContent = this.showMoveAndInputHud ? snap.p1.lastMove : '';
-    this.el('hud-p2-move').textContent = this.showMoveAndInputHud ? snap.p2.lastMove : '';
-    this.el('hud-p1-callout').textContent = this.showMoveAndInputHud ? snap.calloutP1 : '';
-    this.el('hud-p2-callout').textContent = this.showMoveAndInputHud ? snap.calloutP2 : '';
+    this.el('hud-p1-move').textContent = this.showTopMoveHud ? snap.p1.lastMove : '';
+    this.el('hud-p2-move').textContent = this.showTopMoveHud ? snap.p2.lastMove : '';
+    this.el('hud-p1-callout').textContent = this.showTopMoveHud ? snap.calloutP1 : '';
+    this.el('hud-p2-callout').textContent = this.showTopMoveHud ? snap.calloutP2 : '';
 
     const banner = this.el('hud-banner');
     const fallbackTitle = isArcadeGameOver
@@ -4442,15 +4609,17 @@ class Vf1ViewerApp {
         }
         break;
       case 'ko':
-        // Strike KO plays heavy impact (#30) + Announcer "K.O.!" (#165) (ONLY on live KO, NEVER during Instant Replay!);
-        // Throw KO already played throwSlam -> play ONLY Announcer "K.O.!" (#165) on live KO!
+        // Strike KO plays heavy impact (#30); Throw KO already played throwSlam.
+        // Exact V60 0xFE2499..0xFE24DF: Perfect HP plays ONLY Announcer "EXCELLENT!" (#181, Reg3=0xF6) —
+        // NEVER plays "K.O.!" (#165) on an Excellent finish!
         if (!ev.fromThrow) {
           triggerChip1(30, RATE_REG3_00, 1.0, 0);
         }
         if (!ev.suppressAnnouncer) {
-          triggerChip1(165, RATE_REG3_00, 0.96, 0);
           if (ev.isExcellent) {
-            window.setTimeout(() => triggerChip1(181, RATE_REG3_F6, 0.95, 0), 750);
+            triggerChip1(181, RATE_REG3_F6, 0.96, 0);
+          } else {
+            triggerChip1(165, RATE_REG3_00, 0.96, 0);
           }
         }
         break;
@@ -4873,11 +5042,13 @@ class Vf1ViewerApp {
       const clamp = (v: unknown, lo: number, hi: number, fb: number) =>
         typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : fb;
       return parsed
-        .filter((b) => b && typeof b.id === 'string' && validCombos.has(b.combo))
+        .filter((b) => b && typeof b.id === 'string' && (validCombos.has(b.combo) || typeof b.macroExpr === 'string'))
         .slice(0, 8)
         .map((b, i) => ({
           id: b.id,
-          combo: b.combo,
+          combo: validCombos.has(b.combo) ? b.combo : 'pg',
+          macroExpr: typeof b.macroExpr === 'string' && b.macroExpr.trim() ? b.macroExpr.trim() : undefined,
+          shortLabel: typeof b.shortLabel === 'string' && b.shortLabel.trim() ? b.shortLabel.trim().slice(0, 6) : undefined,
           color: validColors.has(b.color) ? b.color : CUSTOM_VPAD_COLORS[i % CUSTOM_VPAD_COLORS.length].key,
           portrait: {
             x: clamp(b.portrait?.x, VPAD_X_MIN, VPAD_X_MAX, 76),
@@ -4903,21 +5074,32 @@ class Vf1ViewerApp {
     }
   }
 
+  private getCustomBtnDisplayLabel(b: CustomVPadButtonDef): string {
+    if (b.shortLabel && b.shortLabel.trim()) return b.shortLabel.trim().slice(0, 6);
+    if (b.macroExpr && b.macroExpr.trim()) return b.macroExpr.trim().slice(0, 5);
+    return CUSTOM_VPAD_COMBO_LABELS[b.combo] ?? 'P+G';
+  }
+
   private renderCustomVPadDom(): void {
     const vpadRoot = this.el('virtual-pad');
     vpadRoot.querySelectorAll('.custom-vpad-widget').forEach((el) => el.remove());
 
+    const escAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     for (const btnDef of this.customVpadButtons) {
-      const label = CUSTOM_VPAD_COMBO_LABELS[btnDef.combo] ?? 'P+G';
+      const label = this.getCustomBtnDisplayLabel(btnDef);
       const wrap = document.createElement('div');
       wrap.id = `vpad-custom-${btnDef.id}`;
       wrap.className = 'vpad-widget vpad-btn-widget custom-vpad-widget';
       wrap.dataset.vpadWidget = btnDef.id;
       wrap.dataset.vpadBtnZone = btnDef.id;
+      const dataAttr = btnDef.macroExpr
+        ? `data-vbtn-macro="${escAttr(btnDef.macroExpr)}"`
+        : `data-vbtn-combo="${btnDef.combo}"`;
+      const sizeCls = label.length >= 4 ? ' txt-xs' : label.length >= 3 ? ' txt-sm' : '';
       wrap.innerHTML = `
-        <div class="vpad-edit-tag">${label}</div>
+        <div class="vpad-edit-tag">${escAttr(label)}</div>
         <div class="vpad-resize-handle" data-vpad-resize="${btnDef.id}" title="スワイプでサイズ変更">⤢</div>
-        <button type="button" class="vbtn round custom-vbtn cv-${btnDef.color}${label.length >= 5 ? ' txt-xs' : label.length >= 3 ? ' txt-sm' : ''}" data-vbtn-combo="${btnDef.combo}">${label}</button>
+        <button type="button" class="vbtn round custom-vbtn cv-${btnDef.color}${sizeCls}" ${dataAttr}>${escAttr(label)}</button>
       `;
       vpadRoot.appendChild(wrap);
     }
@@ -4932,14 +5114,14 @@ class Vf1ViewerApp {
         { id: 'k', label: 'K' },
         ...this.customVpadButtons.map((b) => ({
           id: b.id,
-          label: CUSTOM_VPAD_COMBO_LABELS[b.combo] ?? 'P+G',
+          label: this.getCustomBtnDisplayLabel(b),
         })),
         { id: 'editBtn', label: '⚙配置' },
       ];
       box.innerHTML = items
         .map(
           (it) =>
-            `<button type="button" class="btn btn-sm ${it.id === this.vpadEditTarget ? 'active-pose' : 'secondary'}" data-vpad-select="${it.id}">${it.label}</button>`
+            `<button type="button" class="btn btn-sm ${it.id === this.vpadEditTarget ? 'active-pose' : 'secondary'}" data-vpad-select="${it.id}">${escAttr(it.label)}</button>`
         )
         .join('');
     };
@@ -4949,7 +5131,7 @@ class Vf1ViewerApp {
     const listEl = document.getElementById('vpad-custom-list');
     if (listEl) {
       if (this.customVpadButtons.length === 0) {
-        listEl.innerHTML = '<div class="vpad-custom-empty">追加ボタンなし（上でコンボと色を選んで追加）</div>';
+        listEl.innerHTML = '<div class="vpad-custom-empty">追加ボタンなし（上で技リスト選択またはコマンド入力して追加）</div>';
       } else {
         listEl.innerHTML = '';
         for (const b of this.customVpadButtons) {
@@ -4959,24 +5141,35 @@ class Vf1ViewerApp {
           const dot = document.createElement('span');
           dot.className = `vpad-color-dot cv-${b.color}`;
 
-          const cSel = document.createElement('select');
-          cSel.className = 'vpad-ca-sel';
-          for (const [k, lbl] of Object.entries(CUSTOM_VPAD_COMBO_LABELS)) {
-            const opt = document.createElement('option');
-            opt.value = k;
-            opt.textContent = lbl;
-            cSel.appendChild(opt);
-          }
-          cSel.value = b.combo;
-          cSel.addEventListener('change', () => {
-            b.combo = cSel.value as VpadMacroCombo;
+          const lblIn = document.createElement('input');
+          lblIn.type = 'text';
+          lblIn.maxLength = 6;
+          lblIn.className = 'vpad-ca-input vpad-lbl-in';
+          lblIn.value = this.getCustomBtnDisplayLabel(b);
+          lblIn.title = 'ボタン表示名（省略名）';
+          lblIn.addEventListener('change', () => {
+            b.shortLabel = lblIn.value.trim().slice(0, 6) || undefined;
+            this.saveCustomVPadButtons();
+            this.renderCustomVPadDom();
+            this.applyVPadLayout();
+          });
+
+          const cmdIn = document.createElement('input');
+          cmdIn.type = 'text';
+          cmdIn.className = 'vpad-ca-input vpad-cmd-in';
+          cmdIn.value = b.macroExpr || CUSTOM_VPAD_COMBO_LABELS[b.combo] || 'P+G';
+          cmdIn.title = 'コマンド入力順（例: →→+P / ←→→+P+K / P+G）';
+          cmdIn.addEventListener('change', () => {
+            const parsed = this.classifyCommandExpr(cmdIn.value);
+            b.combo = parsed.combo;
+            b.macroExpr = parsed.macroExpr;
             this.saveCustomVPadButtons();
             this.renderCustomVPadDom();
             this.applyVPadLayout();
           });
 
           const colSel = document.createElement('select');
-          colSel.className = 'vpad-ca-sel';
+          colSel.className = 'vpad-ca-sel vpad-col-sel';
           for (const cDef of CUSTOM_VPAD_COLORS) {
             const opt = document.createElement('option');
             opt.value = cDef.key;
@@ -5004,7 +5197,7 @@ class Vf1ViewerApp {
             this.applyVPadLayout();
           });
 
-          row.append(dot, cSel, colSel, delBtn);
+          row.append(dot, lblIn, cmdIn, colSel, delBtn);
           listEl.appendChild(row);
         }
       }
@@ -5013,21 +5206,120 @@ class Vf1ViewerApp {
     this.input.refreshVirtualPadButtons(vpadRoot);
   }
 
+  /** Detect pure simultaneous chord (`P+G`, `P+K`, `K+G`, `P+K+G`, `P`, `K`, `G`) vs lever+button macro sequence. */
+  private classifyCommandExpr(raw: string): { combo: VpadMacroCombo; macroExpr?: string } {
+    const clean = (raw || '').trim().replace(/\s+/g, '').replace(/＋/g, '+').toUpperCase();
+    const chordMap: Record<string, VpadMacroCombo> = {
+      P: 'p',
+      K: 'k',
+      G: 'g',
+      'P+G': 'pg',
+      'G+P': 'pg',
+      'P+K': 'pk',
+      'K+P': 'pk',
+      'K+G': 'kg',
+      'G+K': 'kg',
+      'P+K+G': 'pkg',
+      'P+G+K': 'pkg',
+      'G+P+K': 'pkg',
+      'G+K+P': 'pkg',
+      'K+P+G': 'pkg',
+      'K+G+P': 'pkg',
+    };
+    if (chordMap[clean]) {
+      return { combo: chordMap[clean], macroExpr: undefined };
+    }
+    return { combo: 'pg', macroExpr: raw.trim() || 'P+G' };
+  }
+
+  private populateCustomMovePresetOptions(): void {
+    const sel = document.getElementById('vpad-add-move-preset') as HTMLSelectElement | null;
+    if (!sel) return;
+    const prevVal = sel.value;
+    sel.innerHTML = '';
+
+    const quickGroup = document.createElement('optgroup');
+    quickGroup.label = '同時押し（ボタン単体 / コンボ）';
+    const quickPresets: Array<[string, string, string]> = [
+      ['P+G', 'P+G', 'P+G (投げ)'],
+      ['P+K', 'P+K', 'P+K (同時押し)'],
+      ['K+G', 'K+G', 'K+G (同時押し)'],
+      ['P+K+G', 'P+K+G', 'P+K+G (3ボタン同時)'],
+    ];
+    for (const [cmd, lbl, desc] of quickPresets) {
+      const opt = document.createElement('option');
+      opt.value = `${cmd}\t${lbl}`;
+      opt.textContent = desc;
+      quickGroup.appendChild(opt);
+    }
+    sel.appendChild(quickGroup);
+
+    const fName = this.shortFighterName(this.p1FighterId);
+    const moveGroup = document.createElement('optgroup');
+    moveGroup.label = `${fName} の技リストから選択`;
+    const rows = getFighterCommandList(this.p1FighterId);
+    for (const [cmd, label] of rows) {
+      // Skip non-playable movement notes
+      if (!/[PKG]/i.test(cmd)) continue;
+      const shortLbl = suggestShortMoveLabel(label, cmd);
+      const opt = document.createElement('option');
+      opt.value = `${cmd}\t${shortLbl}`;
+      opt.textContent = `${cmd} — ${label}`;
+      moveGroup.appendChild(opt);
+    }
+    sel.appendChild(moveGroup);
+
+    if (prevVal && Array.from(sel.options).some((o) => o.value === prevVal)) {
+      sel.value = prevVal;
+    }
+  }
+
   private bindCustomVPadEditor(): void {
     const addBtn = document.getElementById('btn-vpad-add-custom');
-    const comboSel = document.getElementById('vpad-add-combo') as HTMLSelectElement | null;
+    const presetSel = document.getElementById('vpad-add-move-preset') as HTMLSelectElement | null;
+    const cmdIn = document.getElementById('vpad-add-cmd') as HTMLInputElement | null;
+    const lblIn = document.getElementById('vpad-add-label') as HTMLInputElement | null;
     const colorSel = document.getElementById('vpad-add-color') as HTMLSelectElement | null;
-    if (!addBtn || !comboSel || !colorSel) return;
+    if (!addBtn || !presetSel || !cmdIn || !lblIn || !colorSel) return;
+
+    presetSel.addEventListener('change', () => {
+      const [cmd, shortLbl] = presetSel.value.split('\t');
+      if (cmd) cmdIn.value = cmd;
+      if (shortLbl) lblIn.value = shortLbl.slice(0, 6);
+    });
+
+    document.getElementById('btn-vpad-cmd-bs')?.addEventListener('click', () => {
+      cmdIn.value = cmdIn.value.slice(0, -1);
+      cmdIn.focus();
+    });
+
+    document.getElementById('vpad-token-pad')?.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-vtp]');
+      if (!btn) return;
+      const tok = btn.dataset.vtp || '';
+      if (tok === 'CLR') {
+        cmdIn.value = '';
+      } else {
+        cmdIn.value += tok;
+      }
+      if (!lblIn.value.trim() || lblIn.value === 'P+G') {
+        lblIn.value = cmdIn.value.replace(/\s+/g, '').slice(0, 5);
+      }
+    });
 
     addBtn.addEventListener('click', () => {
       if (this.customVpadButtons.length >= 8) return;
-      const combo = (comboSel.value || 'pg') as VpadMacroCombo;
+      const rawCmd = cmdIn.value.trim() || 'P+G';
+      const { combo, macroExpr } = this.classifyCommandExpr(rawCmd);
+      const shortLabel = (lblIn.value.trim() || rawCmd.replace(/\s+/g, '')).slice(0, 6);
       const color = (colorSel.value || 'cyan') as CustomVPadColorKey;
       const idx = this.customVpadButtons.length;
       const id = `c${Date.now().toString(36)}_${idx}`;
       const def: CustomVPadButtonDef = {
         id,
         combo,
+        macroExpr,
+        shortLabel,
         color,
         portrait: {
           x: Math.max(58, Math.min(92, 68 + (idx % 3) * 11)),
@@ -5055,6 +5347,143 @@ class Vf1ViewerApp {
       this.renderCustomVPadDom();
       this.applyVPadLayout();
     });
+  }
+
+  // =========================================================
+  // LONG-PRESS DRAGGABLE BOTTOM INPUT / MOVE MONITOR HUD
+  // =========================================================
+  private loadInputHudPos(): void {
+    try {
+      const raw = window.localStorage.getItem(INPUT_HUD_POS_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { portrait?: InputHudPos | null; landscape?: InputHudPos | null };
+      const cleanPos = (p: InputHudPos | null | undefined): InputHudPos | null =>
+        p && typeof p.x === 'number' && typeof p.y === 'number' && Number.isFinite(p.x) && Number.isFinite(p.y)
+          ? { x: Math.max(1, Math.min(94, p.x)), y: Math.max(1, Math.min(92, p.y)) }
+          : null;
+      this.inputHudPos = {
+        portrait: cleanPos(parsed.portrait),
+        landscape: cleanPos(parsed.landscape),
+      };
+    } catch {
+      this.inputHudPos = { portrait: null, landscape: null };
+    }
+  }
+
+  private saveInputHudPos(): void {
+    try {
+      window.localStorage.setItem(INPUT_HUD_POS_STORAGE_KEY, JSON.stringify(this.inputHudPos));
+    } catch {
+      // ignore
+    }
+  }
+
+  private applyInputHudPos(): void {
+    const hud = document.getElementById('input-monitor-hud');
+    if (!hud) return;
+    const pos = this.vpadOrientation === 'landscape' ? this.inputHudPos.landscape : this.inputHudPos.portrait;
+    if (pos) {
+      hud.style.left = `${pos.x.toFixed(1)}%`;
+      hud.style.bottom = `${pos.y.toFixed(1)}%`;
+      hud.classList.add('custom-pos');
+    } else {
+      hud.style.left = '';
+      hud.style.bottom = '';
+      hud.classList.remove('custom-pos');
+    }
+  }
+
+  private bindInputHudLongPressDrag(): void {
+    const hud = document.getElementById('input-monitor-hud');
+    const screenEl = document.getElementById('game-screen');
+    if (!hud || !screenEl) return;
+
+    let holdTimer = 0;
+    let activePtrId: number | null = null;
+    let isDragging = false;
+    let startClientX = 0;
+    let startClientY = 0;
+    let startLeftPct = 2;
+    let startBottomPct = 10;
+
+    const cancelHold = () => {
+      if (holdTimer) {
+        window.clearTimeout(holdTimer);
+        holdTimer = 0;
+      }
+    };
+
+    hud.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (activePtrId !== null) return;
+        e.stopPropagation();
+        activePtrId = e.pointerId;
+        isDragging = false;
+        startClientX = e.clientX;
+        startClientY = e.clientY;
+        const sRect = screenEl.getBoundingClientRect();
+        const hRect = hud.getBoundingClientRect();
+        startLeftPct = ((hRect.left - sRect.left) / Math.max(1, sRect.width)) * 100;
+        startBottomPct = ((sRect.bottom - hRect.bottom) / Math.max(1, sRect.height)) * 100;
+
+        cancelHold();
+        holdTimer = window.setTimeout(() => {
+          holdTimer = 0;
+          if (activePtrId !== e.pointerId) return;
+          isDragging = true;
+          hud.classList.add('dragging');
+          try {
+            hud.setPointerCapture(e.pointerId);
+          } catch {
+            // ignore
+          }
+        }, 380);
+      },
+      { passive: true }
+    );
+
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        if (activePtrId !== e.pointerId) return;
+        const moved = Math.hypot(e.clientX - startClientX, e.clientY - startClientY);
+        if (!isDragging) {
+          if (moved > 10) {
+            cancelHold();
+            activePtrId = null;
+          }
+          return;
+        }
+        const sRect = screenEl.getBoundingClientRect();
+        const dxPct = ((e.clientX - startClientX) / Math.max(1, sRect.width)) * 100;
+        const dyPct = (-(e.clientY - startClientY) / Math.max(1, sRect.height)) * 100;
+        const nextPos: InputHudPos = {
+          x: Math.max(1, Math.min(92, Math.round((startLeftPct + dxPct) * 2) / 2)),
+          y: Math.max(1, Math.min(90, Math.round((startBottomPct + dyPct) * 2) / 2)),
+        };
+        if (this.vpadOrientation === 'landscape') {
+          this.inputHudPos.landscape = nextPos;
+        } else {
+          this.inputHudPos.portrait = nextPos;
+        }
+        this.applyInputHudPos();
+      },
+      { passive: true }
+    );
+
+    const endDrag = (e: PointerEvent) => {
+      if (activePtrId !== e.pointerId) return;
+      cancelHold();
+      activePtrId = null;
+      if (isDragging) {
+        isDragging = false;
+        hud.classList.remove('dragging');
+        this.saveInputHudPos();
+      }
+    };
+    window.addEventListener('pointerup', endDrag);
+    window.addEventListener('pointercancel', endDrag);
   }
 
   private loadVPadLayout(orient: 'portrait' | 'landscape' = this.vpadOrientation): VPadLayout {

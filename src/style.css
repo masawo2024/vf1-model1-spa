@@ -1374,9 +1374,7 @@ input[type='range'] {
 .viewport-wrap.char-select-mode .vf-banner,
 .viewport-wrap.char-select-mode .input-monitor-hud,
 .viewport-wrap.char-select-mode .hud-bottom-bar,
-.viewport-wrap.hide-move-hud .vf-sub-row,
-.viewport-wrap.hide-move-hud .input-monitor-hud,
-.viewport-wrap.hide-move-hud .hud-bottom-bar {
+.viewport-wrap.hide-top-move-hud .vf-sub-row {
   display: none !important;
 }
 
@@ -1693,14 +1691,14 @@ input[type='range'] {
 
 .viewport-wrap canvas.title-sega3d-canvas {
   position: absolute;
-  right: 3%;
-  bottom: 4%;
-  width: clamp(92px, 24%, 190px);
+  right: 2.5%;
+  bottom: 3%;
+  width: clamp(148px, 34%, 285px);
   height: auto;
-  aspect-ratio: 180 / 104;
+  aspect-ratio: 280 / 156;
   pointer-events: none;
   z-index: 22;
-  filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.75));
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.8));
 }
 
 .attract-am2-logo {
@@ -1720,37 +1718,33 @@ input[type='range'] {
   display: block;
 }
 
-/* === 1993 VF1 ARCADE MODE BOTTOM FOOTER (ROUND / CLEAR TIME) === */
+/* === 1993 VF1 ARCADE MODE BOTTOM FOOTER (EXACT ROM BITMAP STAGE N / CLEAR TIME) === */
 .vf-arcade-footer {
   display: none;
   position: absolute;
   left: calc(12px + max(var(--safe-left), var(--safe-right)));
   right: calc(12px + max(var(--safe-left), var(--safe-right)));
-  bottom: clamp(6px, 2%, 14px);
+  bottom: clamp(6px, 2.2%, 14px);
   justify-content: space-between;
-  align-items: baseline;
+  align-items: flex-end;
   pointer-events: none;
   z-index: 16;
-  font-family: 'Impact', 'Arial Black', var(--font-mono), sans-serif;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  font-variant-numeric: tabular-nums;
 }
 
 .vf-arcade-footer.visible {
   display: flex;
 }
 
-.vf-arc-round {
-  font-size: clamp(12px, 2.3vw, 17px);
-  color: #fde047;
-  text-shadow: 2px 2px 0 #000, -1px -1px 0 #000, 0 0 8px rgba(0, 24, 120, 0.85);
+.viewport-wrap canvas.rom-font-arc-stage {
+  height: clamp(14px, 4.2%, 26px);
+  width: auto;
+  object-fit: contain;
 }
 
-.vf-arc-time {
-  font-size: clamp(13px, 2.5vw, 19px);
-  color: #ffff00;
-  text-shadow: 2px 2px 0 #000, -1px -1px 0 #000, 0 0 8px rgba(0, 24, 120, 0.85);
+.viewport-wrap canvas.rom-font-arc-time {
+  height: clamp(16px, 4.8%, 28px);
+  width: auto;
+  object-fit: contain;
 }
 
 /* === 1993 VF1 ATTRACT CLEAR TIME RANKING OVERLAY === */
@@ -1934,6 +1928,58 @@ input[type='range'] {
 
 .ec-fin {
   margin-top: 22px;
+}
+
+.ending-finale-box {
+  display: none;
+  margin: auto;
+  padding: clamp(14px, 3%, 24px) clamp(18px, 4.5%, 36px);
+  background: linear-gradient(180deg, rgba(0, 20, 92, 0.88), rgba(2, 8, 36, 0.92));
+  border: 2px solid #facc15;
+  box-shadow: 0 0 0 2px #020617, 0 14px 36px rgba(0, 0, 0, 0.82), 0 0 28px rgba(250, 204, 21, 0.35);
+  text-align: center;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ending-finale-box.visible {
+  display: flex;
+}
+
+.ef-congrats {
+  font-family: 'Impact', 'Arial Black', sans-serif;
+  font-size: clamp(26px, 5.5vw, 48px);
+  font-style: italic;
+  letter-spacing: 0.08em;
+  color: #ffff00;
+  text-shadow: 3px 3px 0 #000, 0 0 18px rgba(250, 204, 21, 0.8);
+}
+
+.ef-fighter-line {
+  font-family: var(--font-mono);
+  font-size: clamp(13px, 2.4vw, 19px);
+  font-weight: 900;
+  color: #93c5fd;
+  letter-spacing: 0.12em;
+  text-shadow: 1px 1px 0 #000;
+}
+
+.ef-time-line {
+  font-family: var(--font-mono);
+  font-size: clamp(15px, 2.8vw, 22px);
+  font-weight: 900;
+  color: #ffffff;
+  letter-spacing: 0.1em;
+  text-shadow: 2px 2px 0 #000;
+}
+
+.ef-thanks {
+  margin-top: 4px;
+  font-family: var(--font-mono);
+  font-size: clamp(10px, 1.8vw, 13px);
+  font-weight: 800;
+  color: #fde68a;
+  letter-spacing: 0.14em;
 }
 
 .ending-skip-hint {
@@ -2184,6 +2230,69 @@ input[type='range'] {
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+.vpad-ca-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.vpad-ca-input {
+  flex: 1;
+  min-width: 0;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 6px;
+  color: #f8fafc;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 4px 6px;
+}
+
+.vpad-token-pad {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 3px;
+}
+
+.vtp-btn {
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  border-radius: 5px;
+  color: #e2e8f0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 800;
+  padding: 4px 0;
+  cursor: pointer;
+}
+
+.vtp-btn:active {
+  background: rgba(56, 189, 248, 0.35);
+}
+
+.vtp-btn.vtp-act {
+  color: #fde047;
+  border-color: rgba(250, 204, 21, 0.45);
+}
+
+.vtp-btn.vtp-clr {
+  color: #fda4af;
+}
+
+.vpad-lbl-in {
+  flex: 0 0 58px;
+}
+
+.vpad-cmd-in {
+  flex: 1 1 78px;
+}
+
+.vpad-col-sel {
+  flex: 0 0 68px;
 }
 
 .vpad-ca-sel {
@@ -2796,12 +2905,24 @@ input[type='range'] {
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
   font-family: var(--font-mono);
   font-size: 11px;
-  pointer-events: none;
-  z-index: 22;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grab;
+  z-index: 27;
+  transition: box-shadow 0.15s ease, border-color 0.15s ease;
 }
 
-/* When bottom keyboard/gamepad hint bar is hidden, lower input-monitor HUD neatly to bottom edge! */
-.viewport-wrap.no-bottom-hint .input-monitor-hud {
+.input-monitor-hud.dragging {
+  cursor: grabbing;
+  border-color: #38bdf8 !important;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.45), 0 8px 22px rgba(0, 0, 0, 0.75) !important;
+  transform: scale(1.04);
+}
+
+/* When bottom keyboard/gamepad hint bar is hidden, lower input-monitor HUD neatly to bottom edge (unless user moved it)! */
+.viewport-wrap.no-bottom-hint .input-monitor-hud:not(.custom-pos) {
   bottom: 8px;
 }
 

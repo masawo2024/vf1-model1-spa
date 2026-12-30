@@ -94,43 +94,56 @@ export function buildArcadeStageBackdrop(
     romSet?.stageBgRom && bgPack >= 0 ? getCachedRomBg(romSet.stageBgRom, bgPack) : null;
 
   if (decoded) {
-    // Authentic 1993 Sega Model 1 System 24 2D Tilegen Resolution & Crispness Upgrade:
-    // - On real Model 1 hardware (496x384), the panoramic backdrop displays ~480-496 native horizontal pixels
-    //   across the 42° combat FOV. Previously wrapping 1024px/2048px once across 360° showed only 120px/240px
-    //   stretched across a 1080p/4K screen (2x-4x lower horizontal resolution than original!).
-    // - Repeating 2x on 2048px packs & 4x on 1024px packs yields exact 4096px/360° (~480 native px across 4:3 FOV!),
-    //   PLUS a crisp 2x edge-preserving unsharp upscale (with mipmaps + 4x anisotropy) so every pixel of the
-    //   original Model 1 artwork renders razor-sharp on modern HD/Retina displays with zero muddy blur!
+    // Authentic 1993 Sega Model 1 System 24 2D Tilegen HD Panoramic Upscale:
+    // - After restoring true Model 1 16-bit word byte order ((x >> 1) ^ 1) in stageBackgroundDecoder.ts,
+    //   repeatX=2 (2048px -> 4096px/360°) / repeatX=4 (1024px -> 4096px/360°) yields ~480 native px across 42° FOV.
+    // - Apply a smooth 2x Catmull-Rom bicubic upscale (wrapping cleanly across X = 0..width-1!) so clouds,
+    //   sky gradients, Mt. Fuji, and city skylines render silky-smooth & sharper than raw low-res stretching
+    //   with ZERO jagged pixel-pair scrambling or harsh stair-stepping!
     const { width, height, rgba, topSkyColor, bottomGroundColor, twoLayers } = decoded;
     const upW = width * 2;
     const upH = height * 2;
     const flipped = new Uint8Array(upW * upH * 4);
+    const cubicWeights = (t: number): [number, number, number, number] => {
+      const t2 = t * t;
+      const t3 = t2 * t;
+      return [
+        -0.5 * t3 + t2 - 0.5 * t,
+        1.5 * t3 - 2.5 * t2 + 1.0,
+        -1.5 * t3 + 2.0 * t2 + 0.5 * t,
+        0.5 * t3 - 0.5 * t2,
+      ];
+    };
+    const clampY = (y: number) => (y < 0 ? 0 : y >= height ? height - 1 : y);
+    const wrapX = (x: number) => ((x % width) + width) % width;
     for (let dy = 0; dy < upH; dy++) {
       // Flip vertically for Three.js DataTexture (v=0 bottom, v=1 top)
-      const syFloat = height - 1 - (dy + 0.5) * 0.5 + 0.5;
-      const sy0 = Math.max(0, Math.min(height - 1, Math.floor(syFloat)));
-      const sy1 = Math.max(0, Math.min(height - 1, sy0 + 1));
-      const fy = Math.max(0, Math.min(1, syFloat - sy0));
-      // Sharpened interpolation weight (crisp pixel-art edges without blocky aliasing!)
-      const wy = fy < 0.25 ? 0 : fy > 0.75 ? 1 : (fy - 0.25) * 2;
-      const row0 = sy0 * width * 4;
-      const row1 = sy1 * width * 4;
+      const syFloat = height - 1 - ((dy + 0.5) * 0.5 - 0.5);
+      const syBase = Math.floor(syFloat);
+      const fy = syFloat - syBase;
+      const wy = cubicWeights(fy);
+      const ry0 = clampY(syBase - 1) * width * 4;
+      const ry1 = clampY(syBase) * width * 4;
+      const ry2 = clampY(syBase + 1) * width * 4;
+      const ry3 = clampY(syBase + 2) * width * 4;
       const dstRow = dy * upW * 4;
       for (let dx = 0; dx < upW; dx++) {
         const sxFloat = (dx + 0.5) * 0.5 - 0.5;
-        const sx0 = ((Math.floor(sxFloat) % width) + width) % width;
-        const sx1 = (sx0 + 1) % width;
-        const fx = sxFloat - Math.floor(sxFloat);
-        const wx = fx < 0.25 ? 0 : fx > 0.75 ? 1 : (fx - 0.25) * 2;
-        const i00 = row0 + sx0 * 4;
-        const i10 = row0 + sx1 * 4;
-        const i01 = row1 + sx0 * 4;
-        const i11 = row1 + sx1 * 4;
+        const sxBase = Math.floor(sxFloat);
+        const fx = sxFloat - sxBase;
+        const wx = cubicWeights(fx);
+        const cx0 = wrapX(sxBase - 1) * 4;
+        const cx1 = wrapX(sxBase) * 4;
+        const cx2 = wrapX(sxBase + 1) * 4;
+        const cx3 = wrapX(sxBase + 2) * 4;
         const o = dstRow + dx * 4;
         for (let c = 0; c < 3; c++) {
-          const top = rgba[i00 + c] * (1 - wx) + rgba[i10 + c] * wx;
-          const bot = rgba[i01 + c] * (1 - wx) + rgba[i11 + c] * wx;
-          flipped[o + c] = Math.max(0, Math.min(255, Math.round(top * (1 - wy) + bot * wy)));
+          const r0 = rgba[ry0 + cx0 + c] * wx[0] + rgba[ry0 + cx1 + c] * wx[1] + rgba[ry0 + cx2 + c] * wx[2] + rgba[ry0 + cx3 + c] * wx[3];
+          const r1 = rgba[ry1 + cx0 + c] * wx[0] + rgba[ry1 + cx1 + c] * wx[1] + rgba[ry1 + cx2 + c] * wx[2] + rgba[ry1 + cx3 + c] * wx[3];
+          const r2 = rgba[ry2 + cx0 + c] * wx[0] + rgba[ry2 + cx1 + c] * wx[1] + rgba[ry2 + cx2 + c] * wx[2] + rgba[ry2 + cx3 + c] * wx[3];
+          const r3 = rgba[ry3 + cx0 + c] * wx[0] + rgba[ry3 + cx1 + c] * wx[1] + rgba[ry3 + cx2 + c] * wx[2] + rgba[ry3 + cx3 + c] * wx[3];
+          const val = r0 * wy[0] + r1 * wy[1] + r2 * wy[2] + r3 * wy[3];
+          flipped[o + c] = val < 0 ? 0 : val > 255 ? 255 : Math.round(val);
         }
         flipped[o + 3] = 255;
       }

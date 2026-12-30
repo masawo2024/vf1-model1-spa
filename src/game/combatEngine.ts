@@ -4443,13 +4443,36 @@ export class Vf1CombatEngine {
       this.sfxQueue.push({ kind: isHeavyImpact ? 'hitHeavy' : 'hitLight', ...hitAudioPayload });
       return;
     }
+    // V60 0xFFB916..0xFFB93C: Launch/Knockdown triggers ONLY when airborne/juggle, R7 bit 14 (kdE), or dmg >= 30!
+    // Grounded strikes with dmg < 30 & !kdE (e.g. mid-combo P, P-P, K) use grounded B1#26 collapse on KO instead of snapping!
+    const shouldKnockdown =
+      isAirJuggle || isAntiAir || (romMove?.kdE ?? false) || dmg >= 30;
+    const isLowSweepKd = shouldKnockdown && effHitLevel === 'low' && !isAirJuggle && !isAntiAir;
+
     if (def.hp <= 0) {
       this.hitstopFrames = 0;
-      def.state = 'juggle';
-      def.stateFrame = 0;
-      def.vx = pushDirX * vLaunchH;
-      def.vz = pushDirZ * vLaunchH;
-      def.vy = Math.max(2.4, vLaunchY);
+      if (shouldKnockdown && !isLowSweepKd) {
+        // Heavy launcher / airborne / knockdown finisher KO -> real parabolic launch + mat bounce
+        def.state = 'juggle';
+        def.stateFrame = 0;
+        def.vx = pushDirX * vLaunchH;
+        def.vz = pushDirZ * vLaunchH;
+        def.vy = Math.max(2.2, vLaunchY);
+        if (def.y < 0.08) def.y = 0.08;
+      } else {
+        // Exact V60 0xFFB938 -> 0xFFB99C grounded mid-combo light hit / low sweep KO:
+        // Play full verbatim ROM B1#26 from frame 0 -> 29 (upright recoil -> backward collapse -> mat settle)
+        // with natural mass-scaled ground slide (ZERO sudden snap/teleport to floor!).
+        const vGroundKo = Math.sqrt((2.0 * r15) / (60.0 * r0)) * 30.0 * 0.72;
+        def.state = 'ko';
+        def.stateFrame = 0;
+        def.postThrowDown = false;
+        def.airLandBounce = false;
+        def.y = 0;
+        def.vy = 0;
+        def.vx = pushDirX * vGroundKo;
+        def.vz = pushDirZ * vGroundKo;
+      }
       this.dropHeadgearOnKnockdown(def, pushDirX * 2.0, 3.6, pushDirZ * 2.0);
       if (isCounter) {
         this.sfxQueue.push({ kind: 'hitCounter', ...hitAudioPayload });
@@ -4462,12 +4485,6 @@ export class Vf1CombatEngine {
       kind: isCounter ? 'hitCounter' : isHeavyImpact ? 'hitHeavy' : 'hitLight',
       ...hitAudioPayload,
     });
-
-    // V60 0xFFB916..0xFFB93C: Launch/Knockdown triggers ONLY when airborne/juggle, R7 bit 14 (kdE), or dmg >= 30!
-    // Grounded strikes with dmg < 30 & !kdE (e.g. Sarah fk=10, fp=12, p3=10..14, ck=8..12) stay GROUNDED hitstun!
-    const shouldKnockdown =
-      isAirJuggle || isAntiAir || (romMove?.kdE ?? false) || dmg >= 30;
-    const isLowSweepKd = shouldKnockdown && effHitLevel === 'low' && !isAirJuggle && !isAntiAir;
 
     if (isLowSweepKd) {
       // Grounded low sweep knockdown (dmg >= 30 or kdE): falls onto Y=0 mat (B1#26) with exact V60 slide

@@ -164,7 +164,8 @@ export function decodeRomStageBackground(
           const rowOff = tileBase + y * 4;
           const dstRow = (py0 + y) * fullW;
           for (let x = 0; x < 8; x++) {
-            const bVal = tileRam[rowOff + (x >> 1)];
+            // Exact Sega Model 1 System 24 16-bit tilegen word byte order: swap adjacent bytes ((x >> 1) ^ 1)!
+            const bVal = tileRam[rowOff + ((x >> 1) ^ 1)];
             const pix = (x & 1) === 0 ? (bVal >> 4) & 0xf : bVal & 0xf;
             const [r, g, b] = rgb555ToRgb888(palRam[palBase + pix]);
             const dst = (dstRow + px0 + x) * 4;

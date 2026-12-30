@@ -274,6 +274,46 @@ export class Vf1RomFontRenderer {
     return { width, height, rgba };
   }
 
+  /**
+   * Render the exact 1993 VF1 V60 bottom-left Arcade Stage badge (0xFE1F7F..0xFE1FD7):
+   *   - Stages 1..8: 0x1C15A3 ("STAGE", 80x16px) + 0x1C0307 (digit 1..8, 16x16px, baseWord=0x8800) = 96x16px!
+   *   - Stage 9 (Dural): "BONUS STAGE" via Pack 0 yellow ROM bitmap font!
+   *   (Original 1993 VF1 NEVER renders "ROUND" in the bottom-left footer!)
+   */
+  public renderArcadeStageBadge(stageNum: number): RenderedRomText | null {
+    if (stageNum >= 9) {
+      return this.renderLines(['BONUS STAGE'], 'yellow');
+    }
+    const tm = this.tilemapRom;
+    if (!tm) return this.renderLines([`STAGE ${Math.max(1, stageNum)}`], 'yellow');
+    const width = 96;
+    const height = 16;
+    const rgba = new Uint8ClampedArray(width * height * 4);
+    const okLbl = this.blitFF3986(rgba, width, height, 0, 0, 0x1c15a3);
+    const digit = Math.max(0, Math.min(9, stageNum % 10));
+    const okDig = this.blitFF54E1Digit(rgba, width, height, 80, 0, 0x1c0307, digit, 0x8800);
+    if (!okLbl || !okDig) {
+      return this.renderLines([`STAGE ${Math.max(1, stageNum)}`], 'yellow');
+    }
+    return { width, height, rgba };
+  }
+
+  public drawArcadeStageBadgeToCanvas(canvas: HTMLCanvasElement, stageNum: number): boolean {
+    const rendered = this.renderArcadeStageBadge(stageNum);
+    if (!rendered) return false;
+    canvas.width = rendered.width;
+    canvas.height = rendered.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+    ctx.clearRect(0, 0, rendered.width, rendered.height);
+    ctx.putImageData(
+      new ImageData(new Uint8ClampedArray(rendered.rgba), rendered.width, rendered.height),
+      0,
+      0
+    );
+    return true;
+  }
+
   public drawCalloutToCanvas(
     canvas: HTMLCanvasElement,
     kind: Vf1CalloutKind,

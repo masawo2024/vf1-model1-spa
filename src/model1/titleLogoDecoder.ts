@@ -348,8 +348,9 @@ export function createRotating3dSegaLogoRenderer(
   for (let t = 0; t < triCount; t++) {
     for (let k = 0; k < 3; k++) {
       const vi = t * 3 + k;
+      // Model 1 polygon ROM uses Y-down coordinates (+Y downward): negate Y to upright screen space!
       verts[t * 9 + k * 3 + 0] = (posAttr.getX(vi) - cx) / maxSpan;
-      verts[t * 9 + k * 3 + 1] = (posAttr.getY(vi) - cy) / maxSpan;
+      verts[t * 9 + k * 3 + 1] = -(posAttr.getY(vi) - cy) / maxSpan;
       verts[t * 9 + k * 3 + 2] = (posAttr.getZ(vi) - cz) / maxSpan;
     }
     if (colAttr) {
@@ -391,11 +392,11 @@ export function createRotating3dSegaLogoRenderer(
 
       const cosY = Math.cos(angleRad);
       const sinY = Math.sin(angleRad);
-      // Slight subtle X tilt (-12°) matching V60 0xFCF65B camera pitch
-      const cosX = Math.cos(-0.18);
-      const sinX = Math.sin(-0.18);
-      const camZ = 2.65;
-      const focal = Math.min(w * 0.92, h * 2.15);
+      // Slight subtle X tilt (+10°) matching V60 0xFCF65B camera pitch & authentic large Title Screen scale
+      const cosX = Math.cos(0.16);
+      const sinX = Math.sin(0.16);
+      const camZ = 1.98;
+      const focal = Math.min(w * 1.48, h * 2.85);
       const halfW = w * 0.5;
       const halfH = h * 0.5;
 

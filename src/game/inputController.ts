@@ -4,6 +4,165 @@ export type VirtualButton = 'left' | 'right' | 'up' | 'down' | 'p' | 'k' | 'g' |
 export type VpadMacroCombo = 'p' | 'k' | 'g' | 'pg' | 'pk' | 'kg' | 'pkg';
 type ActionButton = 'p' | 'k' | 'g' | 'throw' | 'pk' | 'kg';
 
+export type CommandMacroStep = Partial<FighterInput>;
+
+/**
+ * Compile any VF1 command string (from the Command List or user-defined lever + button sequence,
+ * e.g. `→→+P`, `←+P+G`, `←→→+P+K`, `↙→+P`, `←↘+P+K`, `←↙↓↘→+P`, `↖+K`, `P, P, ←+K`, `P-P-P-↓+K`,
+ * `↓(長押し)→+P`, `↑(長押し)+P`, `→→+K+G(直後G離し)`) into a facing-relative 60Hz FighterInput frame queue!
+ */
+export function parseCommandMacro(rawExpr: string): CommandMacroStep[] {
+  const expr = (rawExpr || '').trim();
+  if (!expr) return [];
+
+  // Normalize full-width characters, spaces, slashes (pick first variant before `/`)
+  const primary = expr.split(/\s*[／\/]\s*/)[0].trim();
+  const hasLongDown = /↓\s*[\(（]?\s*(?:長押し|溜め|ホールド)/.test(primary);
+  const hasLongUp = /↑\s*[\(（]?\s*(?:長押し|大)/.test(primary);
+  const hasGRelease = /G\s*離|離し/.test(primary);
+
+  // Remove parenthetical annotations after detecting special modifiers
+  const clean = primary
+    .replace(/[\(（][^\)）]*[\)）]/g, '')
+    .replace(/＋/g, '+')
+    .replace(/、/g, ',')
+    .replace(/\s+/g, '')
+    .toUpperCase();
+
+  // Split combo chain stages on `,` or `-` (keep `→` arrows intact!)
+  const stages = clean
+    .split(/[,-]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  if (stages.length === 0) return [];
+
+  const dirToFlags = (ch: string): CommandMacroStep => {
+    switch (ch) {
+      case '→': case '6': return { forward: true };
+      case '←': case '4': return { back: true };
+      case '↑': case '8': return { up: true };
+      case '↓': case '2': return { down: true };
+      case '↘': case '3': return { forward: true, down: true };
+      case '↙': case '1': return { back: true, down: true };
+      case '↗': case '9': return { forward: true, up: true };
+      case '↖': case '7': return { back: true, up: true };
+      default: return {};
+    }
+  };
+
+  const pushRepeat = (out: CommandMacroStep[], step: CommandMacroStep, count: number) => {
+    for (let i = 0; i < count; i++) out.push({ ...step });
+  };
+
+  const out: CommandMacroStep[] = [];
+
+  for (let si = 0; si < stages.length; si++) {
+    const st = stages[si];
+    // Separate directional symbols from button letters (P / K / G)
+    const dirChars: string[] = [];
+    let hasP = false;
+    let hasK = false;
+    let hasG = false;
+
+    for (let i = 0; i < st.length; i++) {
+      const ch = st[i];
+      if ('→←↑↓↘↙↗↖64823197'.includes(ch)) {
+        dirChars.push(ch);
+      } else if (ch === 'P') {
+        hasP = true;
+      } else if (ch === 'K') {
+        hasK = true;
+      } else if (ch === 'G') {
+        hasG = true;
+      }
+    }
+
+    const dirSeq = dirChars.join('').replace(/6/g, '→').replace(/4/g, '←').replace(/8/g, '↑').replace(/2/g, '↓').replace(/3/g, '↘').replace(/1/g, '↙').replace(/9/g, '↗').replace(/7/g, '↖');
+
+    let finalDir: CommandMacroStep = {};
+
+    // Emit pre-button lever motion frames
+    if (si === 0 && hasLongDown) {
+      pushRepeat(out, { down: true }, 10);
+      pushRepeat(out, {}, 1);
+      // Remaining direction after ↓ (e.g. → in `↓長押し→+P`)
+      const rest = dirSeq.replace(/^↓+/, '');
+      if (rest.length > 0) {
+        finalDir = dirToFlags(rest[rest.length - 1]);
+      }
+    } else if (si === 0 && hasLongUp) {
+      pushRepeat(out, { up: true }, 9);
+      finalDir = { up: true };
+    } else if (dirSeq === '←→→') {
+      // Akira 鉄山靠 (← → → + P+K)
+      pushRepeat(out, { back: true }, 3);
+      pushRepeat(out, {}, 1);
+      out.push({ forward: true, dashFwdPressed: true });
+      out.push({ forward: true });
+      finalDir = { forward: true };
+    } else if (dirSeq === '→→') {
+      // Dash attacks / Sarah & Jacky Neckbreaker mixup (→→+P / →→+K / →→+P+K / →→+K+G)
+      out.push({ forward: true, dashFwdPressed: true });
+      out.push({ forward: true });
+      finalDir = { forward: true };
+    } else if (dirSeq === '←←') {
+      out.push({ back: true, backstepPressed: true });
+      out.push({ back: true });
+      finalDir = { back: true };
+    } else if (dirSeq.length >= 2) {
+      // Multi-direction lever sequence (e.g. ←→, ↙→, ←↘, ←↙↓↘→)
+      for (let di = 0; di < dirSeq.length - 1; di++) {
+        const dStep = dirToFlags(dirSeq[di]);
+        const holdF = dirSeq.length >= 4 ? 2 : 4;
+        pushRepeat(out, dStep, holdF);
+      }
+      finalDir = dirToFlags(dirSeq[dirSeq.length - 1]);
+    } else if (dirSeq.length === 1) {
+      finalDir = dirToFlags(dirSeq[0]);
+      if (dirSeq === '↑' && (hasP || hasK)) {
+        // Short jump + P/K: 1f jump impulse then strike
+        out.push({ up: true });
+      }
+    }
+
+    // Emit button press / chord frame(s)
+    if (hasP || hasK || hasG) {
+      const btnBase: CommandMacroStep = {
+        ...finalDir,
+        p: hasP,
+        k: hasK,
+        g: hasG,
+      };
+      const btnEdge: CommandMacroStep = {
+        ...btnBase,
+        pPressed: hasP,
+        kPressed: hasK,
+        gPressed: hasG,
+        throwPressed: hasP && hasG,
+        pkPressed: hasP && hasK,
+        kgPressed: hasK && hasG,
+      };
+      out.push(btnEdge);
+      if (hasGRelease && hasK && hasG) {
+        // Akira 独歩頂膝: K+G for 1 frame, immediately release G on next frame!
+        pushRepeat(out, { ...finalDir, k: true, g: false }, 2);
+      } else {
+        pushRepeat(out, btnBase, 2);
+      }
+    } else if (Object.keys(finalDir).length > 0 && dirSeq !== '→→' && dirSeq !== '←←') {
+      pushRepeat(out, finalDir, 4);
+    }
+
+    // Spacing between combo chain stages (e.g., P -> P -> P -> K or P -> P -> ←+K)
+    if (si < stages.length - 1) {
+      // Wait 11 neutral frames so the previous punch/kick enters its active chain buffer window cleanly!
+      pushRepeat(out, {}, 11);
+    }
+  }
+
+  return out;
+}
+
 export function resolveVpadCombo(combo: VpadMacroCombo): {
   p: boolean;
   k: boolean;
@@ -265,6 +424,7 @@ export class Vf1InputController {
   private cachedActionRects: Array<{
     el: HTMLElement;
     combo: VpadMacroCombo;
+    macroExpr: string;
     isRound: boolean;
     cx: number;
     cy: number;
@@ -274,6 +434,8 @@ export class Vf1InputController {
     top: number;
     bottom: number;
   }> = [];
+  private activeMacroQueue: CommandMacroStep[] = [];
+  private heldMacroEls = new Set<HTMLElement>();
 
   // Coalesced GPU-only visual state (flushed at most 1x per rAF; ZERO layout mutations on 120-240Hz pointermove!)
   private stickVisualDirty = false;
@@ -486,6 +648,7 @@ export class Vf1InputController {
       const cy = rect.top + rect.height * 0.5;
       const r = Math.max(rect.width, rect.height) * 0.5 + 8;
       const rawCombo = (el.dataset.vbtnCombo || el.dataset.vbtn || 'p').toLowerCase();
+      const macroExpr = (el.dataset.vbtnMacro || '').trim();
       const combo: VpadMacroCombo =
         rawCombo === 'throw' || rawCombo === 'pg'
           ? 'pg'
@@ -495,6 +658,7 @@ export class Vf1InputController {
       this.cachedActionRects.push({
         el,
         combo,
+        macroExpr,
         isRound,
         cx,
         cy,
@@ -806,9 +970,19 @@ export class Vf1InputController {
 
   /** Re-scan built-in and dynamically added custom virtual pad buttons and invalidate hit rectangles. */
   public refreshVirtualPadButtons(container: HTMLElement): void {
-    this.actionButtonsEl = Array.from(container.querySelectorAll<HTMLElement>('[data-vbtn], [data-vbtn-combo]'));
+    this.actionButtonsEl = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-vbtn], [data-vbtn-combo], [data-vbtn-macro]')
+    );
     this.padRectsDirty = true;
     this.recomputeActionButtons();
+  }
+
+  /** Programmatically trigger a compiled command macro sequence (also used by custom VPad buttons). */
+  public triggerCommandMacro(expr: string): void {
+    const steps = parseCommandMacro(expr);
+    if (steps.length > 0) {
+      this.activeMacroQueue = steps;
+    }
   }
 
   private onGlobalPointerMove = (e: PointerEvent): void => {
@@ -925,6 +1099,10 @@ export class Vf1InputController {
     lr.kg = kg;
     for (let i = 0; i < this.actionButtonsEl.length; i++) {
       const el = this.actionButtonsEl[i];
+      if (el.dataset.vbtnMacro) {
+        el.classList.toggle('pressed', this.heldMacroEls.has(el));
+        continue;
+      }
       const raw = (el.dataset.vbtnCombo || el.dataset.vbtn || 'p').toLowerCase();
       const pressed =
         raw === 'p'
@@ -1038,6 +1216,7 @@ export class Vf1InputController {
     let nextThrow = false;
     let nextPk = false;
     let nextKg = false;
+    const nextHeldMacros = new Set<HTMLElement>();
 
     if (this.actionPointers.size > 0) {
       this.ensurePadRects();
@@ -1054,17 +1233,33 @@ export class Vf1InputController {
             hit = pt.x >= b.left && pt.x <= b.right && pt.y >= b.top && pt.y <= b.bottom;
           }
           if (hit) {
-            const resolved = resolveVpadCombo(b.combo);
-            if (resolved.p) nextP = true;
-            if (resolved.k) nextK = true;
-            if (resolved.g) nextG = true;
-            if (resolved.throw) nextThrow = true;
-            if (resolved.pk) nextPk = true;
-            if (resolved.kg) nextKg = true;
+            if (b.macroExpr) {
+              nextHeldMacros.add(b.el);
+              if (!this.heldMacroEls.has(b.el)) {
+                this.triggerCommandMacro(b.macroExpr);
+              }
+            } else {
+              const resolved = resolveVpadCombo(b.combo);
+              if (resolved.p) nextP = true;
+              if (resolved.k) nextK = true;
+              if (resolved.g) nextG = true;
+              if (resolved.throw) nextThrow = true;
+              if (resolved.pk) nextPk = true;
+              if (resolved.kg) nextKg = true;
+            }
           }
         }
       }
     }
+
+    // Update pressed visual for command-macro buttons immediately
+    for (const prevEl of this.heldMacroEls) {
+      if (!nextHeldMacros.has(prevEl)) prevEl.classList.remove('pressed');
+    }
+    for (const curEl of nextHeldMacros) {
+      curEl.classList.add('pressed');
+    }
+    this.heldMacroEls = nextHeldMacros;
 
     this.activeActions.p = nextP;
     this.activeActions.k = nextK;
@@ -1079,6 +1274,7 @@ export class Vf1InputController {
     this.stickPointerId = null;
     this.resetStickVisual();
     this.actionPointers.clear();
+    this.activeMacroQueue.length = 0;
     this.recomputeActionButtons();
   }
 
@@ -1232,6 +1428,26 @@ export class Vf1InputController {
     out.kgPressed = kgBtn && !this.p1Prev.kg;
     out.dashFwdPressed = dashFwdPressed;
     out.backstepPressed = backstepPressed;
+
+    // Drain active custom virtual-pad Command Macro step (facing-aware lever + button sequence!)
+    if (this.activeMacroQueue.length > 0) {
+      const ms = this.activeMacroQueue.shift()!;
+      if (ms.forward) out.forward = true;
+      if (ms.back) out.back = true;
+      if (ms.up) out.up = true;
+      if (ms.down) out.down = true;
+      if (ms.p) out.p = true;
+      if (ms.k) out.k = true;
+      if (ms.g) out.g = true;
+      if (ms.pPressed) out.pPressed = true;
+      if (ms.kPressed) out.kPressed = true;
+      if (ms.gPressed) out.gPressed = true;
+      if (ms.throwPressed) out.throwPressed = true;
+      if (ms.pkPressed) out.pkPressed = true;
+      if (ms.kgPressed) out.kgPressed = true;
+      if (ms.dashFwdPressed) out.dashFwdPressed = true;
+      if (ms.backstepPressed) out.backstepPressed = true;
+    }
 
     this.p1Prev.p = p;
     this.p1Prev.k = kick;

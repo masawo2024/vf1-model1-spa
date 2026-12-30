@@ -1090,10 +1090,10 @@ export function selectRomClip(
     }
 
     case 'juggle': {
-      // Smooth continuous airborne back-fall (B1#26 f=4..19 ONLY — NEVER enter f=20..28 mat bounce in mid-air!)
-      // Root Y is monotonically reconciled in applyCombatRigPose so the fighter falls smoothly onto Y=0 with ZERO hitch!
+      // Smooth continuous airborne back-fall (B1#26 f=0..19 — start from f=0 so mid-combo hits NEVER snap
+      // straight to horizontal; NEVER enter f=20..28 mat bounce in mid-air!).
       const clip = b1.get(VF1_BANK1_MOTIONS.juggle);
-      const f30 = Math.min(19, 4 + f.stateFrame * 0.55);
+      const f30 = Math.min(19, f.stateFrame * 0.50);
       return {
         clip,
         frameFloat: clip ? Math.min(clip.frameCount - 1, f30) : 0,
@@ -1425,11 +1425,13 @@ export function applyCombatRigPose(
   // Smoothly collapse B1#26's standing pelvis height (0.85 -> 0.10m) monotonically as the body tilts supine
   // and approaches the floor (f.vy <= 0), so there is ZERO mid-air hover, ZERO upward stall, and ZERO floor snap!
   if (f.state === 'juggle') {
-    const tiltProgress = Math.min(1, f.stateFrame / 16);
-    let targetRootY = 0.86 * (1 - tiltProgress) + 0.10 * tiltProgress;
+    // Smoothly tilt B1#26 pelvis height (0.88 -> 0.12m) over 24 frames (0.40s) so light launches/KOs
+    // NEVER snap instantaneously to the floor!
+    const tiltProgress = Math.min(1, f.stateFrame / 24);
+    let targetRootY = 0.88 * (1 - tiltProgress) + 0.12 * tiltProgress;
     if (f.vy <= 0 && f.y < 0.55) {
       const floorProximity = Math.max(0, Math.min(1, f.y / 0.55));
-      targetRootY = Math.min(targetRootY, 0.10 + floorProximity * 0.24);
+      targetRootY = Math.min(targetRootY, 0.12 + floorProximity * 0.24);
     }
     _romSample[1] = targetRootY;
   }

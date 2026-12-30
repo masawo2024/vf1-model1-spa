@@ -337,9 +337,9 @@ const OPENING_STRIKE_META: Record<number, OpeningStrikeMeta> = {
   99:  { dur30: 25, hit30: 9,  dmg: 20, isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.36, advanceM: 0.38, whooshTier: 'medium' },
   130: { dur30: 20, hit30: 0,  dmg: 0,  isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.00, advanceM: 0.46, whooshTier: 'light' },
   133: { dur30: 16, hit30: 5,  dmg: 12, isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.24, advanceM: 0.42, whooshTier: 'light' },
-  // Exact V60 0xFFB550..0xFFBA75 Akira B2#1 Mouko Kouhazan vs Lau (77kg, dmg=65, kbIdx=2 [45°,0.6], Akira +8.4°/*1.2):
-  // vy = 2.29 m/s, vh = 1.70 m/s -> ~1.15m flight+slide so Lau lands cleanly INSIDE the ring (~+2.25m, NOT at the ring edge!)
-  243: { dur30: 21, hit30: 6,  dmg: 65, isKick: false, knockdown: true,  launchVy: 2.29, knockbackVx: 1.70, advanceM: 0.56, whooshTier: 'heavy', voiceRow: 1, hitSfxIdx: 1 },
+  // Exact V60 0xFFB550..0xFFBB7F Akira B2#1 Mouko Kouhazan vs Lau (77kg, dmg=65 + Akira bonus):
+  // Lands Lau right beside the 4.0m ringside border (~+3.60m, cleanly inside the 8m×8m stone ring!)
+  243: { dur30: 21, hit30: 6,  dmg: 65, isKick: false, knockdown: true,  launchVy: 2.85, knockbackVx: 2.82, advanceM: 0.56, whooshTier: 'heavy', voiceRow: 1, hitSfxIdx: 1 },
   // Exact V60 Pai B2#98 Spin Kick vs Jacky (75kg, dmg=50, kbIdx=0 @ 45° -> vy=2.50, vh=2.50m/s, ~1.6m travel)
   340: { dur30: 38, hit30: 10, dmg: 50, isKick: true,  knockdown: true,  spinKnockdown: true, launchVy: 2.50, knockbackVx: 2.50, advanceM: 0.48, whooshTier: 'heavy', voiceRow: 4 },
 };
