@@ -273,13 +273,28 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
         id: 'fp-k',
         name: 'ダブルジョイントバット (→+P-K)',
         command: '→+P → K',
-        expectedSeq: ['fp', 'pk'],
+        expectedSeq: ['fp', 'fk'],
         setup: 'close',
         buildSteps: () => [
           { frames: 1, dir: 'F', p: true, pTap: true },
           { frames: Math.max(5, t('fp') - 3), dir: 'N' },
           { frames: 1, dir: 'N', k: true, kTap: true },
           { frames: 38, dir: 'N' },
+        ],
+      },
+      {
+        id: 'mirage',
+        name: 'ミラージュキック (↘+K, K, K)',
+        command: '↘+K → K → K',
+        expectedSeq: ['dfK', 'mirage2', 'mirage3'],
+        setup: 'close',
+        buildSteps: () => [
+          { frames: 1, dir: 'DF', k: true, kTap: true },
+          { frames: Math.max(6, t('dfK') - 3), dir: 'N' },
+          { frames: 1, dir: 'N', k: true, kTap: true },
+          { frames: Math.max(5, t('mirage2') - 3), dir: 'N' },
+          { frames: 1, dir: 'N', k: true, kTap: true },
+          { frames: 48, dir: 'N' },
         ],
       }
     );

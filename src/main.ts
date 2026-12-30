@@ -354,6 +354,7 @@ class Vf1ViewerApp {
   private matchEndWasVisible = false;
   private uiNavCooldownFrames = 0;
   private gamepadCaptureAction: GamepadActionKey | null = null;
+  private gamepadMacroCaptureTarget: 'new' | string | null = null;
   private triggerHudRematchFn: (() => void) | null = null;
   private triggerHudExitDemoFn: (() => void) | null = null;
   private safeInsetProbeEl: HTMLDivElement | null = null;
@@ -410,7 +411,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v164 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v165 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -668,6 +669,40 @@ class Vf1ViewerApp {
               </div>
               <div id="gp-capture-hint" style="font-size:10px;color:var(--muted);line-height:1.45;">
                 各ボタンをプルダウン選択、または「割当」押下後にコントローラのボタンを押して変更できます（自動保存）。
+              </div>
+              <div class="vpad-custom-adder" style="margin-top:8px;">
+                <div class="vpad-ca-title">物理コントローラ任意コマンド割当（技リスト / 任意コマンド）</div>
+                <label class="vpad-ca-field">
+                  <span>技リスト・同時押しから選択</span>
+                  <select id="gp-macro-preset" class="vpad-ca-sel"></select>
+                </label>
+                <div class="vpad-ca-row">
+                  <input id="gp-macro-cmd" type="text" class="vpad-ca-input" placeholder="コマンド (例: →→+P / ←→→+P+K / ↘+K,K,K)" value="→→+P" />
+                  <button type="button" id="btn-gp-macro-bs" class="btn secondary btn-sm" title="1文字削除">⌫</button>
+                </div>
+                <div id="gp-macro-token-pad" class="vpad-token-pad">
+                  <button type="button" class="vtp-btn" data-gpmt="←">←</button>
+                  <button type="button" class="vtp-btn" data-gpmt="→">→</button>
+                  <button type="button" class="vtp-btn" data-gpmt="↑">↑</button>
+                  <button type="button" class="vtp-btn" data-gpmt="↓">↓</button>
+                  <button type="button" class="vtp-btn" data-gpmt="↘">↘</button>
+                  <button type="button" class="vtp-btn" data-gpmt="↙">↙</button>
+                  <button type="button" class="vtp-btn" data-gpmt="↖">↖</button>
+                  <button type="button" class="vtp-btn" data-gpmt="↗">↗</button>
+                  <button type="button" class="vtp-btn vtp-act" data-gpmt="G">G</button>
+                  <button type="button" class="vtp-btn vtp-act" data-gpmt="P">P</button>
+                  <button type="button" class="vtp-btn vtp-act" data-gpmt="K">K</button>
+                  <button type="button" class="vtp-btn" data-gpmt="+">+</button>
+                  <button type="button" class="vtp-btn" data-gpmt=",">,</button>
+                  <button type="button" class="vtp-btn vtp-clr" data-gpmt="CLR">C</button>
+                </div>
+                <div class="vpad-ca-row">
+                  <input id="gp-macro-label" type="text" class="vpad-ca-input" maxlength="8" placeholder="名前 (例: 鉄山靠)" value="→→+P" />
+                  <select id="gp-macro-btn-sel" class="vpad-ca-sel" style="flex:0 0 116px;"></select>
+                  <button type="button" id="btn-gp-macro-capture" class="btn secondary btn-sm gp-listen-btn" title="物理ボタン押下で取得">割当</button>
+                  <button type="button" id="btn-gp-macro-add" class="btn btn-sm">＋ 追加</button>
+                </div>
+                <div id="gp-macro-list" class="vpad-custom-list"></div>
               </div>
             </div>
 
@@ -1006,6 +1041,7 @@ class Vf1ViewerApp {
                   <span class="vf-time-tag">TIME</span>
                   <div class="vf-timer-box">
                     <div id="hud-timer" class="vf-timer">
+                      <canvas id="hud-timer-canvas" class="rom-font-canvas vf-timer-canvas" width="48" height="24" style="display:none;"></canvas>
                       <span id="hud-timer-sec" class="vf-timer-sec">30</span><span id="hud-timer-cs-wrap" class="vf-timer-cs-wrap"><span class="vf-timer-quote">"</span><span id="hud-timer-cs" class="vf-timer-cs">00</span></span>
                     </div>
                   </div>
@@ -1044,6 +1080,10 @@ class Vf1ViewerApp {
                 <canvas id="hud-banner-canvas" class="rom-font-canvas rom-font-banner"></canvas>
                 <div id="hud-banner-title" class="vf-banner-title" style="display:none;">ROUND 1</div>
                 <div id="hud-banner-sub" class="vf-banner-sub" style="display:none;"></div>
+              </div>
+              <div id="hud-pause-cam-bar" class="vf-pause-cam-bar">
+                <span class="vf-pause-cam-hint">PAUSE · ドラッグ/ピンチでカメラ自由移動</span>
+                <button type="button" id="btn-pause-cam-reset" class="btn secondary btn-sm">↺ 視点戻す</button>
               </div>
               <!-- Authentic 1993 VF1 Arcade Mode Bottom Footer (Exact V60 ROM Bitmap Fonts: Bottom-Left STAGE N / BONUS STAGE, Bottom-Right Clear Time!) -->
               <div id="hud-arcade-footer" class="vf-arcade-footer">
@@ -1940,7 +1980,7 @@ class Vf1ViewerApp {
       this.togglePauseState();
     });
     this.input.onGamepadAnyPress(() => {
-      if (this.gamepadCaptureAction !== null) return;
+      if (this.gamepadCaptureAction !== null || this.gamepadMacroCaptureTarget !== null) return;
       if (this.waitingInitialTap || this.uiNavCooldownFrames > 0) return;
       if (!this.audioUserMuted) {
         void this.audio.unlock().then((ok) => {
@@ -2141,6 +2181,19 @@ class Vf1ViewerApp {
           this.syncGamepadMapUi();
           this.uiNavCooldownFrames = 18;
         }
+      } else if (this.gamepadMacroCaptureTarget !== null) {
+        if (gpSys.rawPressedButtonIdx >= 0) {
+          const target = this.gamepadMacroCaptureTarget;
+          if (target === 'new') {
+            const btnSel = document.getElementById('gp-macro-btn-sel') as HTMLSelectElement | null;
+            if (btnSel) btnSel.value = String(gpSys.rawPressedButtonIdx);
+          } else {
+            this.input.updateGamepadCustomMacro(target, { buttonIdx: gpSys.rawPressedButtonIdx });
+            this.renderGamepadCustomMacroList();
+          }
+          this.setGamepadMacroCaptureTarget(null);
+          this.uiNavCooldownFrames = 18;
+        }
       }
 
       // Physical & virtual controller support for startup TAP TO PLAY overlay!
@@ -2150,6 +2203,7 @@ class Vf1ViewerApp {
           ?.classList.toggle('gp-focused', gpSys.count > 0);
         if (
           this.gamepadCaptureAction === null &&
+          this.gamepadMacroCaptureTarget === null &&
           this.uiNavCooldownFrames === 0 &&
           (gpSys.anyPressed || gpSys.confirmPressed || gpSys.startPressed || vpNav.confirmPressed)
         ) {
@@ -2159,7 +2213,7 @@ class Vf1ViewerApp {
       }
 
       // Physical & virtual controller D-pad / Stick navigation & selection on REMATCH / 終了してデモへ!
-      if (this.matchEndWasVisible && this.gamepadCaptureAction === null) {
+      if (this.matchEndWasVisible && this.gamepadCaptureAction === null && this.gamepadMacroCaptureTarget === null) {
         const navMove =
           gpSys.leftPressed ||
           gpSys.rightPressed ||
@@ -2193,6 +2247,7 @@ class Vf1ViewerApp {
         if (
           this.endingTotalTicks >= 90 &&
           this.gamepadCaptureAction === null &&
+          this.gamepadMacroCaptureTarget === null &&
           (gpSys.confirmPressed || gpSys.startPressed || vpNav.confirmPressed)
         ) {
           this.finishArcadeEnding();
@@ -2565,6 +2620,12 @@ class Vf1ViewerApp {
       this.renderInputMonitorHud(p1In, p1FacingRight);
 
       return this.combat.getRenderFrame();
+    });
+
+    // Pause Free-Camera Reset button
+    document.getElementById('btn-pause-cam-reset')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.viewer.resetPausedCamera();
     });
 
     // Mobile drawer + tap outside sidebar to close when overlapping viewport
@@ -3153,8 +3214,10 @@ class Vf1ViewerApp {
     if (open) {
       this.renderMoveTesterList();
       this.syncGamepadMapUi();
-    } else if (this.gamepadCaptureAction !== null) {
-      this.setGamepadCaptureAction(null);
+      this.renderGamepadCustomMacroList();
+    } else {
+      if (this.gamepadCaptureAction !== null) this.setGamepadCaptureAction(null);
+      if (this.gamepadMacroCaptureTarget !== null) this.setGamepadMacroCaptureTarget(null);
     }
   }
 
@@ -3911,6 +3974,8 @@ class Vf1ViewerApp {
 
   private togglePauseState(): void {
     this.isPaused = !this.isPaused;
+    this.viewer.setPlayPaused(this.isPaused);
+    this.el('viewport-wrap').classList.toggle('play-paused', this.isPaused);
     if (this.isPaused) {
       this.bgm.pause();
     } else {
@@ -3967,19 +4032,123 @@ class Vf1ViewerApp {
   }
 
   private setGamepadCaptureAction(action: GamepadActionKey | null): void {
+    if (action !== null && this.gamepadMacroCaptureTarget !== null) {
+      this.gamepadMacroCaptureTarget = null;
+    }
     this.gamepadCaptureAction = action;
-    this.input.setUiCaptureMode(action !== null);
+    this.input.setUiCaptureMode(action !== null || this.gamepadMacroCaptureTarget !== null);
     document.querySelectorAll<HTMLButtonElement>('[data-gp-listen]').forEach((btn) => {
       const isMe = action !== null && btn.dataset.gpListen === action;
       btn.className = isMe ? 'btn btn-sm active-pose' : 'btn secondary btn-sm';
       btn.textContent = isMe ? '入力待ち…' : '割当';
     });
+    this.syncGamepadMacroCaptureButtons();
     const hint = document.getElementById('gp-capture-hint');
     if (hint) {
       hint.textContent = action
         ? 'コントローラの割り当てたいボタンを押してください（もう一度「入力待ち…」を押すとキャンセル）。'
         : '各ボタンをプルダウン選択、または「割当」押下後にコントローラのボタンを押して変更できます（自動保存）。';
     }
+  }
+
+  private setGamepadMacroCaptureTarget(target: 'new' | string | null): void {
+    if (target !== null && this.gamepadCaptureAction !== null) {
+      this.gamepadCaptureAction = null;
+      document.querySelectorAll<HTMLButtonElement>('[data-gp-listen]').forEach((btn) => {
+        btn.className = 'btn secondary btn-sm';
+        btn.textContent = '割当';
+      });
+    }
+    this.gamepadMacroCaptureTarget = target;
+    this.input.setUiCaptureMode(target !== null || this.gamepadCaptureAction !== null);
+    this.syncGamepadMacroCaptureButtons();
+    const hint = document.getElementById('gp-capture-hint');
+    if (hint) {
+      hint.textContent = target
+        ? 'コマンドを割り当てる物理コントローラのボタンを押してください（再押下でキャンセル）。'
+        : '各ボタンをプルダウン選択、または「割当」押下後にコントローラのボタンを押して変更できます（自動保存）。';
+    }
+  }
+
+  private syncGamepadMacroCaptureButtons(): void {
+    const newBtn = document.getElementById('btn-gp-macro-capture') as HTMLButtonElement | null;
+    if (newBtn) {
+      const isNew = this.gamepadMacroCaptureTarget === 'new';
+      newBtn.className = isNew ? 'btn btn-sm active-pose gp-listen-btn' : 'btn secondary btn-sm gp-listen-btn';
+      newBtn.textContent = isNew ? '入力待ち…' : '割当';
+    }
+    document.querySelectorAll<HTMLButtonElement>('[data-gp-macro-listen]').forEach((btn) => {
+      const isMe = this.gamepadMacroCaptureTarget !== null && btn.dataset.gpMacroListen === this.gamepadMacroCaptureTarget;
+      btn.className = isMe ? 'btn btn-sm active-pose gp-listen-btn' : 'btn secondary btn-sm gp-listen-btn';
+      btn.textContent = isMe ? '待機…' : '割当';
+    });
+  }
+
+  private renderGamepadCustomMacroList(): void {
+    const listEl = document.getElementById('gp-macro-list');
+    if (!listEl) return;
+    const macros = this.input.getGamepadCustomMacros();
+    if (macros.length === 0) {
+      listEl.innerHTML =
+        '<div class="vpad-custom-empty">任意コマンド割当なし（Y/△ や LB/L1、L3/R3 等に必殺技・コンボを割当可）</div>';
+      return;
+    }
+    listEl.innerHTML = '';
+    for (const m of macros) {
+      const row = document.createElement('div');
+      row.className = 'vpad-custom-row gp-macro-row';
+
+      const btnSel = document.createElement('select');
+      btnSel.className = 'vpad-ca-sel gp-macro-btn-sel';
+      for (const optDef of GAMEPAD_BUTTON_OPTIONS) {
+        const opt = document.createElement('option');
+        opt.value = String(optDef.index);
+        opt.textContent = optDef.label.split(' ')[0] + (optDef.index >= 0 ? `(${optDef.index})` : '');
+        btnSel.appendChild(opt);
+      }
+      btnSel.value = String(m.buttonIdx);
+      btnSel.title = '割り当てる物理ボタン';
+      btnSel.addEventListener('change', () => {
+        this.input.updateGamepadCustomMacro(m.id, { buttonIdx: Number(btnSel.value) });
+      });
+
+      const capBtn = document.createElement('button');
+      capBtn.type = 'button';
+      capBtn.className = 'btn secondary btn-sm gp-listen-btn';
+      capBtn.dataset.gpMacroListen = m.id;
+      capBtn.textContent = '割当';
+      capBtn.addEventListener('click', () => {
+        if (this.gamepadMacroCaptureTarget === m.id) {
+          this.setGamepadMacroCaptureTarget(null);
+        } else {
+          this.setGamepadMacroCaptureTarget(m.id);
+        }
+      });
+
+      const cmdIn = document.createElement('input');
+      cmdIn.type = 'text';
+      cmdIn.className = 'vpad-ca-input vpad-cmd-in';
+      cmdIn.value = m.macro;
+      cmdIn.title = 'コマンド入力順（例: →→+P / ←→→+P+K / ↘+K,K,K）';
+      cmdIn.addEventListener('change', () => {
+        this.input.updateGamepadCustomMacro(m.id, { macro: cmdIn.value });
+      });
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'btn secondary btn-sm vpad-del-btn';
+      delBtn.textContent = '×';
+      delBtn.title = 'この割当を削除';
+      delBtn.addEventListener('click', () => {
+        if (this.gamepadMacroCaptureTarget === m.id) this.setGamepadMacroCaptureTarget(null);
+        this.input.removeGamepadCustomMacro(m.id);
+        this.renderGamepadCustomMacroList();
+      });
+
+      row.append(btnSel, capBtn, cmdIn, delBtn);
+      listEl.appendChild(row);
+    }
+    this.syncGamepadMacroCaptureButtons();
   }
 
   private syncGamepadMapUi(): void {
@@ -4047,9 +4216,76 @@ class Vf1ViewerApp {
 
     document.getElementById('btn-gp-reset')?.addEventListener('click', () => {
       this.setGamepadCaptureAction(null);
+      this.setGamepadMacroCaptureTarget(null);
       this.input.resetGamepadMap();
+      this.input.resetGamepadCustomMacros();
       this.syncGamepadMapUi();
+      this.renderGamepadCustomMacroList();
     });
+
+    // Populate physical-button selector & bind custom command macro editor for Gamepad
+    const gpBtnSel = document.getElementById('gp-macro-btn-sel') as HTMLSelectElement | null;
+    if (gpBtnSel) {
+      gpBtnSel.innerHTML = '';
+      for (const optDef of GAMEPAD_BUTTON_OPTIONS) {
+        const opt = document.createElement('option');
+        opt.value = String(optDef.index);
+        opt.textContent = optDef.label;
+        gpBtnSel.appendChild(opt);
+      }
+      gpBtnSel.value = '3'; // Default to free Y / △ (Btn 3)!
+    }
+    const gpPreset = document.getElementById('gp-macro-preset') as HTMLSelectElement | null;
+    const gpCmdIn = document.getElementById('gp-macro-cmd') as HTMLInputElement | null;
+    const gpLblIn = document.getElementById('gp-macro-label') as HTMLInputElement | null;
+    gpPreset?.addEventListener('change', () => {
+      const [cmd, shortLbl] = gpPreset.value.split('\t');
+      if (cmd && gpCmdIn) gpCmdIn.value = cmd;
+      if (shortLbl && gpLblIn) gpLblIn.value = shortLbl.slice(0, 8);
+    });
+    document.getElementById('btn-gp-macro-bs')?.addEventListener('click', () => {
+      if (!gpCmdIn) return;
+      gpCmdIn.value = gpCmdIn.value.slice(0, -1);
+      gpCmdIn.focus();
+    });
+    document.getElementById('gp-macro-token-pad')?.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-gpmt]');
+      if (!btn || !gpCmdIn) return;
+      const tok = btn.dataset.gpmt || '';
+      if (tok === 'CLR') {
+        gpCmdIn.value = '';
+      } else {
+        gpCmdIn.value += tok;
+      }
+      if (gpLblIn && (!gpLblIn.value.trim() || gpLblIn.value === '→→+P')) {
+        gpLblIn.value = gpCmdIn.value.replace(/\s+/g, '').slice(0, 8);
+      }
+    });
+    document.getElementById('btn-gp-macro-capture')?.addEventListener('click', () => {
+      if (this.gamepadMacroCaptureTarget === 'new') {
+        this.setGamepadMacroCaptureTarget(null);
+      } else {
+        this.setGamepadMacroCaptureTarget('new');
+      }
+    });
+    document.getElementById('btn-gp-macro-add')?.addEventListener('click', () => {
+      if (!gpCmdIn || !gpBtnSel) return;
+      const cmd = gpCmdIn.value.trim();
+      if (!cmd) return;
+      const btnIdx = Number(gpBtnSel.value);
+      const lbl = gpLblIn?.value.trim() || cmd.replace(/\s+/g, '').slice(0, 8);
+      const added = this.input.addGamepadCustomMacro(Number.isFinite(btnIdx) ? btnIdx : -1, cmd, lbl);
+      if (added) {
+        // Advance selector to next free physical button (3 -> 4 -> 8 -> 10 -> 11)
+        const freeCycle = [3, 4, 8, 10, 11];
+        const used = new Set(this.input.getGamepadCustomMacros().map((x) => x.buttonIdx));
+        const nextFree = freeCycle.find((b) => !used.has(b));
+        if (nextFree !== undefined) gpBtnSel.value = String(nextFree);
+        this.renderGamepadCustomMacroList();
+      }
+    });
+
+    this.renderGamepadCustomMacroList();
     this.updateGamepadStatusUi();
   }
 
@@ -4261,20 +4497,31 @@ class Vf1ViewerApp {
 
     const isInfTimer = this.moveTester.isAutoRunning || !!snap.timerUnlimited;
     // Fast-path 60Hz timer update (isolated from HP/names/banners so centisecond ticks do ZERO extra DOM work!)
-    const timerKey = isInfTimer ? 'INF' : `${snap.timerSec}:${snap.timerCentis}`;
+    // Renders authentic 1993 VF1 V60 ROM bitmap digits (0x1C069D + 0x1C068F + 0x1C06E3) when ROM is loaded!
+    const hasRomTimer = !!this.romFont && !isInfTimer;
+    const timerKey = isInfTimer ? 'INF' : `${hasRomTimer ? 'R' : 'T'}:${snap.timerSec}:${snap.timerCentis}`;
     if (timerKey !== this.lastHudTimerKey) {
       this.lastHudTimerKey = timerKey;
       const timerEl = this.el('hud-timer');
+      const timerCanvas = document.getElementById('hud-timer-canvas') as HTMLCanvasElement | null;
       const secEl = this.el('hud-timer-sec');
       const csWrap = this.el('hud-timer-cs-wrap');
       const csEl = this.el('hud-timer-cs');
-      if (isInfTimer) {
-        secEl.textContent = '∞';
+      if (hasRomTimer && timerCanvas && this.romFont!.drawRoundTimerToCanvas(timerCanvas, snap.timerSec, snap.timerCentis)) {
+        timerCanvas.style.display = 'block';
+        secEl.style.display = 'none';
         csWrap.style.display = 'none';
       } else {
-        secEl.textContent = String(snap.timerSec).padStart(2, '0');
-        csEl.textContent = String(snap.timerCentis).padStart(2, '0');
-        csWrap.style.display = '';
+        if (timerCanvas) timerCanvas.style.display = 'none';
+        secEl.style.display = '';
+        if (isInfTimer) {
+          secEl.textContent = '∞';
+          csWrap.style.display = 'none';
+        } else {
+          secEl.textContent = String(snap.timerSec).padStart(2, '0');
+          csEl.textContent = String(snap.timerCentis).padStart(2, '0');
+          csWrap.style.display = '';
+        }
       }
       timerEl.classList.toggle('low', !isInfTimer && snap.timerSec <= 9);
     }
@@ -5254,44 +5501,50 @@ class Vf1ViewerApp {
   }
 
   private populateCustomMovePresetOptions(): void {
-    const sel = document.getElementById('vpad-add-move-preset') as HTMLSelectElement | null;
-    if (!sel) return;
-    const prevVal = sel.value;
-    sel.innerHTML = '';
+    const targets = [
+      document.getElementById('vpad-add-move-preset') as HTMLSelectElement | null,
+      document.getElementById('gp-macro-preset') as HTMLSelectElement | null,
+    ].filter((el): el is HTMLSelectElement => el !== null);
+    if (targets.length === 0) return;
 
-    const quickGroup = document.createElement('optgroup');
-    quickGroup.label = '同時押し（ボタン単体 / コンボ）';
+    const fName = this.shortFighterName(this.p1FighterId);
+    const rows = getFighterCommandList(this.p1FighterId);
     const quickPresets: Array<[string, string, string]> = [
       ['P+G', 'P+G', 'P+G (投げ)'],
       ['P+K', 'P+K', 'P+K (同時押し)'],
       ['K+G', 'K+G', 'K+G (同時押し)'],
       ['P+K+G', 'P+K+G', 'P+K+G (3ボタン同時)'],
     ];
-    for (const [cmd, lbl, desc] of quickPresets) {
-      const opt = document.createElement('option');
-      opt.value = `${cmd}\t${lbl}`;
-      opt.textContent = desc;
-      quickGroup.appendChild(opt);
-    }
-    sel.appendChild(quickGroup);
 
-    const fName = this.shortFighterName(this.p1FighterId);
-    const moveGroup = document.createElement('optgroup');
-    moveGroup.label = `${fName} の技リストから選択`;
-    const rows = getFighterCommandList(this.p1FighterId);
-    for (const [cmd, label] of rows) {
-      // Skip non-playable movement notes
-      if (!/[PKG]/i.test(cmd)) continue;
-      const shortLbl = suggestShortMoveLabel(label, cmd);
-      const opt = document.createElement('option');
-      opt.value = `${cmd}\t${shortLbl}`;
-      opt.textContent = `${cmd} — ${label}`;
-      moveGroup.appendChild(opt);
-    }
-    sel.appendChild(moveGroup);
+    for (const sel of targets) {
+      const prevVal = sel.value;
+      sel.innerHTML = '';
 
-    if (prevVal && Array.from(sel.options).some((o) => o.value === prevVal)) {
-      sel.value = prevVal;
+      const quickGroup = document.createElement('optgroup');
+      quickGroup.label = '同時押し（ボタン単体 / コンボ）';
+      for (const [cmd, lbl, desc] of quickPresets) {
+        const opt = document.createElement('option');
+        opt.value = `${cmd}\t${lbl}`;
+        opt.textContent = desc;
+        quickGroup.appendChild(opt);
+      }
+      sel.appendChild(quickGroup);
+
+      const moveGroup = document.createElement('optgroup');
+      moveGroup.label = `${fName} の技リストから選択`;
+      for (const [cmd, label] of rows) {
+        if (!/[PKG]/i.test(cmd)) continue;
+        const shortLbl = suggestShortMoveLabel(label, cmd);
+        const opt = document.createElement('option');
+        opt.value = `${cmd}\t${shortLbl}`;
+        opt.textContent = `${cmd} — ${label}`;
+        moveGroup.appendChild(opt);
+      }
+      sel.appendChild(moveGroup);
+
+      if (prevVal && Array.from(sel.options).some((o) => o.value === prevVal)) {
+        sel.value = prevVal;
+      }
     }
   }
 

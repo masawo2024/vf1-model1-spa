@@ -178,6 +178,11 @@ export class Model1Viewer {
   private camSmoothedDist = 5.7725;
   private camCurrentYaw = 0;
   private camCurrentHeight = 1.333;
+  // Pause Free-Orbit Camera state (enabled while gameplay is paused so user can inspect frozen 3D scene!)
+  private playPaused = false;
+  private pauseSavedCamPos = new THREE.Vector3();
+  private pauseSavedCamLook = new THREE.Vector3();
+  private pauseSavedCamFov = 32.209;
   // Exact V60 0xFF2082..0xFF22B9 yaw-freeze cooldown (FF[R25] = 15f@30Hz = 0.50s) during jumps/throws/close swaps!
   private camYawLockSec = 0;
   private stageVerticalOffsetPct = 0;
@@ -430,6 +435,7 @@ export class Model1Viewer {
   public setPlayMode(active: boolean): void {
     if (active) {
       this.sceneMode = 'play';
+      this.playPaused = false;
       this.controls.enabled = false;
       this.rotAngle = 0;
       this.modelGroup.rotation.y = 0;
@@ -439,6 +445,7 @@ export class Model1Viewer {
       this.camera.position.copy(this.camCurrentPos);
       this.camera.lookAt(this.camCurrentLook);
     } else {
+      this.playPaused = false;
       this.controls.enabled = true;
       if (this.sceneMode === 'play') {
         this.sceneMode = 'arena';
@@ -446,6 +453,46 @@ export class Model1Viewer {
         this.controls.update();
       }
     }
+  }
+
+  /**
+   * Toggle interactive free-orbit / pan / zoom camera while gameplay is paused!
+   * Freezes fighter poses & combat camera cleanly while letting the player inspect any 3D angle,
+   * and restores the exact pre-pause broadcast camera immediately upon resuming.
+   */
+  public setPlayPaused(paused: boolean): void {
+    if (this.playPaused === paused) return;
+    this.playPaused = paused;
+    if (this.sceneMode !== 'play') return;
+    if (paused) {
+      this.pauseSavedCamPos.copy(this.camera.position);
+      this.pauseSavedCamLook.copy(this.camCurrentLook);
+      this.pauseSavedCamFov = this.camera.fov;
+      this.controls.target.copy(this.camCurrentLook);
+      this.controls.enableRotate = true;
+      this.controls.enableZoom = true;
+      this.controls.enablePan = true;
+      this.controls.enabled = true;
+      this.controls.update();
+    } else {
+      this.controls.enabled = false;
+      this.camera.position.copy(this.pauseSavedCamPos);
+      this.camCurrentPos.copy(this.pauseSavedCamPos);
+      this.camCurrentLook.copy(this.pauseSavedCamLook);
+      if (Math.abs(this.camera.fov - this.pauseSavedCamFov) > 0.05) {
+        this.camera.fov = this.pauseSavedCamFov;
+        this.camera.updateProjectionMatrix();
+      }
+      this.camera.lookAt(this.camCurrentLook);
+    }
+  }
+
+  /** Reset paused free-orbit camera back to the exact paused broadcast camera view. */
+  public resetPausedCamera(): void {
+    if (!this.playPaused || this.sceneMode !== 'play') return;
+    this.camera.position.copy(this.pauseSavedCamPos);
+    this.controls.target.copy(this.pauseSavedCamLook);
+    this.controls.update();
   }
 
   public triggerResize(): void {
@@ -966,7 +1013,9 @@ export class Model1Viewer {
       this.lastRender = now;
 
       const dtSec = Math.min(renderDtMs / 1000, 0.1);
-      this.animTimeSec += dtSec;
+      if (!(this.sceneMode === 'play' && this.playPaused)) {
+        this.animTimeSec += dtSec;
+      }
 
       if (this.sceneMode === 'play') {
         // Fixed 60 Hz deterministic VF1 simulation loop (independent of 30/60/120Hz render rate)
@@ -980,7 +1029,10 @@ export class Model1Viewer {
           }
         }
 
-        if (this.latestPlayFrame) {
+        if (this.playPaused) {
+          // Frozen 3D gameplay scene with full interactive OrbitControls (drag orbit, wheel/pinch zoom, right-drag/2-finger pan)
+          this.controls.update();
+        } else if (this.latestPlayFrame) {
           const {
             p1,
             p2,

@@ -911,6 +911,14 @@ export class Vf1CombatEngine {
     return this.replaySubTick >= this.replayClip.length + 18;
   }
 
+  /** Exact V60 floor elevation at world (x, z): 0 on the stone ring deck, OUTER_GROUND_Y (-0.50m) off-deck! */
+  private getFloorYAt(x: number, z: number): number {
+    return this.ringOutEnabled &&
+      (Math.abs(x) > this.ringDeckHalfExtent || Math.abs(z) > this.ringDeckHalfExtent)
+      ? OUTER_GROUND_Y
+      : 0;
+  }
+
   public setDifficulty(diff: CpuDifficulty): void {
     this.difficulty = diff;
   }
@@ -1976,21 +1984,16 @@ export class Vf1CombatEngine {
         f.vy = Math.min(f.vy, -0.8);
         return;
       }
-      // Physical vertical mat bounce when hit by a down attack (preserves knockdown state & downHitTaken!)
-      if (f.y > 0 || f.vy > 0) {
-        f.vy += VF1_GRAVITY * DT;
+      // Physical vertical drop / mat bounce when hit by a down attack or resting off the ring deck
+      const kdFloorY = this.getFloorYAt(f.x, f.z);
+      if (f.y > kdFloorY + 0.002 || f.vy !== 0) {
+        f.vy += VF1_V60_GRAVITY * DT;
         f.y += f.vy * DT;
-        if (f.y <= 0 && f.vy <= 0) {
-          f.y = 0;
+        if (f.y <= kdFloorY && f.vy <= 0) {
+          f.y = kdFloorY;
           f.vy = 0;
-          const isOutsideRing =
-            this.ringOutEnabled &&
-            (Math.abs(f.x) > this.ringDeckHalfExtent || Math.abs(f.z) > this.ringDeckHalfExtent);
-          if (!isOutsideRing) {
-            this.sfxQueue.push({ kind: 'matLand', fighterId: f.fighterId, isOutside: false });
-          } else {
-            this.sfxQueue.push({ kind: 'matLand', fighterId: f.fighterId, isOutside: true });
-          }
+          const isOutsideRing = kdFloorY < -0.01;
+          this.sfxQueue.push({ kind: 'matLand', fighterId: f.fighterId, isOutside: isOutsideRing });
         }
       }
       if (f.downHitReactFrames > 0) {
@@ -2090,7 +2093,7 @@ export class Vf1CombatEngine {
       f.postThrowDown = false;
       f.airLandBounce = false;
       f.downHitReactFrames = 0;
-      f.y = 0;
+      f.y = this.getFloorYAt(f.x, f.z);
       f.vy = 0;
       f.vx = 0;
       f.vz = 0;
@@ -2424,6 +2427,16 @@ export class Vf1CombatEngine {
           f.pounceStepX = 0;
           f.pounceStepZ = 0;
         }
+        // If short-hop pounce travels past the solid stone deck onto an outer-ground target, drop cleanly under V60 gravity!
+        const pounceFloorY = this.getFloorYAt(f.x, f.z);
+        if (!f.pounceIsHigh && (f.y > pounceFloorY + 0.002 || f.vy !== 0)) {
+          f.vy += VF1_V60_GRAVITY * DT;
+          f.y += f.vy * DT;
+          if (f.y <= pounceFloorY) {
+            f.y = pounceFloorY;
+            f.vy = 0;
+          }
+        }
         f.vx = 0;
         f.vz = 0;
       } else {
@@ -2624,7 +2637,9 @@ export class Vf1CombatEngine {
       }
       if (
         hasFighterLowDown(f.fighterId) &&
-        (opp.state === 'knockdown' || (opp.state === 'getup' && (opp.getupKind ?? 'normal') === 'normal' && opp.stateFrame < 40)) &&
+        (opp.state === 'knockdown' ||
+          opp.state === 'ko' ||
+          (opp.state === 'getup' && (opp.getupKind ?? 'normal') === 'normal' && opp.stateFrame < 40)) &&
         effInp.pPressed &&
         !effInp.g &&
         (effInp.down || distToDown < 1.38)
@@ -2878,7 +2893,15 @@ export class Vf1CombatEngine {
       const spec = VF1_MOVES[f.moveId];
       const timing = getFighterMoveTiming(f.fighterId, f.moveId);
       this.emitMoveWhooshIfDue(f, timing);
-      if (f.moveId !== 'pounce' && f.y <= 0.01) {
+      if (f.moveId === 'pounce') {
+        if (f.moveFrame <= f.pounceHitFrame60) {
+          f.x += f.pounceStepX;
+          f.z += f.pounceStepZ;
+        } else {
+          f.pounceStepX = 0;
+          f.pounceStepZ = 0;
+        }
+      } else if (f.y <= 0.01) {
         const fwdX = Math.sin(f.facingYaw);
         const fwdZ = Math.cos(f.facingYaw);
         this.applyAttackRootAdvance(f, spec, timing, fwdX, fwdZ, 0.45);
@@ -2993,7 +3016,8 @@ export class Vf1CombatEngine {
       }
       return;
     }
-    if (f.y > 0 || f.vy !== 0) {
+    const curFloorY = this.getFloorYAt(f.x, f.z);
+    if (f.y > curFloorY + 0.002 || f.vy !== 0) {
       const physGrav =
         f.state === 'juggle' || f.state === 'knockdown' || f.state === 'ko'
           ? VF1_V60_GRAVITY
@@ -3520,8 +3544,9 @@ export class Vf1CombatEngine {
       const tFrames30 = pTbl.high170A;
       const flightTime = tFrames30 / 30;
       const flightFrames60 = tFrames30 * 2;
+      const targetFloorY = this.getFloorYAt(targetX, targetZ);
       f.y = startY;
-      f.vy = 0.5 * effG * flightTime + (0 - startY) / flightTime;
+      f.vy = 0.5 * effG * flightTime + (targetFloorY - startY) / flightTime;
       f.pounceGravity = -effG;
       f.pounceHitFrame60 = flightFrames60;
       f.pounceStepX = dx / flightFrames60;
@@ -3957,8 +3982,10 @@ export class Vf1CombatEngine {
         (def.state === 'getup' && defPelvisY <= 0.85));
     if (isLandingDownHit) {
       if (!spec.hitsDowned) return;
-      // On high-leap pounce, attacker MUST have actually touched down (y <= 0.12) so hit & animation frame 670 align 1:1!
-      if (spec.isPounce && att.pounceIsHigh && att.y > 0.12) return;
+      // On high-leap pounce, attacker MUST have actually touched down onto the local floor (0 on deck, -0.50m off-deck)
+      // so hit & animation frame 670 align 1:1 both inside AND outside the ring!
+      const attFloorY = this.getFloorYAt(att.x, att.z);
+      if (spec.isPounce && att.pounceIsHigh && att.y > attFloorY + 0.12) return;
       if (att.moveHitCount >= 1) return;
       if (!isPostKoFollowUp && def.downHitTaken) return;
 
@@ -4009,7 +4036,8 @@ export class Vf1CombatEngine {
       if (!downConnected) return;
 
       // Transition just-landing juggle OR interrupted getup cleanly back to grounded knockdown
-      // (preserve 'ko' state during post-KO follow-up!)
+      // preserving EXACT local floor height (0 on ring deck, OUTER_GROUND_Y = -0.50m outside the ring — NEVER teleport up to Y=0!)
+      const defFloorY = this.getFloorYAt(def.x, def.z);
       if (!isPostKoFollowUp && (def.state === 'juggle' || def.state === 'getup')) {
         def.state = 'knockdown';
         def.stateFrame = 22;
@@ -4018,7 +4046,7 @@ export class Vf1CombatEngine {
         def.queuedGetup = null;
         def.getupMashCount = 0;
         def.invulnFrames = 0;
-        def.y = 0;
+        def.y = defFloorY;
         def.vy = 0;
         def.juggleCount = 0;
       }
@@ -4037,7 +4065,7 @@ export class Vf1CombatEngine {
       const pushX = pLen > 0.001 ? pdx / pLen : Math.sin(att.facingYaw);
       const pushZ = pLen > 0.001 ? pdz / pLen : Math.cos(att.facingYaw);
       def.vy = 0;
-      def.y = 0;
+      def.y = defFloorY;
       def.vx = pushX * (spec.isPounce ? 1.1 : 0.7);
       def.vz = pushZ * (spec.isPounce ? 1.1 : 0.7);
       def.downHitReactFrames = 26;
@@ -4045,7 +4073,7 @@ export class Vf1CombatEngine {
       // so a down-attack KO rests with head/neck completely flat on the ring mat (never frozen raised!).
       def.airLandBounce = false;
       def.postThrowDown = true;
-      this.sparkQueue.push({ x: def.x, y: 0.25, z: def.z, kind: 'heavy' });
+      this.sparkQueue.push({ x: def.x, y: defFloorY + 0.25, z: def.z, kind: 'heavy' });
       const pounceTbl = spec.isPounce ? this.getPounceTbl(att.fighterId) : undefined;
       const downRom = getV60RomMoveData(att.fighterId, att.moveId);
       const rawDownDmg = pounceTbl
@@ -4482,7 +4510,7 @@ export class Vf1CombatEngine {
         def.stateFrame = 0;
         def.postThrowDown = false;
         def.airLandBounce = false;
-        def.y = 0;
+        def.y = this.getFloorYAt(def.x, def.z);
         def.vy = 0;
         def.vx = pushDirX * vGroundKo;
         def.vz = pushDirZ * vGroundKo;
@@ -4507,7 +4535,7 @@ export class Vf1CombatEngine {
       def.postThrowDown = false;
       def.airLandBounce = false;
       def.downHitTaken = false;
-      def.y = 0;
+      def.y = this.getFloorYAt(def.x, def.z);
       def.vy = 0;
       def.vx = pushDirX * (vLaunchTotal * 0.55);
       def.vz = pushDirZ * (vLaunchTotal * 0.55);
@@ -4745,9 +4773,14 @@ export class Vf1CombatEngine {
 
       if (this.ringOutEnabled) {
         const dropStartFrame = Math.max(8, t.slam60 - 20);
-        // Attacker live gravity off solid stone deck (V60 -5E[R25] / -28[R25]):
-        const attOffNow = isOffDeck(liveAx, liveAz);
-        if (attOffNow && (att.y < -0.001 || t.frame >= dropStartFrame || liveAy < 0.72)) {
+        // Attacker live gravity off solid stone deck (V60 0xFED2D0..0xFED4DF):
+        // For diving/grounded-ending throws (e.g. Sarah/Jacky Neckbreaker B2#13 where the horizontal body
+        // overhangs +0.85m past the pelvis), crossing ringHalfExtent during the dive ALSO begins real
+        // -9.8 m/s² gravity fall straight toward OUTER_GROUND_Y (-0.50m) instead of landing at Y=0!
+        const attOffNow =
+          isOffDeck(liveAx, liveAz) ||
+          (t.atkEndsGrounded && t.frame >= dropStartFrame && isOverRim(liveAx, liveAz));
+        if (attOffNow && (t.frame >= 4 || att.y < -0.001 || liveAy < 0.72)) {
           if (!t.atkTouchedOuter) {
             t.atkDropVy += VF1_V60_GRAVITY * DT;
             att.y += t.atkDropVy * DT;
@@ -4767,8 +4800,10 @@ export class Vf1CombatEngine {
           }
         }
         // Defender live gravity off solid stone deck:
-        const defOffNow = isOffDeck(liveDx, liveDz);
-        if (defOffNow && (def.y < -0.001 || t.frame >= dropStartFrame || liveDy < 0.72)) {
+        const defOffNow =
+          isOffDeck(liveDx, liveDz) ||
+          (!t.defEndsStanding && t.frame >= dropStartFrame && isOverRim(liveDx, liveDz));
+        if (defOffNow && (t.frame >= 4 || def.y < -0.001 || liveDy < 0.72)) {
           if (!t.defTouchedOuter) {
             t.defDropVy += VF1_V60_GRAVITY * DT;
             def.y += t.defDropVy * DT;
@@ -4916,8 +4951,14 @@ export class Vf1CombatEngine {
 
     // Determine off-deck status BEFORE clearing activeThrow so grounded-ending attackers (e.g. Sarah B2#13)
     // keep their exact t.yaw orientation instead of flipping 180° head-over-feet on outer-ground landing!
-    const attOffDeck = isOffDeck(att.x, att.z) || t.atkTouchedOuter;
-    const defOffDeck = isOffDeck(def.x, def.z) || t.defTouchedOuter;
+    const attOffDeck =
+      isOffDeck(att.x, att.z) ||
+      t.atkTouchedOuter ||
+      (t.atkEndsGrounded && isOverRim(att.x, att.z));
+    const defOffDeck =
+      isOffDeck(def.x, def.z) ||
+      t.defTouchedOuter ||
+      (!t.defEndsStanding && isOverRim(def.x, def.z));
 
     const fdx = def.x - att.x;
     const fdz = def.z - att.z;

@@ -167,8 +167,11 @@ export interface FighterV60MotionTable {
   bk: MotionRef;
   /** Authentic 1993 VF1 ↘+P (Down-Forward + P: Akira 猛虎硬爬山, Lau 虎砲, Wolf/Jeffry Upper, etc.) */
   dfP: MotionRef;
-  /** Authentic 1993 VF1 ↘+K (Down-Forward + K: Pai 旋裁腿, Lau 地掃腿, Kage 影すくい, Akira 側腿, etc.) */
+  /** Authentic 1993 VF1 ↘+K (Down-Forward + K: Pai 旋裁腿, Lau 地掃腿, Kage 影すくい, Sarah ミラージュキック1段目, etc.) */
   dfK: MotionRef;
+  /** Exact V60 ROM Sarah Mirage Kick 2nd & 3rd hits (0x1A0[R17] B2#371 -> B2#392 -> B2#427)! */
+  mirage2?: MotionRef;
+  mirage3?: MotionRef;
   dashP: MotionRef;
   /** Authentic 1993 VF1 →→+K (Dash Kick: Akira 連環腿 B2#454, Wolf Dropkick, Pai 旋風脚, Kage 龍尾閃, etc.) */
   dashK: MotionRef;
@@ -399,13 +402,13 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     cp: { bank: 2, id: 357 },        // k=26  (15f) Wolf Low Punch
     ck: { bank: 2, id: 384 },        // k=28  (26f) Wolf Low Kick
     bp: { bank: 2, id: 446 },        // Cmd[10] (35f, limb=1 shldrR, dmg=70) ショルダータックル Shoulder Tackle (←→+P / ←+P)!
-    bk: { bank: 2, id: 519 },        // k=50    (28f) ローリングソバット Spin Kick (forward AR@f6 y=0.96m)!
+    bk: { bank: 2, id: 522 },        // 0x060[R17] v764 (25f, yaw=8->180° 172° spin!, dmg=28, legR) ローリングソバット Rolling Sobat!
     dfP: { bank: 2, id: 164 },       // k=100   (25f) ボディブロー / アッパー (↘+P)!
-    dfK: { bank: 2, id: 517 },       // k=48    (18f) ローニー / ミドルキック (↘+K)!
+    dfK: { bank: 2, id: 386 },       // 0x1A0[R17] v628 (29f, dZ=+0.87m, dmg=28, legR) サイドキック Side Kick (↘+K)!
     dashP: { bank: 2, id: 31 },      // Cmd[9]  (44f, limb=23 armL, dmg=40) ショートラリアット Short Lariat (→→+P)!
     dashK: { bank: 2, id: 144 },     // k=41    (30f) ドロップキック True Flying Dropkick (→→+K, pelY=1.85m)!
     sigPK: { bank: 2, id: 162 },     // 0x224[R17] k=137 (24f, limb=4 elbL, dmg=20) エルボーバット Elbow Butt (↓長押し→+P / P+K)!
-    sigKG: { bank: 2, id: 386 },     // k=94    (29f) フライングニールキック (K+G)!
+    sigKG: { bank: 2, id: 521 },     // 0x0A8[R17] v763 (30f, pelY=2.01m, yaw=180°, pitch=-73..36°, dmg=48, fullLegL) フライングニールキック (K+G)!
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Wolf Power Combo
     kk: { bank: 2, id: 388 },        // k=109   (26f) Wolf Boot
     throwAtk: { bank: 2, id: 207 },  // Cmd[39] (70f) フロントスープレックス / ボディスラム Wolf Normal P+G Throw!
@@ -450,9 +453,9 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     cp: { bank: 2, id: 358 },        // k=26  (15f) Jeffry Low Punch
     ck: { bank: 2, id: 379 },        // k=28  (26f) Jeffry Low Kick
     bp: { bank: 2, id: 161 },        // k=101   (25f) ハンマーパンチ Hammer!
-    bk: { bank: 2, id: 519 },        // k=50    (28f) ヒールキック Heel Kick (forward AR@f6 y=0.96m)!
+    bk: { bank: 2, id: 522 },        // 0x060[R17] v764 (25f, 172° spin!) スピンヒールキック Spin Heel Kick!
     dfP: { bank: 2, id: 160 },       // k=100   (25f) アッパーカット Uppercut (↘+P)!
-    dfK: { bank: 2, id: 517 },       // k=48    (18f) トーキック Toe Kick (↘+K)!
+    dfK: { bank: 2, id: 381 },       // 0x1A0[R17] v623 (29f, dmg=28, legR) サイドキック Side Kick (↘+K)!
     dashP: { bank: 2, id: 433 },     // Cmd[9]  (23f, limb=3 elbR, dmg=20) ダッシュエルボー Dash Elbow (→→+P)!
     dashK: { bank: 2, id: 144 },     // k=41    (30f, limb=9 legR, dmg=50) ドロップキック Dropkick (→→+K)!
     sigPK: { bank: 2, id: 441 },     // Cmd[38] -> v683 (37f, limb=13 bothHands, dmg=30) ダブルハンマー Double Hammer (←→+P / P+K)!
@@ -556,7 +559,9 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     bp: { bank: 2, id: 226 },        // (24f)   スピンバックナックル Spin Backfist (yaw=0->-133->0°)!
     bk: { bank: 2, id: 39 },         // k=24    (28f) スピンハイキック Spin High Kick (yaw=172->0°, AR y=1.28m, HIGH, dmg=36)!
     dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) アッパーカット Uppercut (↘+P, MID, dmg=20)!
-    dfK: { bank: 2, id: 625 },       // Cmd[37] (25f) ジャックナイフキック Jackknife Kick (↘+K, yaw=-77°, AL y=1.57m, MID, dmg=30)!
+    dfK: { bank: 2, id: 371 },       // 0x1A0[R17] v613 (27f, dZ=+0.85m, MID, dmg=10) ミラージュキック1段目 (↘+K)!
+    mirage2: { bank: 2, id: 392 },   // V60 chain v613->v634 (25f, HIGH, dmg=20) ミラージュキック2段目 (↘+K, K)!
+    mirage3: { bank: 2, id: 427 },   // V60 chain v634->v669 (29f, HIGH, dmg=30) ミラージュキック3段目 (↘+K, K, K)!
     lowKG: { bank: 2, id: 272 },     // Cmd[18] (30f) レッグスライサー Leg Slicer (↓+K+G, pelY=0.73..0.77, AR y=0.79m, LOW, dmg=26)!
     dashP: { bank: 1, id: 56 },      // 234[R17] vid=57 (20f, limb=3, MID, dmg=12) ライジングエルボー Rising Elbow (was mistakenly B2#309 straight punch!)
     dashK: { bank: 2, id: 463 },     // Cmd[31] (34f) ダッシュニー / フライングキック Flying Kick (→→+K, dZ:+1.96m, MID, dmg=30)!
@@ -738,6 +743,8 @@ export function resolveAttackRomClip(
   if (moveId === 'bk') return getMotion(catalog, tbl.bk);
   if (moveId === 'dfP') return getMotion(catalog, tbl.dfP);
   if (moveId === 'dfK') return getMotion(catalog, tbl.dfK);
+  if (moveId === 'mirage2') return getMotion(catalog, tbl.mirage2 ?? tbl.k);
+  if (moveId === 'mirage3') return getMotion(catalog, tbl.mirage3 ?? tbl.k);
   if (moveId === 'dashP') return getMotion(catalog, tbl.dashP);
   if (moveId === 'dashK') return getMotion(catalog, tbl.dashK);
   if (moveId === 'dashKK') return getMotion(catalog, tbl.dashKK ?? tbl.dashK);

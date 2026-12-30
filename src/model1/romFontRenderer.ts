@@ -56,6 +56,8 @@ export class Vf1RomFontRenderer {
   private readonly palG = new Uint8Array(4096);
   private readonly palB = new Uint8Array(4096);
   private readonly tilemapRom: Uint8Array | null;
+  /** Reusable zero-allocation 48x24 RGBA scratch buffer for 60Hz V60 round timer rendering */
+  private readonly timerRgbaBuf = new Uint8ClampedArray(48 * 24 * 4);
 
   private constructor(bank01: Uint8Array, tilemapRom: Uint8Array | null) {
     this.tilemapRom = tilemapRom;
@@ -296,6 +298,53 @@ export class Vf1RomFontRenderer {
       return this.renderLines([`STAGE ${Math.max(1, stageNum)}`], 'yellow');
     }
     return { width, height, rgba };
+  }
+
+  /**
+   * Render the exact 1993 Sega Model 1 VF1 Top-Center Round Timer (`30"00` .. `00"00`)
+   * straight from V60 `0xFF8CE1..0xFF9170` ROM tilemaps & palettes:
+   *   - Seconds tens/ones : `0x1C069D` (16×24px, baseWord = 0x8C00, Pal Bank 0x18) at x=0, 16
+   *   - Quote mark `"`    : `0x1C068F` (16×8px,  FF3986)                           at x=32, y=0
+   *   - Centiseconds 0..9 : `0x1C06E3` (8×16px,  baseWord = 0x8C80, Pal Bank 0x19) at x=32, 40, y=8
+   * Total exact inner canvas = 48×24px (zero heap allocations per tick!).
+   */
+  public renderRoundTimer(sec: number, centis: number): RenderedRomText | null {
+    const tm = this.tilemapRom;
+    if (!tm) return null;
+    const width = 48;
+    const height = 24;
+    const rgba = this.timerRgbaBuf;
+    rgba.fill(0);
+
+    const sClamped = Math.max(0, Math.min(99, Math.floor(sec)));
+    const csClamped = Math.max(0, Math.min(99, Math.floor(centis)));
+    const sTens = Math.floor(sClamped / 10);
+    const sOnes = sClamped % 10;
+    const csTens = Math.floor(csClamped / 10);
+    const csOnes = csClamped % 10;
+
+    const ok1 = this.blitFF54E1Digit(rgba, width, height, 0, 0, 0x1c069d, sTens, 0x8c00);
+    const ok2 = this.blitFF54E1Digit(rgba, width, height, 16, 0, 0x1c069d, sOnes, 0x8c00);
+    const okQ = this.blitFF3986(rgba, width, height, 32, 0, 0x1c068f);
+    const ok3 = this.blitFF54E1Digit(rgba, width, height, 32, 8, 0x1c06e3, csTens, 0x8c80);
+    const ok4 = this.blitFF54E1Digit(rgba, width, height, 40, 8, 0x1c06e3, csOnes, 0x8c80);
+    if (!ok1 || !ok2 || !okQ || !ok3 || !ok4) return null;
+    return { width, height, rgba };
+  }
+
+  public drawRoundTimerToCanvas(canvas: HTMLCanvasElement, sec: number, centis: number): boolean {
+    const rendered = this.renderRoundTimer(sec, centis);
+    if (!rendered) return false;
+    if (canvas.width !== rendered.width || canvas.height !== rendered.height) {
+      canvas.width = rendered.width;
+      canvas.height = rendered.height;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+    const imgData = ctx.createImageData(rendered.width, rendered.height);
+    imgData.data.set(rendered.rgba);
+    ctx.putImageData(imgData, 0, 0);
+    return true;
   }
 
   public drawArcadeStageBadgeToCanvas(canvas: HTMLCanvasElement, stageNum: number): boolean {

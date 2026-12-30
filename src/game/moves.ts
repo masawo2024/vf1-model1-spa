@@ -28,6 +28,8 @@ export type MoveId =
   | 'bk'
   | 'ck'
   | 'dfK'
+  | 'mirage2'
+  | 'mirage3'
   | 'dashK'
   | 'dashKK'
   | 'sigPK'
@@ -257,6 +259,47 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     reachOffset: 0.17,
     hitRadius: 0.19,
     lungeSpeed: 3.2,
+    sfxHeavy: true,
+  },
+  mirage2: {
+    id: 'mirage2',
+    label: 'ミラージュキック 2段目 (↘+K, K)',
+    startup: 8,
+    active: 5,
+    recovery: 37,
+    damage: 20,
+    hitLevel: 'high',
+    knockback: 1.5,
+    blockPush: 1.3,
+    launchY: 0,
+    hitstun: 24,
+    blockstun: 13,
+    hitstop: 4,
+    activeLimb: 'ankleR',
+    reachOffset: 0.16,
+    hitRadius: 0.19,
+    lungeSpeed: 1.4,
+    chainWindowStart: 4,
+    nextChainK: 'mirage3',
+  },
+  mirage3: {
+    id: 'mirage3',
+    label: 'ミラージュキック 3段目 Mirage Kick (↘+K, K, K)',
+    startup: 16,
+    active: 5,
+    recovery: 37,
+    damage: 30,
+    hitLevel: 'high',
+    knockback: 3.4,
+    blockPush: 2.0,
+    launchY: 3.4,
+    hitstun: 28,
+    blockstun: 15,
+    hitstop: 7,
+    activeLimb: 'ankleR',
+    reachOffset: 0.18,
+    hitRadius: 0.2,
+    lungeSpeed: 1.6,
     sfxHeavy: true,
   },
   pppk: {
@@ -977,22 +1020,22 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
   },
   wolf: {
     bp: 'ショルダータックル Shoulder Tackle (←+P / ←→+P)',
-    bk: 'ローリングソバット Sobat (←+K)',
+    bk: 'ローリングソバット Rolling Sobat (←+K)',
     dfP: 'ボディブロー / アッパー (↘+P)',
-    dfK: 'ローニー / ミドルキック (↘+K)',
+    dfK: 'サイドキック Side Kick (↘+K)',
     dashP: 'ショートラリアット Short Lariat (→→+P)',
     dashK: 'ドロップキック Dropkick (→→+K)',
     sigPK: 'エルボーバット Elbow Butt (↓長押し→+P / P+K)',
-    sigKG: 'フライングニールキック (K+G)',
+    sigKG: 'フライングニールキック Flying Heel Kick (K+G)',
     pppk: 'パワーコンビネーション (P-P-P-K)',
     throwLabel: 'フロントスープレックス / ボディスラム (P+G)',
     pounce: 'エルボードロップ追い討ち (↑+P)',
   },
   jeffry: {
     bp: 'ハンマーパンチ Hammer (←+P)',
-    bk: 'ヒールキック Heel Kick (←+K)',
+    bk: 'スピンヒールキック Spin Heel Kick (←+K)',
     dfP: 'アッパーカット Uppercut (↘+P)',
-    dfK: 'トーキック Toe Kick (↘+K)',
+    dfK: 'サイドキック Side Kick (↘+K)',
     dashP: 'ダッシュエルボー Dash Elbow (→→+P)',
     dashK: 'ドロップキック Dropkick (→→+K)',
     sigPK: 'ダブルハンマー Double Hammer (←→+P / P+K)',
@@ -1019,7 +1062,7 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     bp: 'スピンバックナックル Backfist (←+P)',
     bk: 'スピンハイキック Spin High Kick (←+K)',
     dfP: 'アッパーカット Uppercut (↘+P)',
-    dfK: 'ミドルキック / ジャックナイフ (↘+K)',
+    dfK: 'ミラージュキック始動 Mirage Kick (↘+K, K, K)',
     dashP: 'ライジングエルボー Rising Elbow (→+P / →→+P)',
     dashK: 'ダッシュニー Lunging Knee (→→+K)',
     sigPK: 'ステップジャンプキック Step Jump Kick (P+K)',
@@ -1272,6 +1315,12 @@ export function getFighterComboNext(
     return press === 'k' && key === 'jacky' ? 'kk' : null;
   }
 
+  // Exact V60 ROM Sarah Mirage Kick 3-hit chain (0x1A0[R17] v613 B2#371 -> v634 B2#392 -> v669 B2#427)!
+  if (key === 'sarah') {
+    if (curMove === 'dfK') return press === 'k' ? 'mirage2' : null;
+    if (curMove === 'mirage2') return press === 'k' ? 'mirage3' : null;
+  }
+
   if (curMove === 'fp' || (curMove === 'dashP' && key === 'sarah')) {
     // V60 ROM verified: Sarah →+P (0x234[R17] vid=57 B1#56) chains on K (bit 22) to Knee (ダブルジョイントバット)!
     return press === 'k' && key === 'sarah' ? 'fk' : null;
@@ -1285,7 +1334,7 @@ const FIGHTER_COMBO_SUMMARY: Record<string, string> = {
   pai: 'P-P-P-K · P-P-P-↓+K · P-P-K · P-K',
   lau: 'P-P-P-K · P-P-P-↓+K · P-P-K · P-K',
   jacky: 'P-P-P · P-P-K · P-P-←+P-K · P-K · K-K',
-  sarah: 'P-P-P-K · P-P-P-←+K (コンボサマー) · P-P-P-↓+K · P-P-K · P-K · K-P · →+P-K',
+  sarah: '↘+K-K-K (ミラージュキック) · P-P-P-K · P-P-P-←+K (コンボサマー) · P-P-P-↓+K · P-P-K · P-K · K-P · →+P-K',
   kage: 'P-P-P-K · P-P-K · P-K',
   wolf: 'P-P-P (3連打) · P-K',
   jeffry: 'P-P-P (3連打) · P-K',
@@ -1496,7 +1545,9 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     bp: [24, 6, 11, 0],      // B2#226 スピンバックナックル (hit30=8..9)
     bk: [28, 6, 9, 0],       // B2#39 k=24 スピンハイキック (yaw=172->0°, AR y=1.28m, HIGH, dmg=36)
     dfP: [24, 6, 10, 0],     // B2#317 Cmd[0] アッパーカット (hit30=6..8, MID, dmg=20)
-    dfK: [25, 6, 10, 0],     // B2#625 Cmd[37] ジャックナイフキック (yaw=-77°, AL y=1.57m, MID, dmg=30)
+    dfK: [27, 7, 8, 9],      // B2#371 0x1A0[R17] ミラージュキック1段目 (hit30=7..8, chain@f9 -> mirage2!)
+    mirage2: [25, 5, 6, 6],  // B2#392 v634 ミラージュキック2段目 (hit30=5..6, chain@f6 -> mirage3!)
+    mirage3: [29, 9, 10, 0], // B2#427 v669 ミラージュキック3段目 (hit30=9..10, high, dmg=30!)
     lowKG: [30, 9, 12, 0],   // B2#272 Cmd[18] レッグスライサー (hit30=9..10, LOW, dmg=26)
     dashP: [20, 6, 7, 7],    // B1#56 234[R17] ライジングエルボー Rising Elbow (hit30=6..7, chains on K!)
     dashK: [34, 7, 11, 0],   // B2#463 Cmd[31] ダッシュニー / フライングキック (hit30=7..9, MID, dmg=30)
@@ -1535,13 +1586,13 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     p3: [25, 4, 11, 0],
     pk: [23, 6, 10, 0],
     bp: [35, 6, 14, 0],      // B2#446 ショートラリアット
-    bk: [28, 5, 11, 0],      // B2#519 ローリングソバット (forward kick peaks f6!)
+    bk: [25, 8, 9, 0],       // B2#522 0x060[R17] ローリングソバット (172° spin kick!)
     dfP: [25, 4, 10, 0],     // B2#164 ボディブロー
-    dfK: [18, 5, 10, 0],     // B2#517 ローニー
-    dashP: [44, 12, 22, 0],  // B2#31 ボディプレス (peaks f19!)
+    dfK: [29, 9, 10, 0],     // B2#386 0x1A0[R17] サイドキック
+    dashP: [44, 12, 22, 0],  // B2#31 ショートラリアット
     dashK: [30, 6, 13, 0],   // B2#144 ドロップキック
-    sigPK: [40, 16, 25, 0],  // B1#123 トマホークチョップ (peaks f22!)
-    sigKG: [29, 7, 12, 0],   // B2#386 フライングニールキック
+    sigPK: [24, 7, 8, 0],    // B2#162 エルボーバット
+    sigKG: [30, 6, 8, 0],    // B2#521 0x0A8[R17] フライングニールキック (2.01m 180° airborne heel kick!)
     k: [26, 7, 11, 0],
     fk: [26, 7, 11, 0],
     pounce: [37, 18, 19, 0],   // B2#227 V60 ROM (dur30=37, hit=18..19)
@@ -1552,12 +1603,12 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     p3: [25, 4, 11, 0],
     pk: [23, 6, 10, 0],
     bp: [25, 6, 11, 0],      // B2#161 ハンマーパンチ
-    bk: [28, 5, 11, 0],      // B2#519 ヒールキック (forward kick peaks f6!)
+    bk: [25, 8, 9, 0],       // B2#522 0x060[R17] スピンヒールキック (172° spin kick!)
     dfP: [25, 4, 10, 0],     // B2#160 アッパーカット
-    dfK: [18, 5, 10, 0],     // B2#517 トーキック
-    dashP: [23, 4, 11, 0],   // B2#433 ヘッドバット
-    dashK: [30, 6, 13, 0],   // B2#144 ヒップアタック
-    sigPK: [40, 16, 25, 0],  // B1#123 ダブルハンマー (peaks f22!)
+    dfK: [29, 9, 10, 0],     // B2#381 0x1A0[R17] サイドキック
+    dashP: [23, 9, 10, 0],   // B2#433 ダッシュエルボー
+    dashK: [30, 6, 13, 0],   // B2#144 ドロップキック
+    sigPK: [37, 14, 16, 0],  // B2#441 ダブルハンマー
     sigKG: [27, 8, 13, 0],   // B2#541 ケンカキック (peaks f10!)
     k: [26, 7, 11, 0],
     fk: [26, 7, 11, 0],

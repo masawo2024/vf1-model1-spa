@@ -201,7 +201,15 @@ const GAMEPAD_TRIGGER_THRESHOLD = 0.35;
 export type GamepadActionKey = 'g' | 'p' | 'k' | 'thr' | 'pk' | 'kg' | 'start';
 export type GamepadButtonMap = Record<GamepadActionKey, number>;
 
+export interface GamepadCustomMacroBinding {
+  id: string;
+  buttonIdx: number;
+  label: string;
+  macro: string;
+}
+
 export const GAMEPAD_MAP_STORAGE_KEY = 'vf1_gamepad_map_v1';
+export const GAMEPAD_CUSTOM_MACROS_STORAGE_KEY = 'vf1_gp_custom_macros_v1';
 
 /**
  * Conservative standard VF1 arcade/gamepad mapping (Xbox / PlayStation / Android / iOS MFi):
@@ -516,6 +524,8 @@ export class Vf1InputController {
   private gamepadChangeCallback: ((count: number, label: string) => void) | null = null;
   private gamepadAnyPressCallback: (() => void) | null = null;
   private gamepadMap: GamepadButtonMap = cloneDefaultGamepadMap();
+  private gamepadCustomMacros: GamepadCustomMacroBinding[] = [];
+  private prevGpMacroBtns: boolean[] = new Array(16).fill(false);
   private uiCaptureMode = false;
   private prevGpStart = false;
   private prevGpAny = false;
@@ -532,6 +542,7 @@ export class Vf1InputController {
 
   constructor() {
     this.loadGamepadMap();
+    this.loadGamepadCustomMacros();
     window.addEventListener('keydown', this.onKeyDown, { passive: false });
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onBlur);
@@ -583,6 +594,101 @@ export class Vf1InputController {
       // ignore
     }
     return this.getGamepadMap();
+  }
+
+  private loadGamepadCustomMacros(): void {
+    try {
+      const raw = window.localStorage.getItem(GAMEPAD_CUSTOM_MACROS_STORAGE_KEY);
+      if (!raw) return;
+      const arr = JSON.parse(raw);
+      if (!Array.isArray(arr)) return;
+      this.gamepadCustomMacros = arr
+        .filter(
+          (x): x is GamepadCustomMacroBinding =>
+            !!x &&
+            typeof x.id === 'string' &&
+            typeof x.buttonIdx === 'number' &&
+            Number.isInteger(x.buttonIdx) &&
+            x.buttonIdx >= -1 &&
+            x.buttonIdx <= 15 &&
+            typeof x.macro === 'string' &&
+            x.macro.trim().length > 0
+        )
+        .slice(0, 12)
+        .map((x) => ({
+          id: x.id,
+          buttonIdx: x.buttonIdx,
+          label: (typeof x.label === 'string' ? x.label : x.macro).trim().slice(0, 10) || 'MACRO',
+          macro: x.macro.trim(),
+        }));
+    } catch {
+      this.gamepadCustomMacros = [];
+    }
+  }
+
+  private saveGamepadCustomMacros(): void {
+    try {
+      window.localStorage.setItem(
+        GAMEPAD_CUSTOM_MACROS_STORAGE_KEY,
+        JSON.stringify(this.gamepadCustomMacros)
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  public getGamepadCustomMacros(): GamepadCustomMacroBinding[] {
+    return this.gamepadCustomMacros.map((x) => ({ ...x }));
+  }
+
+  public addGamepadCustomMacro(
+    buttonIdx: number,
+    macro: string,
+    label?: string
+  ): GamepadCustomMacroBinding | null {
+    const cleanMacro = (macro || '').trim();
+    if (!cleanMacro || this.gamepadCustomMacros.length >= 12) return null;
+    const binding: GamepadCustomMacroBinding = {
+      id: `gpm_${Date.now().toString(36)}_${this.gamepadCustomMacros.length}`,
+      buttonIdx: Number.isInteger(buttonIdx) && buttonIdx >= -1 && buttonIdx <= 15 ? buttonIdx : -1,
+      label: (label?.trim() || cleanMacro.replace(/\s+/g, '')).slice(0, 10),
+      macro: cleanMacro,
+    };
+    this.gamepadCustomMacros.push(binding);
+    this.saveGamepadCustomMacros();
+    return { ...binding };
+  }
+
+  public updateGamepadCustomMacro(
+    id: string,
+    patch: Partial<Pick<GamepadCustomMacroBinding, 'buttonIdx' | 'label' | 'macro'>>
+  ): void {
+    const target = this.gamepadCustomMacros.find((x) => x.id === id);
+    if (!target) return;
+    if (typeof patch.buttonIdx === 'number' && Number.isInteger(patch.buttonIdx) && patch.buttonIdx >= -1 && patch.buttonIdx <= 15) {
+      target.buttonIdx = patch.buttonIdx;
+    }
+    if (typeof patch.macro === 'string' && patch.macro.trim()) {
+      target.macro = patch.macro.trim();
+    }
+    if (typeof patch.label === 'string') {
+      target.label = (patch.label.trim() || target.macro.replace(/\s+/g, '')).slice(0, 10);
+    }
+    this.saveGamepadCustomMacros();
+  }
+
+  public removeGamepadCustomMacro(id: string): void {
+    this.gamepadCustomMacros = this.gamepadCustomMacros.filter((x) => x.id !== id);
+    this.saveGamepadCustomMacros();
+  }
+
+  public resetGamepadCustomMacros(): void {
+    this.gamepadCustomMacros = [];
+    try {
+      window.localStorage.removeItem(GAMEPAD_CUSTOM_MACROS_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
   }
 
   public setUiCaptureMode(active: boolean): void {
@@ -1371,9 +1477,30 @@ export class Vf1InputController {
     const act = this.activeActions;
     const allowArrows = !this.local2p;
     const pads = this.getConnectedGamepads();
-    const gp1 = this.uiCaptureMode
-      ? readGamepadState(null)
-      : readGamepadState(pads[0], this.gamepadMap);
+    const gp1Raw = this.uiCaptureMode ? null : pads[0] ?? null;
+    const gp1 = readGamepadState(gp1Raw, this.gamepadMap);
+
+    // Physical Controller Custom Command Macro triggers (rising edge on any bound button 0..15!)
+    if (gp1Raw && this.gamepadCustomMacros.length > 0) {
+      const btns = gp1Raw.buttons ?? [];
+      const maxCheck = Math.min(btns.length, 16);
+      for (let bi = 0; bi < maxCheck; bi++) {
+        const downNow = isGpMappedBtnPressed(btns, bi);
+        if (downNow && !this.prevGpMacroBtns[bi]) {
+          for (let mi = 0; mi < this.gamepadCustomMacros.length; mi++) {
+            const m = this.gamepadCustomMacros[mi];
+            if (m.buttonIdx === bi && m.macro) {
+              this.triggerCommandMacro(m.macro);
+              break;
+            }
+          }
+        }
+        this.prevGpMacroBtns[bi] = downNow;
+      }
+      for (let bi = maxCheck; bi < 16; bi++) this.prevGpMacroBtns[bi] = false;
+    } else if (this.gamepadCustomMacros.length > 0) {
+      for (let bi = 0; bi < 16; bi++) this.prevGpMacroBtns[bi] = false;
+    }
 
     const rawLeft = k.has('KeyA') || (allowArrows && k.has('ArrowLeft')) || sd.left || gp1.left;
     const rawRight = k.has('KeyD') || (allowArrows && k.has('ArrowRight')) || sd.right || gp1.right;
