@@ -410,7 +410,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v162 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v163 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1105,16 +1105,18 @@ class Vf1ViewerApp {
                   <canvas id="cs-fg-canvas" class="cs-fg-canvas" width="496" height="384"></canvas>
                 </div>
               </div>
-              <!-- Live Lever & Button Input Monitor (Auto & Manual Verification: G, P, K arcade order) -->
-              <div id="input-monitor-hud" class="input-monitor-hud">
-                <span id="im-mode" class="im-badge manual">MANUAL</span>
-                <span id="im-arrow" class="im-arrow">●</span>
-                <span id="im-btn-g" class="im-btn">G</span>
-                <span id="im-btn-p" class="im-btn">P</span>
-                <span id="im-btn-k" class="im-btn">K</span>
-                <span id="im-move" class="im-move">READY</span>
-              </div>
             </div>
+          </div>
+
+          <!-- Live Lever & Button Input Monitor (direct child of #viewport-wrap so it can be long-press dragged
+               ANYWHERE on screen — including outside the 4:3 game screen into the lower virtual-pad area!) -->
+          <div id="input-monitor-hud" class="input-monitor-hud">
+            <span id="im-mode" class="im-badge manual">MANUAL</span>
+            <span id="im-arrow" class="im-arrow">●</span>
+            <span id="im-btn-g" class="im-btn">G</span>
+            <span id="im-btn-p" class="im-btn">P</span>
+            <span id="im-btn-k" class="im-btn">K</span>
+            <span id="im-move" class="im-move">READY</span>
           </div>
 
           <button id="btn-vpad-quick-edit" class="vpad-quick-edit-pill" title="仮想パッドの位置・サイズをスワイプ＆−/＋で調整">⚙ 配置</button>
@@ -5359,7 +5361,7 @@ class Vf1ViewerApp {
       const parsed = JSON.parse(raw) as { portrait?: InputHudPos | null; landscape?: InputHudPos | null };
       const cleanPos = (p: InputHudPos | null | undefined): InputHudPos | null =>
         p && typeof p.x === 'number' && typeof p.y === 'number' && Number.isFinite(p.x) && Number.isFinite(p.y)
-          ? { x: Math.max(1, Math.min(94, p.x)), y: Math.max(1, Math.min(92, p.y)) }
+          ? { x: Math.max(1, Math.min(94, p.x)), y: Math.max(1, Math.min(94, p.y)) }
           : null;
       this.inputHudPos = {
         portrait: cleanPos(parsed.portrait),
@@ -5395,8 +5397,8 @@ class Vf1ViewerApp {
 
   private bindInputHudLongPressDrag(): void {
     const hud = document.getElementById('input-monitor-hud');
-    const screenEl = document.getElementById('game-screen');
-    if (!hud || !screenEl) return;
+    const wrapEl = document.getElementById('viewport-wrap');
+    if (!hud || !wrapEl) return;
 
     let holdTimer = 0;
     let activePtrId: number | null = null;
@@ -5422,7 +5424,7 @@ class Vf1ViewerApp {
         isDragging = false;
         startClientX = e.clientX;
         startClientY = e.clientY;
-        const sRect = screenEl.getBoundingClientRect();
+        const sRect = wrapEl.getBoundingClientRect();
         const hRect = hud.getBoundingClientRect();
         startLeftPct = ((hRect.left - sRect.left) / Math.max(1, sRect.width)) * 100;
         startBottomPct = ((sRect.bottom - hRect.bottom) / Math.max(1, sRect.height)) * 100;
@@ -5455,12 +5457,15 @@ class Vf1ViewerApp {
           }
           return;
         }
-        const sRect = screenEl.getBoundingClientRect();
+        const sRect = wrapEl.getBoundingClientRect();
+        const hRect = hud.getBoundingClientRect();
+        const maxLeftPct = Math.max(1, Math.min(94, ((sRect.width - hRect.width) / Math.max(1, sRect.width)) * 100 - 0.5));
+        const maxBottomPct = Math.max(1, Math.min(94, ((sRect.height - hRect.height) / Math.max(1, sRect.height)) * 100 - 0.5));
         const dxPct = ((e.clientX - startClientX) / Math.max(1, sRect.width)) * 100;
         const dyPct = (-(e.clientY - startClientY) / Math.max(1, sRect.height)) * 100;
         const nextPos: InputHudPos = {
-          x: Math.max(1, Math.min(92, Math.round((startLeftPct + dxPct) * 2) / 2)),
-          y: Math.max(1, Math.min(90, Math.round((startBottomPct + dyPct) * 2) / 2)),
+          x: Math.max(1, Math.min(maxLeftPct, Math.round((startLeftPct + dxPct) * 2) / 2)),
+          y: Math.max(1, Math.min(maxBottomPct, Math.round((startBottomPct + dyPct) * 2) / 2)),
         };
         if (this.vpadOrientation === 'landscape') {
           this.inputHudPos.landscape = nextPos;

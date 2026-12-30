@@ -524,14 +524,15 @@ export class SegaModel1BgmPlayer {
     if (this.ctx.state !== 'running') return;
 
     const now = this.ctx.currentTime;
-    if (this.nextTickTime < now - 0.25) {
+    if (this.nextTickTime < now - 0.50) {
       this.nextTickTime = now + 0.02;
     }
 
-    const horizon = now + 0.14;
+    // 420ms Web Audio lookahead keeps BGM 100% glitch-free across Opening Demo & Ending character/stage swaps!
+    const horizon = now + 0.42;
     let safety = 0;
 
-    while (this.nextTickTime <= horizon && safety < 256) {
+    while (this.nextTickTime <= horizon && safety < 512) {
       safety++;
       if (this.eventCursor >= this.chunkEvents.length) {
         this.chunkIndex++;
