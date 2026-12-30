@@ -128,6 +128,8 @@ export interface PairedThrowMeta {
   defEndKdYawOffset: number;
   /** True for suplex/brainbuster throws where attacker ends lying on the mat */
   atkEndsGrounded: boolean;
+  /** Optional 30Hz frame where attacker finishes their throw motion early while victim is still airborne (e.g. Kage Tenfoot Toss B2#78=45f vs B2#79=70f -> juggle follow-up!) */
+  atkFree30?: number;
   /** Throw damage dealt across slam (and follow-up strike if present) */
   damage: number;
 }
@@ -519,8 +521,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
       },
       throwB: {
         atk: { bank: 2, id: 78 },  // Cmd[34] (45f) 十尺投げ TENFOOT TOSS!
-        def: { bank: 2, id: 79 },  // Paired victim (70f, launched 3.51m high!)
-        meta: { total30: 70, slam30: 59, atkEnd: [0.00, 1.51], defEnd: [0.00, -0.58], defEndKdYawOffset: 3.140, atkEndsGrounded: false, damage: 40 },
+        def: { bank: 2, id: 79 },  // Paired victim (70f, launched 3.51m high -> Kage recovers at f45 to juggle!)
+        meta: { total30: 70, slam30: 59, atkFree30: 45, atkEnd: [0.00, 1.51], defEnd: [0.00, -0.58], defEndKdYawOffset: 3.140, atkEndsGrounded: false, damage: 40 },
       },
       throwBF: {
         atk: { bank: 2, id: 92 },  // Cmd[19] (46f) 葉隠返し Hagakure Throw!

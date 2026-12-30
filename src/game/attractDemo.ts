@@ -329,15 +329,19 @@ interface OpeningStrikeMeta {
 const OPENING_STRIKE_META: Record<number, OpeningStrikeMeta> = {
   1:   { dur30: 12, hit30: 5,  dmg: 12, isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.32, advanceM: 0.22, whooshTier: 'light' },
   4:   { dur30: 25, hit30: 8,  dmg: 30, isKick: true,  knockdown: false, launchVy: 0.0, knockbackVx: 0.45, advanceM: 0.35, whooshTier: 'medium' },
-  9:   { dur30: 33, hit30: 9,  dmg: 40, isKick: true,  knockdown: true,  spinKnockdown: true, launchVy: 3.1, knockbackVx: 2.85, advanceM: 0.45, whooshTier: 'heavy', voiceRow: 4 },
+  // Exact V60 0xFFB550..0xFFBA75 launch velocities (dmg=40, kbIdx=0 @ 45° -> vy=2.35, vh=2.35m/s, ~1.4m travel)
+  9:   { dur30: 33, hit30: 9,  dmg: 40, isKick: true,  knockdown: true,  spinKnockdown: true, launchVy: 2.35, knockbackVx: 2.35, advanceM: 0.45, whooshTier: 'heavy', voiceRow: 4 },
   57:  { dur30: 20, hit30: 6,  dmg: 12, isKick: true,  knockdown: false, launchVy: 0.0, knockbackVx: 0.28, advanceM: 0.26, whooshTier: 'medium' },
   60:  { dur30: 15, hit30: 5,  dmg: 12, isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.22, advanceM: 0.24, whooshTier: 'light' },
   61:  { dur30: 16, hit30: 6,  dmg: 12, isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.24, advanceM: 0.24, whooshTier: 'medium' },
   99:  { dur30: 25, hit30: 9,  dmg: 20, isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.36, advanceM: 0.38, whooshTier: 'medium' },
   130: { dur30: 20, hit30: 0,  dmg: 0,  isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.00, advanceM: 0.46, whooshTier: 'light' },
   133: { dur30: 16, hit30: 5,  dmg: 12, isKick: false, knockdown: false, launchVy: 0.0, knockbackVx: 0.24, advanceM: 0.42, whooshTier: 'light' },
-  243: { dur30: 21, hit30: 6,  dmg: 65, isKick: false, knockdown: true,  launchVy: 4.9, knockbackVx: 4.10, advanceM: 0.56, whooshTier: 'heavy', voiceRow: 1, hitSfxIdx: 1 },
-  340: { dur30: 38, hit30: 10, dmg: 50, isKick: true,  knockdown: true,  spinKnockdown: true, launchVy: 3.6, knockbackVx: 3.30, advanceM: 0.48, whooshTier: 'heavy', voiceRow: 4 },
+  // Exact V60 0xFFB550..0xFFBA75 Akira B2#1 Mouko Kouhazan vs Lau (77kg, dmg=65, kbIdx=2 [45°,0.6], Akira +8.4°/*1.2):
+  // vy = 2.29 m/s, vh = 1.70 m/s -> ~1.15m flight+slide so Lau lands cleanly INSIDE the ring (~+2.25m, NOT at the ring edge!)
+  243: { dur30: 21, hit30: 6,  dmg: 65, isKick: false, knockdown: true,  launchVy: 2.29, knockbackVx: 1.70, advanceM: 0.56, whooshTier: 'heavy', voiceRow: 1, hitSfxIdx: 1 },
+  // Exact V60 Pai B2#98 Spin Kick vs Jacky (75kg, dmg=50, kbIdx=0 @ 45° -> vy=2.50, vh=2.50m/s, ~1.6m travel)
+  340: { dur30: 38, hit30: 10, dmg: 50, isKick: true,  knockdown: true,  spinKnockdown: true, launchVy: 2.50, knockbackVx: 2.50, advanceM: 0.48, whooshTier: 'heavy', voiceRow: 4 },
 };
 
 interface OpeningThrowMeta {
@@ -357,7 +361,7 @@ const OPENING_THROW_META: Record<number, OpeningThrowMeta> = {
   320: { atkBank: 2, atkId: 78,  defBank: 2, defId: 79,  atkDur30: 45, defDur30: 70, slam30: 59, voiceRow: 2 }, // Kage Tenfoot Toss + Sarah
 };
 
-export type AttractAct = 'v60_opening' | 'title_logo' | 'demo_bout';
+export type AttractAct = 'v60_opening' | 'title_logo' | 'ranking' | 'demo_bout';
 
 export interface AttractFrameOutput {
   act: AttractAct;
@@ -384,6 +388,9 @@ export interface AttractFrameOutput {
   ui: {
     showTitle: boolean;
     showFullTitleLogo: boolean;
+    showOpeningSegaLogo: boolean;
+    showRankingScreen: boolean;
+    showAm2Logo: boolean;
     profileName: string;
     profileStyle: string;
     profileCountry: string;
@@ -392,15 +399,18 @@ export interface AttractFrameOutput {
 }
 
 /**
- * Exact V60 Opening Timing synced 1:1 with BGM #19 (32.98s = 990f @ 30Hz):
- *   - Act 1 Montage (0xFE097C #384): 900f @ 30Hz (30.0s, 1800 ticks @ 60Hz)
- *   - Title Logo Screen (0xFE0943 #5A + hold): 150f @ 30Hz (5.0s, 300 ticks @ 60Hz) — BGM #19 ends cleanly at 32.98s!
- *   - Act 2 Silent Demo Bout (CPU vs CPU, NO BGM!): 1200 ticks @ 60Hz (20.0s)
+ * Exact V60 Attract Loop Timing (0xFE089A..0xFE0938, synced 1:1 with BGM #19 32.98s):
+ *   - Act 1 Opening Montage (0xFE097C #384): 900f @ 30Hz (30.0s, 1800 ticks @ 60Hz) + bottom © SEGA 1993 logo (0x2FEF62)
+ *   - Act 1b Title Logo + Rotating 3D SEGA Logo (0xFE0950 #96 / 0xFCF5DA): 180f @ 30Hz (6.0s, 360 ticks @ 60Hz)
+ *   - Act 1c Clear Time Ranking Screen (0xFE09BC #FF88F3): 300f @ 30Hz (10.0s, 600 ticks @ 60Hz) + bottom-right AM2 logo (0x1C51C9)
+ *   - Act 2 Silent Play Demo Bout (0xFE09FD, CPU vs CPU, NO BGM!): 1200 ticks @ 60Hz (20.0s) + bottom-right AM2 logo (0x1C51C9)
  */
 export const ACT1_OPENING_FRAMES = 900 * 2;
-export const ACT_TITLE_FRAMES = 150 * 2;
+export const ACT_TITLE_FRAMES = 180 * 2;
+export const ACT_RANKING_FRAMES = 300 * 2;
 export const ACT2_DEMO_FRAMES = 1200;
-const TOTAL_LOOP_FRAMES = ACT1_OPENING_FRAMES + ACT_TITLE_FRAMES + ACT2_DEMO_FRAMES;
+const TOTAL_LOOP_FRAMES =
+  ACT1_OPENING_FRAMES + ACT_TITLE_FRAMES + ACT_RANKING_FRAMES + ACT2_DEMO_FRAMES;
 const V60_GRAVITY = 9.80001;
 
 function makeActor(fighterId: string, x: number, z: number, facingYaw: number): AttractActorPose {
@@ -740,6 +750,9 @@ export class Vf1AttractDemoDirector {
         ui: {
           showTitle,
           showFullTitleLogo: false,
+          showOpeningSegaLogo: true,
+          showRankingScreen: false,
+          showAm2Logo: false,
           profileName: '',
           profileStyle: '',
           profileCountry: '',
@@ -749,7 +762,7 @@ export class Vf1AttractDemoDirector {
     }
 
     if (t < ACT1_OPENING_FRAMES + ACT_TITLE_FRAMES) {
-      // Exact V60 Post-Opening Full-Screen ROM Title Logo Screen (900..1050 @ 30Hz -> BGM #19 finishes cleanly at 32.98s!)
+      // Exact V60 Post-Opening Full-Screen ROM Title Logo + Rotating 3D SEGA Logo (0x2FAF24 + 0xFCF5DA)
       const sceneKey = 'act1b:title_logo';
       this.lastSceneKey = sceneKey;
       return {
@@ -762,6 +775,34 @@ export class Vf1AttractDemoDirector {
         ui: {
           showTitle: false,
           showFullTitleLogo: true,
+          showOpeningSegaLogo: false,
+          showRankingScreen: false,
+          showAm2Logo: false,
+          profileName: '',
+          profileStyle: '',
+          profileCountry: '',
+          showDemoBadge: false,
+        },
+      };
+    }
+
+    if (t < ACT1_OPENING_FRAMES + ACT_TITLE_FRAMES + ACT_RANKING_FRAMES) {
+      // Exact V60 Clear Time Ranking Screen (0xFE09BC -> #FF88F3 + bottom-right AM2 logo 0x1C51C9!)
+      const sceneKey = 'act1c:ranking';
+      this.lastSceneKey = sceneKey;
+      return {
+        act: 'ranking',
+        restartOpeningBgm: false,
+        sceneSwap: null,
+        pairPoses: null,
+        camera: null,
+        sfxEvents: [],
+        ui: {
+          showTitle: false,
+          showFullTitleLogo: false,
+          showOpeningSegaLogo: false,
+          showRankingScreen: true,
+          showAm2Logo: true,
           profileName: '',
           profileStyle: '',
           profileCountry: '',
@@ -792,6 +833,9 @@ export class Vf1AttractDemoDirector {
       ui: {
         showTitle: false,
         showFullTitleLogo: false,
+        showOpeningSegaLogo: false,
+        showRankingScreen: false,
+        showAm2Logo: true,
         profileName: '',
         profileStyle: '',
         profileCountry: '',

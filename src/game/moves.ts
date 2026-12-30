@@ -1026,7 +1026,7 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     sigKG: 'スピンサイドキック Spin Side (K+G)',
     lowKG: 'レッグスライサー Leg Slicer (↓+K+G)',
     pppk: 'マーシャル四連撃 (P-P-P-K)',
-    throwLabel: 'ネックブリーカー (P+G)',
+    throwLabel: 'フロントスープレックス Front Suplex (P+G)',
     pounce: 'ジャンピングスタンプ (↑+P)',
   },
   jacky: {
@@ -1106,10 +1106,10 @@ export const FIGHTER_CMD_THROWS: Record<string, Partial<Record<CmdThrowId, CmdTh
     throwBF: { label: '葉隠返し Hagakure Throw (←→+P+G)', cmd: '← → + P+G' },
   },
   sarah: {
-    throwF: { label: 'ニーストライク投げ Knee Throw (→+P+G)', cmd: '→ + P+G' },
+    throwF: { label: 'ネックブリーカードロップ Neckbreaker Drop (→→+P)', cmd: '→ → + P' },
   },
   jacky: {
-    throwF: { label: 'ニーストライク投げ Knee Throw (→+P+G)', cmd: '→ + P+G' },
+    throwF: { label: 'ネックブリーカードロップ Neckbreaker Drop (→→+P)', cmd: '→ → + P' },
   },
   dural: {
     throwF: { label: 'クロームスプラッシュマウンテン (→+P+G)', cmd: '→ + P+G' },

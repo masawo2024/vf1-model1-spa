@@ -173,6 +173,8 @@ export interface FighterState extends PoseInputState {
   stunFrames: number;
   hitstunLow: boolean;
   juggleCount: number;
+  /** Pending slam damage if launched by Kage Tenfoot Toss (B2#78/79) and landing untouched on the mat */
+  pendingFallDamage: number;
   comboCount: number;
   comboTimer: number;
   invulnFrames: number;
@@ -289,7 +291,7 @@ interface ReplayFighterSnap {
   hatKnockedOff: boolean;
 }
 
-interface ReplayFrame {
+export interface ReplayFrame {
   p1: ReplayFighterSnap;
   p2: ReplayFighterSnap;
   cameraShake: number;
@@ -527,7 +529,7 @@ const V60_WAKEUP_DUR_60HZ: Record<GetupKind, number> = {
 const OUTER_GROUND_Y = -0.50;
 const MAX_HP = 160;
 const ROUND_TIME_FRAMES = 30 * 60; // Classic VF1 30-second arcade timer!
-const ROUNDS_TO_WIN = 2;
+const DEFAULT_ROUNDS_TO_WIN = 2;
 
 // Scratch vectors for zero-allocation 3D collision tests (V60 0xFFB2A2 TGP #24000000 segment-segment distance)
 const _limbPos = new THREE.Vector3();
@@ -659,6 +661,7 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     stunFrames: 0,
     hitstunLow: false,
     juggleCount: 0,
+    pendingFallDamage: 0,
     comboCount: 0,
     comboTimer: 0,
     invulnFrames: 0,
@@ -694,6 +697,8 @@ export class Vf1CombatEngine {
   public phase: MatchPhase = 'intro';
   public phaseFrame = 0;
   public roundNumber = 1;
+  /** Configurable win rounds (V60 DIP switch: 1..5 rounds to win, default 2) */
+  public roundsToWin = DEFAULT_ROUNDS_TO_WIN;
   public timerFrames = ROUND_TIME_FRAMES;
   /** 0 = unlimited (∞); otherwise 60Hz frames per round (default 30s = 1800) */
   public roundTimeLimitFrames = ROUND_TIME_FRAMES;
@@ -737,6 +742,7 @@ export class Vf1CombatEngine {
     defEnd: [number, number];
     defEndKdYawOffset: number;
     atkEndsGrounded: boolean;
+    atkFree60: number;
     damage: number;
     atkClip?: DecodedRomMotion;
     defClip?: DecodedRomMotion;
@@ -814,13 +820,13 @@ export class Vf1CombatEngine {
       this.ringOutEnabled = hasStageRing;
       this.ringHalfExtent = this.ringHalfOverride;
       this.ringDeckHalfExtent =
-        this.ringHalfOverride <= 4.0
+        this.ringHalfOverride === 3.72
           ? 4.02
-          : this.ringHalfOverride <= 6.0
+          : this.ringHalfOverride === 5.72
             ? 6.03
-            : this.ringHalfOverride <= 7.8
+            : this.ringHalfOverride === 7.72
               ? 8.04
-              : this.ringHalfOverride + 0.31;
+              : Number((this.ringHalfOverride + 0.31).toFixed(2));
     } else {
       this.ringOutEnabled = hasStageRing;
       this.ringHalfExtent = hasStageRing ? 5.72 : 6.5;
@@ -835,7 +841,11 @@ export class Vf1CombatEngine {
     }
   }
 
-  public setRingSizeMode(mode: '8' | '12' | '16' | 'inf', hasStageRing = true): void {
+  public setRoundsToWin(rounds: number): void {
+    this.roundsToWin = Math.max(1, Math.min(5, Math.round(rounds)));
+  }
+
+  public setRingSizeMode(mode: '8' | '12' | '13' | '14' | '15' | '16' | 'inf', hasStageRing = true): void {
     if (mode === 'inf') {
       this.ringOutDisabledByUser = true;
       this.ringHalfOverride = 8.0;
@@ -844,13 +854,59 @@ export class Vf1CombatEngine {
       this.ringDeckHalfExtent = 8.31;
     } else {
       this.ringOutDisabledByUser = false;
-      const half = mode === '8' ? 3.72 : mode === '12' ? 5.72 : 7.72;
-      const deckHalf = mode === '8' ? 4.02 : mode === '12' ? 6.03 : 8.04;
+      // Authentic V60 0xFCC9F6 ring sizes (12m/13m/14m/15m) + 8m/16m presets;
+      // ringDeckHalfExtent matches visual 4.02m * (meters / 8), ringHalfExtent = deck - 0.31m!
+      const meters = Number(mode) || 12;
+      const deckHalf = Number(((4.02 * meters) / 8).toFixed(2));
+      const half =
+        mode === '8'
+          ? 3.72
+          : mode === '12'
+            ? 5.72
+            : mode === '16'
+              ? 7.72
+              : Number((deckHalf - 0.31).toFixed(2));
       this.ringHalfOverride = half;
       this.ringOutEnabled = hasStageRing;
       this.ringHalfExtent = half;
       this.ringDeckHalfExtent = deckHalf;
     }
+  }
+
+  /** Export a shallow copy of the most recent recorded round replay clip (used by Arcade Clear Ending!) */
+  public getLastReplayClip(): ReplayFrame[] {
+    if (this.replayClip.length >= 16) return this.replayClip.slice();
+    const clipLen = Math.min(180, this.replayRing.length);
+    return clipLen >= 16 ? this.replayRing.slice(this.replayRing.length - clipLen) : [];
+  }
+
+  /** Load a recorded stage replay clip for Arcade Clear Ending playback */
+  public startEndingReplayClip(
+    clip: ReplayFrame[],
+    p1Name: string,
+    p2Name: string,
+    p1Id: string,
+    p2Id: string
+  ): void {
+    this.p1.name = p1Name;
+    this.p2.name = p2Name;
+    this.p1.fighterId = p1Id;
+    this.p2.fighterId = p2Id;
+    this.replayClip = clip.slice();
+    this.replaySubTick = 0;
+    this.replayDone = false;
+    this.roundWinnerSlot = 0;
+    this.phase = 'replay';
+    this.phaseFrame = 0;
+    this.bannerTitle = '';
+    this.bannerSub = '';
+  }
+
+  /** Advance ending replay by one 60Hz tick; returns true when clip finished */
+  public stepEndingReplay(): boolean {
+    if (this.replayClip.length === 0) return true;
+    this.replaySubTick++;
+    return this.replaySubTick >= this.replayClip.length + 18;
   }
 
   public setDifficulty(diff: CpuDifficulty): void {
@@ -907,6 +963,7 @@ export class Vf1CombatEngine {
       f.stunFrames = 0;
       f.hitstunLow = false;
       f.juggleCount = 0;
+      f.pendingFallDamage = 0;
       f.comboCount = 0;
       f.comboTimer = 0;
       f.invulnFrames = 0;
@@ -1203,7 +1260,7 @@ export class Vf1CombatEngine {
           roundWinner.vz = 0;
           // Exact V60 0xFF93DE..0xFF942F: on deciding round (Stage Clear / Match End), immediately display
           // WINNER / YOU LOSE and trigger 68k BGM #07 (Victory Fanfare) or #08 (You Lose Jingle) simultaneously!
-          if (this.p1.wins >= ROUNDS_TO_WIN || this.p2.wins >= ROUNDS_TO_WIN) {
+          if (this.p1.wins >= this.roundsToWin || this.p2.wins >= this.roundsToWin) {
             this.winnerSlot = roundWinner.slot;
             this.bannerTitle = `${roundWinner.name} WINS`;
             this.bannerSub = '';
@@ -1219,17 +1276,17 @@ export class Vf1CombatEngine {
       // Exact V60 0xFE268C (90f@30Hz = 3.0s) / BGM #07 (3.42s) pacing:
       // Victory voice fires at stateFrame=60 (1.0s) and finishes by ~2.2-2.5s;
       // advance promptly without dead silence (138f = 2.30s on Round 1 win, 168f = 2.80s on Stage Clear win -> +0.60s in main.ts = 3.40s!)
-      const isDecidingRound = this.p1.wins >= ROUNDS_TO_WIN || this.p2.wins >= ROUNDS_TO_WIN;
+      const isDecidingRound = this.p1.wins >= this.roundsToWin || this.p2.wins >= this.roundsToWin;
       const victoryHoldFrames = isDecidingRound ? 168 : 138;
       const victoryDone =
         rw !== null && rw.state === 'victory'
           ? rw.stateFrame >= victoryHoldFrames
           : this.phaseFrame >= victoryHoldFrames + 60;
       if (allowVictoryNow && victoryDone) {
-        if (this.p1.wins >= ROUNDS_TO_WIN || this.p2.wins >= ROUNDS_TO_WIN) {
+        if (this.p1.wins >= this.roundsToWin || this.p2.wins >= this.roundsToWin) {
           this.phase = 'match_end';
           this.phaseFrame = 0;
-          const winner = this.p1.wins >= ROUNDS_TO_WIN ? this.p1 : this.p2;
+          const winner = this.p1.wins >= this.roundsToWin ? this.p1 : this.p2;
           this.winnerSlot = winner.slot;
           this.bannerTitle = `${winner.name} WINS`;
           this.bannerSub = '';
@@ -1779,6 +1836,18 @@ export class Vf1CombatEngine {
           f.vx *= 0.72;
           f.vz *= 0.72;
           f.juggleCount = 0;
+          if (f.pendingFallDamage > 0) {
+            const fallDmg = f.pendingFallDamage;
+            f.pendingFallDamage = 0;
+            if (!isOutsideNow) {
+              f.hp = Math.max(0, f.hp - fallDmg);
+              this.cameraShake = Math.max(this.cameraShake, 0.12);
+              this.sfxQueue.push({ kind: 'throwSlam', fighterId: f.fighterId });
+              if (f.hp <= 0 && this.phase === 'fighting') {
+                this.triggerKo(opp, f, true);
+              }
+            }
+          }
           if (!isOutsideNow) {
             this.cameraShake = Math.max(this.cameraShake, 0.045);
             // V60 FF0CB6..FF0D19: soft body-to-mat landing (Dural -> note #29 metallic, ring -> mat thud)
@@ -2243,7 +2312,7 @@ export class Vf1CombatEngine {
         }
       }
       if (inp.pPressed) {
-        this.startAttack(f, 'dashP');
+        this.startDashPOrMixupThrow(f, opp);
         return;
       }
       if (inp.kPressed) {
@@ -2512,10 +2581,10 @@ export class Vf1CombatEngine {
     //      Non-G command aliases (Wolf ←↙↓↘→+P / Jeffry ↘+P+K) fall through to their normal strike when out of range!
     const pgAttempt =
       effInp.throwPressed || (effInp.pPressed && effInp.g) || (effInp.gPressed && effInp.p);
-    // Allow guard-usable →→+P (e.g. Sarah Neckbreaker/Rising Elbow) even while holding G out of guard!
+    // Allow guard-usable →→+P (exact V60 Cmd[9]: Sarah/Jacky auto-mixup Neckbreaker Drop vs Rising Elbow!)
     if (dashAvail && effInp.pPressed && !effInp.k && !effInp.throwPressed && fKey0 !== 'akira') {
       this.recentDashFwdFrames[sIdx] = 0;
-      this.startAttack(f, 'dashP');
+      this.startDashPOrMixupThrow(f, opp);
       return;
     }
     const throwMove = this.resolveThrowMove(f.fighterId, f.slot, effInp, false);
@@ -2611,7 +2680,7 @@ export class Vf1CombatEngine {
       }
       if (dashAvail && fKey0 !== 'akira') {
         this.recentDashFwdFrames[sIdx] = 0;
-        this.startAttack(f, 'dashP');
+        this.startDashPOrMixupThrow(f, opp);
         return;
       }
       if (fKey0 === 'akira') {
@@ -3022,6 +3091,22 @@ export class Vf1CombatEngine {
   }
 
   /**
+   * Exact V60 Cmd[9] (`→→+P`) Auto-Mixup Dispatcher:
+   * - Sarah & Jacky have `Cmd[9] = B2#13/14 (fl=0x0F, b4=0x02)` (Neckbreaker Drop throw)!
+   *   When opponent is standing/guarding in throw range -> launches Neckbreaker Drop throw!
+   *   When opponent crouches, jumps, or is out of throw range -> automatically executes Mid Rising Elbow
+   *   (Sarah B1#56) / Beat Backfist (Jacky B2#199)! (Famous 1993 VF1 automatic 2-way mixup!)
+   */
+  private startDashPOrMixupThrow(f: FighterState, opp: FighterState): void {
+    const fKey = f.fighterId.replace(/-2p$/, '');
+    if ((fKey === 'sarah' || fKey === 'jacky') && this.canThrowOpponent(f, opp)) {
+      this.startSynchronizedThrow(f, opp, 'throwF');
+      return;
+    }
+    this.startAttack(f, 'dashP');
+  }
+
+  /**
    * V60 ROM-accurate Throw & Command Throw Resolver (0x1b820):
    * - Wolf Giant Swing: ←↙↓↘→ + P (classic arcade half-circle!) OR ← → + P+G!
    * - Back-Forward Command Throws (← → + P+G): Giant Swing (Wolf/Dural), Splash Mountain (Jeffry),
@@ -3083,9 +3168,9 @@ export class Vf1CombatEngine {
       this.recentBackFrames[slot] = 0;
       return 'throwBF';
     }
-    // Priority 2: → + P+G
+    // Priority 2: → + P+G (Sarah & Jacky Cmd[10]=0xFFFF: their Neckbreaker Drop B2#13 is Cmd[9] →→+P, NOT →+P+G!)
     if (inp.forward) {
-      if (hasFighterCmdThrow(key, 'throwF')) return 'throwF';
+      if (key !== 'sarah' && key !== 'jacky' && hasFighterCmdThrow(key, 'throwF')) return 'throwF';
       return 'throw'; // Akira →+P+G = 倒身捜腿 (Cmd[34] B2#572)!
     }
     // Priority 3: ← + P+G
@@ -3490,6 +3575,8 @@ export class Vf1CombatEngine {
       this.p1.state === 'guard_low' ||
       this.p2.state === 'guard_low';
 
+    const p1AirHigh = this.p1.y > 0.45 || this.p1.state === 'juggle';
+    const p2AirHigh = this.p2.y > 0.45 || this.p2.state === 'juggle';
     // Exact V60 0xFFB02B..0xFFB330: transform all 30 spheres from 0xFD8E5D and compute max penetration 152[R25]
     let overlap = 0;
     if (p1Rig && p2Rig && !p1Down && !p2Down && dist < 1.80) {
@@ -3585,14 +3672,19 @@ export class Vf1CombatEngine {
       // CRITICAL: Use scalar pelvis distance `dist` (NOT signedFwdSep!), because when a fighter's back is turned
       // to the opponent (signedFwdSep < 0), `0.20 - signedFwdSep` would create a huge phantom overlap (> 1.0m)
       // and teleport the opponent completely out of back-turn kick/punch range!
-      overlap = Math.max(Math.max(0, 0.20 - dist), maxPen * scale);
+      // Do NOT apply 2D ground-pelvis separation floor while one fighter is airborne high above the other (juggle/leap)!
+      const pelvisFloor = p1AirHigh || p2AirHigh ? 0 : Math.max(0, 0.20 - dist);
+      overlap = Math.max(pelvisFloor, maxPen * scale);
     } else {
+      const vertGap = Math.abs(this.p1.y - this.p2.y);
       const minSep =
-        p1Down || p2Down
-          ? 0.62
-          : anyCrouch
-            ? MIN_SEPARATION_CROUCH
-            : MIN_SEPARATION;
+        vertGap > 0.60 || p1AirHigh || p2AirHigh
+          ? 0.22
+          : p1Down || p2Down
+            ? 0.62
+            : anyCrouch
+              ? MIN_SEPARATION_CROUCH
+              : MIN_SEPARATION;
       overlap = Math.max(0, minSep - dist);
     }
 
@@ -4261,6 +4353,9 @@ export class Vf1CombatEngine {
     const isAirJuggle = def.state === 'juggle';
     const isAntiAir = !isAirJuggle && (def.y > 0.12 || def.state === 'jump');
 
+    if (isAirJuggle) {
+      def.pendingFallDamage = 0; // Juggled mid-air after Kage Tenfoot Toss -> juggle combo replaces untouched mat-slam!
+    }
     let dmg = effBaseDamage;
     if (isCounter || isAntiAir) {
       dmg = Math.floor((dmg * 3) / 2);
@@ -4543,6 +4638,7 @@ export class Vf1CombatEngine {
       defEnd: meta.defEnd,
       defEndKdYawOffset: meta.defEndKdYawOffset,
       atkEndsGrounded: meta.atkEndsGrounded,
+      atkFree60: meta.atkFree30 ? meta.atkFree30 * 2 : 0,
       damage: meta.damage,
       atkClip,
       defClip,
@@ -4708,6 +4804,54 @@ export class Vf1CombatEngine {
           this.triggerKo(att, def, true);
         }
       }
+    }
+
+    // Exact V60 Kage ←+P+G Tenfoot Toss (B2#78=45f vs B2#79=70f, 3.51m high launch!):
+    // At t.atkFree60 (f30=45 -> f60=90), attacker finishes standing upright & IMMEDIATELY regains full control
+    // while victim transitions into live airborne 'juggle' state so Kage can juggle them with P-P-P / K / →→+K!
+    if (t.atkFree60 > 0 && t.frame >= t.atkFree60 && hasLiveClips && !t.slamDone) {
+      const f30 = t.frame * 0.5;
+      const [drxPrev, dryPrev, drzPrev] = this.sampleClipRootXYZ(t.defClip!, Math.max(0, f30 - 1));
+      const [prevDx, prevDz] = bakeWorld(drxPrev, drzPrev);
+      const defVx = (liveDx - prevDx) * 30;
+      const defVz = (liveDz - prevDz) * 30;
+      const defVy = (liveDy - dryPrev) * 30;
+
+      att.x = liveAx;
+      att.z = liveAz;
+      att.y = 0;
+      att.vx = 0;
+      att.vy = 0;
+      att.vz = 0;
+      att.state = 'idle';
+      att.stateFrame = 0;
+      att.activeThrowSlot = undefined;
+
+      // B1#26 (juggle) already carries clip rootY ≈ 0.85m (`useRomY: true`); subtract 0.85m so visual pelvis height
+      // stays seamlessly continuous at liveDy (~3.15m) with ZERO vertical pop at the f30=45 handoff!
+      def.x = liveDx;
+      def.z = liveDz;
+      def.y = Math.max(0.45, liveDy - 0.85);
+      def.vx = defVx;
+      def.vz = defVz;
+      def.vy = Math.min(-0.8, defVy);
+      def.state = 'juggle';
+      def.stateFrame = 8; // Already supine/tumbling high in the air
+      def.juggleCount = 0;
+      def.downHitTaken = false;
+      def.postThrowDown = false;
+      def.pendingFallDamage = t.damage; // Deals 40 slam dmg on mat landing if untouched, or replaced by aerial juggle!
+      def.throwAttackerId = undefined;
+      def.activeThrowSlot = undefined;
+
+      const fdxFree = def.x - att.x;
+      const fdzFree = def.z - att.z;
+      if (fdxFree * fdxFree + fdzFree * fdzFree > 0.002) {
+        att.facingYaw = Math.atan2(fdxFree, fdzFree);
+        def.facingYaw = Math.atan2(-fdxFree, -fdzFree);
+      }
+      this.activeThrow = null;
+      return;
     }
 
     // Exact V60 0xFED536..0xFED7B9: Release throw into Ring Out as soon as EITHER fighter has actually
@@ -5794,7 +5938,7 @@ export class Vf1CombatEngine {
     return {
       phase: this.phase,
       roundNumber: this.roundNumber,
-      roundsToWin: ROUNDS_TO_WIN,
+      roundsToWin: this.roundsToWin,
       timerSec,
       timerCentis,
       timerUnlimited: this.roundTimeLimitFrames === 0,

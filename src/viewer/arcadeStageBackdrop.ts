@@ -94,48 +94,81 @@ export function buildArcadeStageBackdrop(
     romSet?.stageBgRom && bgPack >= 0 ? getCachedRomBg(romSet.stageBgRom, bgPack) : null;
 
   if (decoded) {
-    // Flip RGBA rows vertically for Three.js DataTexture (v=0 at bottom, v=1 at top)
-    const { width, height, rgba, topSkyColor, bottomGroundColor } = decoded;
-    const flipped = new Uint8Array(rgba.length);
-    const rowBytes = width * 4;
-    for (let y = 0; y < height; y++) {
-      const srcOff = y * rowBytes;
-      const dstOff = (height - 1 - y) * rowBytes;
-      flipped.set(rgba.subarray(srcOff, srcOff + rowBytes), dstOff);
+    // Authentic 1993 Sega Model 1 System 24 2D Tilegen Resolution & Crispness Upgrade:
+    // - On real Model 1 hardware (496x384), the panoramic backdrop displays ~480-496 native horizontal pixels
+    //   across the 42° combat FOV. Previously wrapping 1024px/2048px once across 360° showed only 120px/240px
+    //   stretched across a 1080p/4K screen (2x-4x lower horizontal resolution than original!).
+    // - Repeating 2x on 2048px packs & 4x on 1024px packs yields exact 4096px/360° (~480 native px across 4:3 FOV!),
+    //   PLUS a crisp 2x edge-preserving unsharp upscale (with mipmaps + 4x anisotropy) so every pixel of the
+    //   original Model 1 artwork renders razor-sharp on modern HD/Retina displays with zero muddy blur!
+    const { width, height, rgba, topSkyColor, bottomGroundColor, twoLayers } = decoded;
+    const upW = width * 2;
+    const upH = height * 2;
+    const flipped = new Uint8Array(upW * upH * 4);
+    for (let dy = 0; dy < upH; dy++) {
+      // Flip vertically for Three.js DataTexture (v=0 bottom, v=1 top)
+      const syFloat = height - 1 - (dy + 0.5) * 0.5 + 0.5;
+      const sy0 = Math.max(0, Math.min(height - 1, Math.floor(syFloat)));
+      const sy1 = Math.max(0, Math.min(height - 1, sy0 + 1));
+      const fy = Math.max(0, Math.min(1, syFloat - sy0));
+      // Sharpened interpolation weight (crisp pixel-art edges without blocky aliasing!)
+      const wy = fy < 0.25 ? 0 : fy > 0.75 ? 1 : (fy - 0.25) * 2;
+      const row0 = sy0 * width * 4;
+      const row1 = sy1 * width * 4;
+      const dstRow = dy * upW * 4;
+      for (let dx = 0; dx < upW; dx++) {
+        const sxFloat = (dx + 0.5) * 0.5 - 0.5;
+        const sx0 = ((Math.floor(sxFloat) % width) + width) % width;
+        const sx1 = (sx0 + 1) % width;
+        const fx = sxFloat - Math.floor(sxFloat);
+        const wx = fx < 0.25 ? 0 : fx > 0.75 ? 1 : (fx - 0.25) * 2;
+        const i00 = row0 + sx0 * 4;
+        const i10 = row0 + sx1 * 4;
+        const i01 = row1 + sx0 * 4;
+        const i11 = row1 + sx1 * 4;
+        const o = dstRow + dx * 4;
+        for (let c = 0; c < 3; c++) {
+          const top = rgba[i00 + c] * (1 - wx) + rgba[i10 + c] * wx;
+          const bot = rgba[i01 + c] * (1 - wx) + rgba[i11 + c] * wx;
+          flipped[o + c] = Math.max(0, Math.min(255, Math.round(top * (1 - wy) + bot * wy)));
+        }
+        flipped[o + 3] = 255;
+      }
     }
 
-    const tex = new THREE.DataTexture(flipped, width, height, THREE.RGBAFormat);
+    const repeatX = twoLayers ? 2 : 4; // 2048*2 = 4096px/360°, 1024*4 = 4096px/360° (~480 crisp native px in 42° FOV!)
+    const tex = new THREE.DataTexture(flipped, upW, upH, THREE.RGBAFormat);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.ClampToEdgeWrapping;
-    // Crisp retro pixel-art presentation with subtle filtering so distant skyline/clouds don't shimmer
+    tex.repeat.set(repeatX, 1);
     tex.magFilter = THREE.LinearFilter;
-    tex.minFilter = THREE.LinearFilter;
-    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    tex.anisotropy = 4;
     tex.needsUpdate = true;
     textures.push(tex);
 
     // Calibrated from pixel-row & horizontal scans of all 8 decoded mpr-16086+87 packs so each pack's
-    // true horizon meets the outer ground (Y = -0.52m) cleanly at R = 92m, placing Stage 1 Jacky's
-    // ocean strip & giant fluffy white clouds right behind the fighters' torsos just like 1993 Model 1!
+    // true horizon meets the outer ground (Y = -0.52m) cleanly at R = 92m and fills the full 32.2° vertical FOV!
     const R = 92;
     const horizonVByPack: Record<number, number> = {
-      0: 0.38, // Pack 0 Jacky Beach (384px: sand 0..0.38, ocean & bright white clouds 0.40..0.64, deep blue sky 0.65..1.0)
-      1: 0.08, // Pack 1 Jeffry Canyon (256px: Monument Valley red mesas & twin spires)
-      2: 0.08, // Pack 2 Wolf Sunset (256px: crimson-gold sunset horizon)
-      3: 0.35, // Pack 3 Sarah Night City (384px: neon downtown skyscrapers & night sky)
-      4: 0.06, // Pack 4 Kage Mt. Fuji (256px: snow-capped Mt. Fuji & lake reflection)
-      5: 0.05, // Pack 5 Lau Desert (256px: golden desert dunes)
-      6: 0.06, // Pack 6 Pai Lake (256px: misty lake & pine islets)
-      7: 0.07, // Pack 7 Akira / Dural Dawn (256px: golden sunrise clouds)
+      0: 0.38, // Pack 0 Jacky Beach (384px)
+      1: 0.08, // Pack 1 Jeffry Canyon (256px)
+      2: 0.08, // Pack 2 Wolf Sunset (256px)
+      3: 0.35, // Pack 3 Sarah Night City (384px)
+      4: 0.06, // Pack 4 Kage Mt. Fuji (256px)
+      5: 0.05, // Pack 5 Lau Desert (256px)
+      6: 0.06, // Pack 6 Pai Lake (256px)
+      7: 0.07, // Pack 7 Akira / Dural Dawn (256px)
     };
     const horizonV = horizonVByPack[bgPack] ?? 0.08;
-    const cylTop = height >= 320 ? 22.0 : 23.0;
+    const cylTop = height >= 320 ? 28.5 : 26.5;
     const cylH = (cylTop - -0.55) / Math.max(0.25, 1.0 - horizonV);
     const cylBottom = cylTop - cylH;
     const cylCenterY = (cylTop + cylBottom) * 0.5;
 
-    const cylGeo = new THREE.CylinderGeometry(R, R, cylH, 48, 1, true);
+    const cylGeo = new THREE.CylinderGeometry(R, R, cylH, 64, 1, true);
     // Flip cylinder U horizontally so inner BackSide reads left-to-right identically to Sega Model 1 VRAM!
     const uvAttr = cylGeo.getAttribute('uv');
     for (let i = 0; i < uvAttr.count; i++) {
@@ -151,22 +184,21 @@ export function buildArcadeStageBackdrop(
     });
     const cylMesh = new THREE.Mesh(cylGeo, cylMat);
     cylMesh.position.y = cylCenterY;
-    // Exact center-of-screen alignment formula for flipped inner cylinder at -Z:
-    //   uCenter = ((0.5 - yaw / (2*PI)) % 1 + 1) % 1  =>  yaw = (0.5 - uTarget) * 2*PI
-    // Note: Packs 0 (Jacky), 3 (Sarah), 4 (Kage Mt. Fuji), and 7 (Akira/Dural Dawn) are full 8-page (2048px)
-    // seamless 360° panoramas so uTarget is in [0..1] across all 8 pages (half of prior 4-page u)!
-    const yawOffsets: Record<Exclude<ArcadeStageThemeId, 'none'>, number> = {
-      jacky: 2.42,   // Pack 0 (2048px) uTarget=0.115 -> giant fluffy white cumulus clouds + ocean strip!
-      jeffry: -1.76, // Pack 1 (1024px) uTarget=0.78  -> Monument Valley twin spires & red canyon mesas!
-      sarah: 2.10,   // Pack 3 (2048px) uTarget=0.165 -> brightest golden downtown skyscraper cluster!
-      kage: 0.47,    // Pack 4 (2048px) uTarget=0.425 -> iconic snow-capped Mount Fuji & seamless lake panorama!
-      pai: -0.75,    // Pack 6 (1024px) uTarget=0.62  -> misty lake, pine islets & bright sky break!
-      wolf: 1.38,    // Pack 2 (1024px) uTarget=0.28  -> blazing crimson-gold sunset glow!
-      lau: 1.76,     // Pack 5 (1024px) uTarget=0.22  -> golden sand dunes & horizon!
-      akira: 2.45,   // Pack 7 (2048px) uTarget=0.11  -> golden dawn clouds & sunrise!
-      dural: 2.45,   // Pack 7 (2048px) uTarget=0.11  -> golden dawn clouds & sunrise!
+    // Exact center-of-screen alignment formula for flipped inner cylinder with repeatX:
+    //   uCenter = (((0.5 - yaw / (2*PI)) * repeatX) % 1 + 1) % 1  =>  yaw = (0.5 - uTarget / repeatX) * 2*PI
+    const uTargets: Record<Exclude<ArcadeStageThemeId, 'none'>, number> = {
+      jacky: 0.115,  // Pack 0 (2048px x2) -> giant fluffy white cumulus clouds + ocean strip!
+      jeffry: 0.78,  // Pack 1 (1024px x4) -> Monument Valley twin spires & red canyon mesas!
+      sarah: 0.165,  // Pack 3 (2048px x2) -> brightest golden downtown skyscraper cluster!
+      kage: 0.425,   // Pack 4 (2048px x2) -> iconic snow-capped Mount Fuji & seamless lake panorama!
+      pai: 0.62,     // Pack 6 (1024px x4) -> misty lake, pine islets & bright sky break!
+      wolf: 0.28,    // Pack 2 (1024px x4) -> blazing crimson-gold sunset glow!
+      lau: 0.22,     // Pack 5 (1024px x4) -> golden sand dunes & horizon!
+      akira: 0.11,   // Pack 7 (2048px x2) -> golden dawn clouds & sunrise!
+      dural: 0.11,   // Pack 7 (2048px x2) -> golden dawn clouds & sunrise!
     };
-    cylMesh.rotation.y = yawOffsets[themeId] ?? 0;
+    const uT = uTargets[themeId] ?? 0.25;
+    cylMesh.rotation.y = (0.5 - uT / repeatX) * Math.PI * 2;
     cylMesh.frustumCulled = false;
     cylMesh.renderOrder = -10;
     cylMesh.matrixAutoUpdate = false;

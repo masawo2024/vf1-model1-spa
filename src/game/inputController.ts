@@ -1,7 +1,34 @@
 import { createEmptyInput, type FighterInput } from './combatEngine';
 
 export type VirtualButton = 'left' | 'right' | 'up' | 'down' | 'p' | 'k' | 'g' | 'throw';
-type ActionButton = 'p' | 'k' | 'g' | 'throw';
+export type VpadMacroCombo = 'p' | 'k' | 'g' | 'pg' | 'pk' | 'kg' | 'pkg';
+type ActionButton = 'p' | 'k' | 'g' | 'throw' | 'pk' | 'kg';
+
+export function resolveVpadCombo(combo: VpadMacroCombo): {
+  p: boolean;
+  k: boolean;
+  g: boolean;
+  throw: boolean;
+  pk: boolean;
+  kg: boolean;
+} {
+  switch (combo) {
+    case 'p':
+      return { p: true, k: false, g: false, throw: false, pk: false, kg: false };
+    case 'k':
+      return { p: false, k: true, g: false, throw: false, pk: false, kg: false };
+    case 'g':
+      return { p: false, k: false, g: true, throw: false, pk: false, kg: false };
+    case 'pg':
+      return { p: true, k: false, g: true, throw: true, pk: false, kg: false };
+    case 'pk':
+      return { p: true, k: true, g: false, throw: false, pk: true, kg: false };
+    case 'kg':
+      return { p: false, k: true, g: true, throw: false, pk: false, kg: true };
+    case 'pkg':
+      return { p: true, k: true, g: true, throw: true, pk: true, kg: true };
+  }
+}
 
 /**
  * Unified low-latency PC Keyboard + W3C Gamepad (Xbox / Android / iOS MFi / PlayStation / Generic)
@@ -237,7 +264,7 @@ export class Vf1InputController {
   } | null = null;
   private cachedActionRects: Array<{
     el: HTMLElement;
-    name: ActionButton;
+    combo: VpadMacroCombo;
     isRound: boolean;
     cx: number;
     cy: number;
@@ -263,6 +290,8 @@ export class Vf1InputController {
     k: false,
     g: false,
     throw: false,
+    pk: false,
+    kg: false,
   };
   private visualRafId = 0;
   private visualPadVisible = true;
@@ -294,9 +323,11 @@ export class Vf1InputController {
     k: false,
     g: false,
     throw: false,
+    pk: false,
+    kg: false,
   };
   // Visual hold timers (frames @ 60Hz) so 1-frame auto-test taps are clearly visible on the Astro City pad
-  private extBtnHold: Record<ActionButton, number> = { p: 0, k: 0, g: 0, throw: 0 };
+  private extBtnHold: Record<ActionButton, number> = { p: 0, k: 0, g: 0, throw: 0, pk: 0, kg: 0 };
   private extDirHoldFrames = 0;
   private extLastDir = { dx: 0, dy: 0, tag: '' };
 
@@ -454,9 +485,16 @@ export class Vf1InputController {
       const cx = rect.left + rect.width * 0.5;
       const cy = rect.top + rect.height * 0.5;
       const r = Math.max(rect.width, rect.height) * 0.5 + 8;
+      const rawCombo = (el.dataset.vbtnCombo || el.dataset.vbtn || 'p').toLowerCase();
+      const combo: VpadMacroCombo =
+        rawCombo === 'throw' || rawCombo === 'pg'
+          ? 'pg'
+          : rawCombo === 'pk' || rawCombo === 'kg' || rawCombo === 'pkg' || rawCombo === 'p' || rawCombo === 'k' || rawCombo === 'g'
+            ? rawCombo
+            : 'p';
       this.cachedActionRects.push({
         el,
-        name: el.dataset.vbtn as ActionButton,
+        combo,
         isRound,
         cx,
         cy,
@@ -732,9 +770,7 @@ export class Vf1InputController {
       if (tag) this.stickDirDotMap.set(tag, dot);
     });
 
-    const btnZones = container.querySelectorAll<HTMLElement>('[data-vpad-btn-zone]');
-    this.actionButtonsEl = Array.from(container.querySelectorAll<HTMLElement>('[data-vbtn]'));
-    this.padRectsDirty = true;
+    this.refreshVirtualPadButtons(container);
 
     if (stickZone) {
       stickZone.addEventListener(
@@ -751,21 +787,28 @@ export class Vf1InputController {
       );
     }
 
-    // Bind every individual button widget to the shared multi-touch action pointer map
-    // so simultaneous G+P / P+K / K+G presses work seamlessly no matter how buttons are arranged!
-    btnZones.forEach((zone) => {
-      zone.addEventListener(
-        'pointerdown',
-        (e) => {
-          if (this.editMode) return;
-          if ((e.target as HTMLElement)?.closest('.vpad-resize-handle')) return;
-          this.ensurePadRects();
-          this.actionPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-          this.recomputeActionButtons();
-        },
-        { passive: true }
-      );
-    });
+    // Delegated multi-touch listener on container so BOTH built-in G/P/K AND user-added custom macro buttons
+    // (P+G, P+K, K+G, P+K+G, etc.) work seamlessly with unlimited simultaneous fingers!
+    container.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (this.editMode) return;
+        const targetEl = e.target as HTMLElement | null;
+        if (!targetEl || targetEl.closest('.vpad-resize-handle')) return;
+        if (!targetEl.closest('[data-vpad-btn-zone]')) return;
+        this.ensurePadRects();
+        this.actionPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        this.recomputeActionButtons();
+      },
+      { passive: true }
+    );
+  }
+
+  /** Re-scan built-in and dynamically added custom virtual pad buttons and invalidate hit rectangles. */
+  public refreshVirtualPadButtons(container: HTMLElement): void {
+    this.actionButtonsEl = Array.from(container.querySelectorAll<HTMLElement>('[data-vbtn], [data-vbtn-combo]'));
+    this.padRectsDirty = true;
+    this.recomputeActionButtons();
   }
 
   private onGlobalPointerMove = (e: PointerEvent): void => {
@@ -863,19 +906,42 @@ export class Vf1InputController {
     }
   }
 
-  private setButtonVisuals(p: boolean, k: boolean, g: boolean, thr: boolean): void {
+  private setButtonVisuals(
+    p: boolean,
+    k: boolean,
+    g: boolean,
+    thr: boolean,
+    pk = false,
+    kg = false
+  ): void {
     if (!this.visualPadVisible) return;
     const lr = this.lastRenderedBtn;
-    if (lr.p === p && lr.k === k && lr.g === g && lr.throw === thr) return;
+    if (lr.p === p && lr.k === k && lr.g === g && lr.throw === thr && lr.pk === pk && lr.kg === kg) return;
     lr.p = p;
     lr.k = k;
     lr.g = g;
     lr.throw = thr;
+    lr.pk = pk;
+    lr.kg = kg;
     for (let i = 0; i < this.actionButtonsEl.length; i++) {
       const el = this.actionButtonsEl[i];
-      const name = el.dataset.vbtn as ActionButton;
+      const raw = (el.dataset.vbtnCombo || el.dataset.vbtn || 'p').toLowerCase();
       const pressed =
-        name === 'p' ? p : name === 'k' ? k : name === 'g' ? g : thr;
+        raw === 'p'
+          ? p
+          : raw === 'k'
+            ? k
+            : raw === 'g'
+              ? g
+              : raw === 'pg' || raw === 'throw'
+                ? thr || (p && g)
+                : raw === 'pk'
+                  ? pk || (p && k)
+                  : raw === 'kg'
+                    ? kg || (k && g)
+                    : raw === 'pkg'
+                      ? p && k && g
+                      : false;
       el.classList.toggle('pressed', pressed);
     }
   }
@@ -970,6 +1036,8 @@ export class Vf1InputController {
     let nextK = false;
     let nextG = false;
     let nextThrow = false;
+    let nextPk = false;
+    let nextKg = false;
 
     if (this.actionPointers.size > 0) {
       this.ensurePadRects();
@@ -986,10 +1054,13 @@ export class Vf1InputController {
             hit = pt.x >= b.left && pt.x <= b.right && pt.y >= b.top && pt.y <= b.bottom;
           }
           if (hit) {
-            if (b.name === 'p') nextP = true;
-            else if (b.name === 'k') nextK = true;
-            else if (b.name === 'g') nextG = true;
-            else if (b.name === 'throw') nextThrow = true;
+            const resolved = resolveVpadCombo(b.combo);
+            if (resolved.p) nextP = true;
+            if (resolved.k) nextK = true;
+            if (resolved.g) nextG = true;
+            if (resolved.throw) nextThrow = true;
+            if (resolved.pk) nextPk = true;
+            if (resolved.kg) nextKg = true;
           }
         }
       }
@@ -999,7 +1070,9 @@ export class Vf1InputController {
     this.activeActions.k = nextK;
     this.activeActions.g = nextG;
     this.activeActions.throw = nextThrow;
-    this.setButtonVisuals(nextP, nextK, nextG, nextThrow);
+    this.activeActions.pk = nextPk;
+    this.activeActions.kg = nextKg;
+    this.setButtonVisuals(nextP, nextK, nextG, nextThrow, nextPk, nextKg);
   }
 
   private clearTouchState(): void {
@@ -1055,6 +1128,8 @@ export class Vf1InputController {
     const kOn = inp.k || inp.kPressed;
     const gOn = inp.g || inp.gPressed;
     const thrOn = inp.throwPressed || (pOn && gOn);
+    const pkOn = inp.pkPressed || (pOn && kOn);
+    const kgOn = inp.kgPressed || (kOn && gOn);
 
     // 6-frame visual persistence (~100ms) so single-frame auto-inputs flash visibly on the buttons
     const HOLD = 6;
@@ -1062,25 +1137,31 @@ export class Vf1InputController {
     this.extBtnHold.k = kOn ? HOLD : Math.max(0, this.extBtnHold.k - 1);
     this.extBtnHold.g = gOn ? HOLD : Math.max(0, this.extBtnHold.g - 1);
     this.extBtnHold.throw = thrOn ? HOLD : Math.max(0, this.extBtnHold.throw - 1);
+    this.extBtnHold.pk = pkOn ? HOLD : Math.max(0, this.extBtnHold.pk - 1);
+    this.extBtnHold.kg = kgOn ? HOLD : Math.max(0, this.extBtnHold.kg - 1);
 
     this.setButtonVisuals(
       this.extBtnHold.p > 0,
       this.extBtnHold.k > 0,
       this.extBtnHold.g > 0,
-      this.extBtnHold.throw > 0
+      this.extBtnHold.throw > 0,
+      this.extBtnHold.pk > 0,
+      this.extBtnHold.kg > 0
     );
   }
 
   /** Clear visual overlay on Virtual Pad when returning from auto-test to manual control. */
   public resetExternalPadState(): void {
-    this.extBtnHold = { p: 0, k: 0, g: 0, throw: 0 };
+    this.extBtnHold = { p: 0, k: 0, g: 0, throw: 0, pk: 0, kg: 0 };
     this.extDirHoldFrames = 0;
     this.resetStickVisual();
     this.setButtonVisuals(
       this.activeActions.p,
       this.activeActions.k,
       this.activeActions.g,
-      this.activeActions.throw
+      this.activeActions.throw,
+      this.activeActions.pk,
+      this.activeActions.kg
     );
   }
 
@@ -1107,8 +1188,8 @@ export class Vf1InputController {
     const kick = k.has('KeyK') || k.has('KeyC') || act.k || gp1.k;
     const g = k.has('KeyL') || k.has('KeyZ') || act.g || gp1.g;
     const thr = k.has('KeyU') || k.has('Space') || act.throw || gp1.thr || (p && g);
-    const pkBtn = k.has('KeyI') || gp1.pk || (p && kick);
-    const kgBtn = k.has('KeyO') || gp1.kg || (kick && g);
+    const pkBtn = k.has('KeyI') || act.pk || gp1.pk || (p && kick);
+    const kgBtn = k.has('KeyO') || act.kg || gp1.kg || (kick && g);
 
     const forward = facingRight ? rawRight : rawLeft;
     const back = facingRight ? rawLeft : rawRight;
@@ -1172,7 +1253,7 @@ export class Vf1InputController {
       this.actionPointers.size === 0 &&
       !this.editMode
     ) {
-      this.renderKeyboardPadState(rawLeft, rawRight, up, down, p, kick, g, thr);
+      this.renderKeyboardPadState(rawLeft, rawRight, up, down, p, kick, g, thr, pkBtn, kgBtn);
     }
 
     return out;
@@ -1186,7 +1267,9 @@ export class Vf1InputController {
     p: boolean,
     k: boolean,
     g: boolean,
-    thr: boolean
+    thr: boolean,
+    pk = false,
+    kg = false
   ): void {
     const dx = (right ? 1 : 0) - (left ? 1 : 0);
     const dy = (down ? 1 : 0) - (up ? 1 : 0);
@@ -1220,7 +1303,7 @@ export class Vf1InputController {
       this.flushStickVisual();
     }
 
-    this.setButtonVisuals(p, k, g, thr);
+    this.setButtonVisuals(p, k, g, thr, pk, kg);
   }
 
   /**

@@ -671,6 +671,7 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
   const cmdThrows = key === 'akira' ? undefined : FIGHTER_CMD_THROWS[key];
   if (cmdThrows) {
     if (cmdThrows.throwF) {
+      const isDashPThrow = key === 'sarah' || key === 'jacky';
       cases.push({
         id: 'cmd-throw-f',
         name: cmdThrows.throwF.label,
@@ -679,10 +680,17 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
         expectThrowExec: true,
         expectThrowSlot: 'throwF',
         setup: 'close',
-        buildSteps: () => [
-          { frames: 2, dir: 'F', p: true, g: true, pTap: true, gTap: true },
-          { frames: 20, dir: 'N' },
-        ],
+        buildSteps: () =>
+          isDashPThrow
+            ? [
+                { frames: 2, dir: 'F', dashFwd: true },
+                { frames: 2, dir: 'F', p: true, pTap: true },
+                { frames: 20, dir: 'N' },
+              ]
+            : [
+                { frames: 2, dir: 'F', p: true, g: true, pTap: true, gTap: true },
+                { frames: 20, dir: 'N' },
+              ],
       });
     }
     if (cmdThrows.throwB) {

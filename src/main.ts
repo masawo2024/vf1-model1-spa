@@ -40,6 +40,7 @@ import {
   type CombatSfxEvent,
   type CpuDifficulty,
   type MatchHudSnapshot,
+  type ReplayFrame,
 } from './game/combatEngine';
 import { getFighterCommandList } from './game/moves';
 import {
@@ -47,10 +48,17 @@ import {
   readGamepadState,
   Vf1InputController,
   type GamepadActionKey,
+  type VpadMacroCombo,
 } from './game/inputController';
 import { formatInputGlyphs, MoveTestController } from './game/moveTester';
 import { Vf1AttractDemoDirector } from './game/attractDemo';
-import { decodeRomTitleLogoDataUrl } from './model1/titleLogoDecoder';
+import {
+  createRotating3dSegaLogoRenderer,
+  decodeRomAm2LogoDataUrl,
+  decodeRomOpeningSegaLogoDataUrl,
+  decodeRomTitleLogoDataUrl,
+  type Rotating3dSegaLogoHandle,
+} from './model1/titleLogoDecoder';
 import { Vf1RomFontRenderer, type Vf1CalloutKind } from './model1/romFontRenderer';
 import {
   CHAR_SELECT_HEIGHT,
@@ -63,26 +71,114 @@ import {
 } from './model1/charSelectDecoder';
 import * as THREE from 'three';
 
-type VPadWidgetId = 'stick' | 'g' | 'p' | 'k' | 'editBtn';
+type BuiltinVPadWidgetId = 'stick' | 'g' | 'p' | 'k' | 'editBtn';
+type VPadWidgetId = string;
+type RingSizeMode = '8' | '12' | '13' | '14' | '15' | '16' | 'inf';
+type CustomVPadColorKey = 'cyan' | 'violet' | 'magenta' | 'blue' | 'indigo';
 
 interface VPadWidgetGeom {
   x: number;     // % from left (2..98)
   y: number;     // % from bottom (2..95)
-  scale: number; // 0.35..2.50
+  scale: number; // 0.35..3.00
 }
 
-type VPadLayout = Record<VPadWidgetId, VPadWidgetGeom>;
+type VPadLayout = Record<BuiltinVPadWidgetId, VPadWidgetGeom>;
 
-const VPAD_WIDGET_IDS: VPadWidgetId[] = ['stick', 'g', 'p', 'k', 'editBtn'];
+interface CustomVPadButtonDef {
+  id: string;
+  combo: VpadMacroCombo;
+  color: CustomVPadColorKey;
+  portrait: VPadWidgetGeom;
+  landscape: VPadWidgetGeom;
+}
+
+interface ArcadeClearRecord {
+  fighter: string;
+  timeMs: number;
+  stagesCleared: number;
+  isPlayer?: boolean;
+}
+
+interface ArcadeStageReplayRecord {
+  stageNum: number;
+  stageRingId: string;
+  p1Id: string;
+  p2Id: string;
+  p1Name: string;
+  p2Name: string;
+  clip: ReplayFrame[];
+}
+
+const VPAD_WIDGET_IDS: BuiltinVPadWidgetId[] = ['stick', 'g', 'p', 'k', 'editBtn'];
 const VPAD_LAYOUT_STORAGE_KEY = 'vf1_vpad_layout_v2';
 const VPAD_LAYOUT_PORTRAIT_KEY = 'vf1_vpad_layout_portrait_v2';
 const VPAD_LAYOUT_LANDSCAPE_KEY = 'vf1_vpad_layout_landscape_v2';
+const CUSTOM_VPAD_STORAGE_KEY = 'vf1_custom_vpad_v1';
 const QUALITY_STORAGE_KEY = 'vf1_graphics_quality_v1';
 const ARCADE_DIFF_STORAGE_KEY = 'vf1_arcade_cpu_level_v1';
+const ARCADE_ROUNDS_STORAGE_KEY = 'vf1_arcade_rounds_v1';
+const ARCADE_RING_SIZE_STORAGE_KEY = 'vf1_arcade_ring_size_v1';
+const CLEAR_RANKING_STORAGE_KEY = 'vf1_clear_ranking_v1';
 type ArcadeCpuLevel = 'very_easy' | 'easy' | 'normal' | 'hard' | 'very_hard';
 const FULLSCREEN_ASPECT_STORAGE_KEY = 'vf1_fullscreen_aspect_v1';
 const TOUCH_PAD_STORAGE_KEY = 'vf1_show_touch_pad_v1';
 const MOVE_HUD_STORAGE_KEY = 'vf1_show_move_input_hud_v1';
+
+const CUSTOM_VPAD_COMBO_LABELS: Record<VpadMacroCombo, string> = {
+  pg: 'P+G',
+  pk: 'P+K',
+  kg: 'K+G',
+  pkg: 'P+K+G',
+  g: 'G',
+  p: 'P',
+  k: 'K',
+};
+
+const CUSTOM_VPAD_COLORS: ReadonlyArray<{ key: CustomVPadColorKey; label: string }> = [
+  { key: 'cyan', label: 'シアン (Cyan)' },
+  { key: 'violet', label: 'パープル (Violet)' },
+  { key: 'magenta', label: 'マゼンタ (Magenta)' },
+  { key: 'blue', label: 'ブルー (Blue)' },
+  { key: 'indigo', label: 'インディゴ (Indigo)' },
+];
+
+const DEFAULT_CLEAR_RANKING: ReadonlyArray<ArcadeClearRecord> = [
+  { fighter: 'AKIRA', timeMs: (3 * 60 + 42) * 1000 + 180, stagesCleared: 8 },
+  { fighter: 'SARAH', timeMs: (4 * 60 + 5) * 1000 + 500, stagesCleared: 8 },
+  { fighter: 'JACKY', timeMs: (4 * 60 + 22) * 1000 + 840, stagesCleared: 8 },
+  { fighter: 'PAI', timeMs: (4 * 60 + 48) * 1000 + 100, stagesCleared: 8 },
+  { fighter: 'KAGE', timeMs: (5 * 60 + 11) * 1000 + 330, stagesCleared: 8 },
+  { fighter: 'LAU', timeMs: (5 * 60 + 36) * 1000 + 720, stagesCleared: 8 },
+  { fighter: 'WOLF', timeMs: (6 * 60 + 2) * 1000 + 450, stagesCleared: 8 },
+  { fighter: 'JEFFRY', timeMs: (6 * 60 + 28) * 1000 + 900, stagesCleared: 8 },
+];
+
+const VF1_ENDING_CREDITS: ReadonlyArray<readonly [string, string]> = [
+  ['PRODUCER / DIRECTOR', 'YU SUZUKI'],
+  ['MAIN PROGRAMMER', 'SEIICHI ISHII'],
+  ['PROGRAMMERS', 'DAISUKE HOSAKA · HIROSHI KATAOKA'],
+  ['', 'MASAHIRO SUGIYAMA · TAKASHI KOMIYA'],
+  ['CHARACTER DESIGN', 'YOSHIOKI OGAWA · HIDEO NAKAMURA'],
+  ['MOTION CAPTURE & ANIMATION', 'SEGA AM2 R&D DEPT.'],
+  ['SOUND COMPOSER', 'TAKENOBU MITSUYOSHI · TAKAYUKI NAKAMURA'],
+  ['SOUND PROGRAMMER', 'KAZUHIKO NAGAI'],
+  ['HARDWARE SYSTEM', 'SEGA MODEL 1 (NEC V60 + TGP + MULTIPCM)'],
+  ['PRESENTED BY', 'SEGA ENTERPRISES, LTD. AM2 (1993)'],
+];
+
+function formatClearTime(ms: number): string {
+  const safe = Math.max(0, Math.floor(ms));
+  const mins = Math.floor(safe / 60000);
+  const secs = Math.floor((safe % 60000) / 1000);
+  const cs = Math.floor((safe % 1000) / 10);
+  return `${String(mins).padStart(2, '0')}'${String(secs).padStart(2, '0')}"${String(cs).padStart(2, '0')}`;
+}
+
+function ringSizeToVisualScale(mode: RingSizeMode): number {
+  if (mode === 'inf') return 2.5;
+  const meters = Number(mode) || 12;
+  return Number((meters / 8).toFixed(3));
+}
 
 const ARCADE_STAGE_LADDER = ['jacky', 'jeffry', 'sarah', 'kage', 'pai', 'wolf', 'lau', 'akira', 'dural'] as const;
 const VPAD_X_MIN = 2;
@@ -158,6 +254,10 @@ class Vf1ViewerApp {
   private openingBgmPlayedThisCycle = false;
   private waitingInitialTap = false;
   private romTitleLogoUrl: string | null = null;
+  private romOpeningSegaLogoUrl: string | null = null;
+  private romAm2LogoUrl: string | null = null;
+  private sega3dLogoRenderer: Rotating3dSegaLogoHandle | null = null;
+  private sega3dAngleRad = 0;
   private romFont: Vf1RomFontRenderer | null = null;
   private charSelectRenderer: Vf1RomCharSelectRenderer | null = null;
   private charSelectActive = false;
@@ -171,6 +271,19 @@ class Vf1ViewerApp {
   private arcadeModeActive = false;
   private arcadeStageIdx = 0;
   private arcadeAdvanceTimer = 0;
+  private roundsToWin = 2;
+  private ringSizeMode: RingSizeMode = '12';
+  private arcadeElapsedFrames = 0;
+  private lastArcadeFooterKey = '';
+  private clearRanking: ArcadeClearRecord[] = [];
+  private arcadeStageReplays: ArcadeStageReplayRecord[] = [];
+  private arcadeStageReplayCaptured = -1;
+  private arcadeClearRecorded = false;
+  private endingActive = false;
+  private endingReplayIdx = 0;
+  private endingTotalTicks = 0;
+  private endingClearTimeMs = 0;
+  private customVpadButtons: CustomVPadButtonDef[] = [];
   private fullScreenAspect = false;
   private showMoveAndInputHud = true;
   private showInputMonitor = true;
@@ -264,7 +377,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v160 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v161 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -360,10 +473,24 @@ class Vf1ViewerApp {
               </label>
 
               <label class="field">
-                ステージサイズ (Ring Size)
+                勝利ラウンド数 (Win Rounds — Arcade / VS)
+                <select id="play-rounds-select">
+                  <option value="1">1本先取 (1 Round)</option>
+                  <option value="2" selected>2本先取 (2 Rounds — Arcade標準)</option>
+                  <option value="3">3本先取 (3 Rounds)</option>
+                  <option value="4">4本先取 (4 Rounds)</option>
+                  <option value="5">5本先取 (5 Rounds)</option>
+                </select>
+              </label>
+
+              <label class="field">
+                ステージサイズ (Ring Size — V60 DIP準拠)
                 <select id="play-ring-size-select">
                   <option value="8">8m×8m (Sudden Death)</option>
-                  <option value="12" selected>12m×12m (標準・ワイド)</option>
+                  <option value="12" selected>12m×12m (DIP標準)</option>
+                  <option value="13">13m×13m (DIP)</option>
+                  <option value="14">14m×14m (DIP)</option>
+                  <option value="15">15m×15m (DIP)</option>
                   <option value="16">16m×16m (大)</option>
                   <option value="inf">∞ (リングアウトなし)</option>
                 </select>
@@ -422,7 +549,7 @@ class Vf1ViewerApp {
                 <span>操作設定（アストロシティ仮想パッド）</span>
                 <button id="btn-vpad-edit" class="btn secondary btn-sm">⚙ スワイプ配置</button>
               </div>
-              <div class="vpad-opt-tabs">
+              <div id="vpad-opt-tabs" class="vpad-opt-tabs">
                 <button type="button" class="btn btn-sm active-pose" data-vpad-select="stick">🕹</button>
                 <button type="button" class="btn btn-sm secondary" data-vpad-select="g">G</button>
                 <button type="button" class="btn btn-sm secondary" data-vpad-select="p">P</button>
@@ -449,11 +576,34 @@ class Vf1ViewerApp {
                   <button type="button" class="btn secondary btn-sm" data-vpad-step="scale:0.05">+</button>
                 </div>
               </div>
+              <div class="vpad-custom-adder">
+                <div class="vpad-ca-title">カスタムボタン追加（P+G / P+K+G 等）</div>
+                <div class="vpad-ca-row">
+                  <select id="vpad-add-combo" class="vpad-ca-sel">
+                    <option value="pg">P+G (投げ)</option>
+                    <option value="pk">P+K</option>
+                    <option value="kg">K+G</option>
+                    <option value="pkg">P+K+G</option>
+                    <option value="g">G</option>
+                    <option value="p">P</option>
+                    <option value="k">K</option>
+                  </select>
+                  <select id="vpad-add-color" class="vpad-ca-sel">
+                    <option value="cyan">シアン (Cyan)</option>
+                    <option value="violet">パープル (Violet)</option>
+                    <option value="magenta">マゼンタ (Magenta)</option>
+                    <option value="blue">ブルー (Blue)</option>
+                    <option value="indigo">インディゴ (Indigo)</option>
+                  </select>
+                  <button type="button" id="btn-vpad-add-custom" class="btn btn-sm">＋ 追加</button>
+                </div>
+                <div id="vpad-custom-list" class="vpad-custom-list"></div>
+              </div>
               <div class="row" style="margin-top:8px;">
                 <button type="button" id="btn-vpad-reset" class="btn secondary btn-sm" style="flex:1;">↺ 初期配置に戻す</button>
               </div>
               <div style="font-size:10px;color:var(--muted);line-height:1.45;">
-                「⚙ スワイプ配置」ON中、レバーや G / P / K / P+G を1つずつスワイプ移動＆⤢ハンドルでサイズ変更できます（−/＋で微調整、自動保存）。
+                「⚙ スワイプ配置」ON中、レバー・G/P/K・追加ボタンを1つずつスワイプ移動＆⤢サイズ変更できます（縦/横それぞれ自動保存）。
               </div>
             </div>
 
@@ -790,6 +940,9 @@ class Vf1ViewerApp {
                       <div class="vf-pips">
                         <span id="hud-p1-pip-0" class="vf-pip"></span>
                         <span id="hud-p1-pip-1" class="vf-pip"></span>
+                        <span id="hud-p1-pip-2" class="vf-pip" style="display:none;"></span>
+                        <span id="hud-p1-pip-3" class="vf-pip" style="display:none;"></span>
+                        <span id="hud-p1-pip-4" class="vf-pip" style="display:none;"></span>
                       </div>
                     </div>
                   </div>
@@ -820,6 +973,9 @@ class Vf1ViewerApp {
                       <div class="vf-pips">
                         <span id="hud-p2-pip-0" class="vf-pip"></span>
                         <span id="hud-p2-pip-1" class="vf-pip"></span>
+                        <span id="hud-p2-pip-2" class="vf-pip" style="display:none;"></span>
+                        <span id="hud-p2-pip-3" class="vf-pip" style="display:none;"></span>
+                        <span id="hud-p2-pip-4" class="vf-pip" style="display:none;"></span>
                       </div>
                     </div>
                   </div>
@@ -839,7 +995,12 @@ class Vf1ViewerApp {
                 <div id="hud-banner-title" class="vf-banner-title" style="display:none;">ROUND 1</div>
                 <div id="hud-banner-sub" class="vf-banner-sub" style="display:none;"></div>
               </div>
-              <!-- 1993 VF1 Opening Attract Demo & Runtime ROM Title Logo Overlay -->
+              <!-- Authentic 1993 VF1 Arcade Mode Bottom Footer (Bottom-Left: Stage/Round, Bottom-Right: Clear Time) -->
+              <div id="hud-arcade-footer" class="vf-arcade-footer">
+                <span id="hud-arcade-round" class="vf-arc-round">STAGE 1  ROUND 1</span>
+                <span id="hud-arcade-time" class="vf-arc-time">00'00"00</span>
+              </div>
+              <!-- 1993 VF1 Opening Attract Demo & Runtime ROM Title Logo / Ranking / ROM Logos Overlay -->
               <div id="attract-overlay" class="attract-overlay">
                 <div id="attract-title-box" class="attract-title-box">
                   <div class="attract-title-main">VIRTUA FIGHTER</div>
@@ -847,6 +1008,14 @@ class Vf1ViewerApp {
                 </div>
                 <div id="attract-full-logo" class="attract-full-logo">
                   <img id="attract-rom-logo-img" class="attract-rom-logo-img" alt="Virtua Fighter 1993 ROM Title Logo" />
+                  <canvas id="title-sega3d-canvas" class="title-sega3d-canvas" width="180" height="104"></canvas>
+                </div>
+                <div id="attract-ranking-overlay" class="attract-ranking-overlay">
+                  <div class="ranking-card">
+                    <div class="ranking-header">BEST CLEAR TIME RANKING</div>
+                    <div class="ranking-sub">VIRTUA FIGHTER — ARCADE MODE</div>
+                    <div id="ranking-rows" class="ranking-rows"></div>
+                  </div>
                 </div>
                 <div id="attract-profile-box" class="attract-profile-box">
                   <div id="attract-prof-name" class="attract-prof-name">AKIRA YUKI</div>
@@ -856,9 +1025,23 @@ class Vf1ViewerApp {
                 <div id="attract-demo-badge" class="attract-demo-badge">
                   <canvas id="attract-demo-canvas" class="rom-font-canvas rom-font-demo"></canvas>
                 </div>
+                <img id="attract-sega-logo" class="attract-sega-logo" alt="© SEGA 1993" />
+                <img id="attract-am2-logo" class="attract-am2-logo" alt="SEGA AM2" />
                 <div class="attract-footer">
                   <canvas id="attract-press-start-canvas" class="rom-font-canvas rom-font-press-start"></canvas>
                 </div>
+              </div>
+              <!-- 1993 VF1 Arcade Clear Ending Overlay (Per-Stage Replays + 1993 SEGA AM2 Staff Roll) -->
+              <div id="ending-overlay" class="ending-overlay">
+                <div class="ending-top">
+                  <div class="ending-congrats">CONGRATULATIONS!</div>
+                  <div id="ending-summary" class="ending-summary">ALL CLEAR · TIME 00'00"00</div>
+                  <div id="ending-stage-tag" class="ending-stage-tag">STAGE 1 REPLAY</div>
+                </div>
+                <div class="ending-credits-mask">
+                  <div id="ending-credits-track" class="ending-credits-track"></div>
+                </div>
+                <div class="ending-skip-hint">PRESS START / TAP TO CONTINUE</div>
               </div>
               <!-- 1:1 1993 VF1 ROM Character Select Overlay (496x384 live decoded from ROM + live 3D ROM Head!) -->
               <div id="char-select-overlay" class="char-select-overlay">
@@ -902,11 +1085,13 @@ class Vf1ViewerApp {
               <div class="vpad-et-head">
                 <span class="vpad-et-title">⚙ 個別配置（スワイプ移動 / ⤢サイズ / −＋微調整）</span>
                 <div class="vpad-et-head-btns">
-                  <button type="button" class="btn btn-sm active-pose" data-vpad-select="stick">🕹</button>
-                  <button type="button" class="btn btn-sm secondary" data-vpad-select="g">G</button>
-                  <button type="button" class="btn btn-sm secondary" data-vpad-select="p">P</button>
-                  <button type="button" class="btn btn-sm secondary" data-vpad-select="k">K</button>
-                  <button type="button" class="btn btn-sm secondary" data-vpad-select="editBtn">⚙配置</button>
+                  <div id="vpad-et-tabs" class="vpad-et-tabs">
+                    <button type="button" class="btn btn-sm active-pose" data-vpad-select="stick">🕹</button>
+                    <button type="button" class="btn btn-sm secondary" data-vpad-select="g">G</button>
+                    <button type="button" class="btn btn-sm secondary" data-vpad-select="p">P</button>
+                    <button type="button" class="btn btn-sm secondary" data-vpad-select="k">K</button>
+                    <button type="button" class="btn btn-sm secondary" data-vpad-select="editBtn">⚙配置</button>
+                  </div>
                   <button type="button" id="btn-et-reset" class="btn btn-sm secondary">↺ 初期化</button>
                   <button type="button" id="btn-et-done" class="btn btn-sm">✓ 完了</button>
                 </div>
@@ -1048,9 +1233,14 @@ class Vf1ViewerApp {
     this.el('btn-vpad-quick-edit').classList.toggle('visible', this.showTouchPad);
     this.vpadOrientation = this.detectVPadOrientation();
     this.vpadLayout = this.loadVPadLayout(this.vpadOrientation);
+    this.customVpadButtons = this.loadCustomVPadButtons();
+    this.clearRanking = this.loadClearRanking();
+    this.renderRankingTable();
+    this.renderCustomVPadDom();
     this.applyVPadLayout();
     this.input.bindVirtualPad(this.el('virtual-pad'));
     this.bindVPadLayoutEditor();
+    this.bindCustomVPadEditor();
     this.renderGamepadMapEditor();
 
     // Load Move Name & Button/Input HUD visibility preference
@@ -1214,7 +1404,7 @@ class Vf1ViewerApp {
     });
     this.el('btn-attract-demo').addEventListener('click', () => {
       if (!this.romSet) return;
-      if (this.attractDemo.active || this.charSelectActive || this.arcadeModeActive) {
+      if (this.attractDemo.active || this.charSelectActive || this.arcadeModeActive || this.endingActive) {
         this.enterDebugMode();
       } else {
         void this.audio.unlock().then(() => {
@@ -1328,6 +1518,11 @@ class Vf1ViewerApp {
           return;
         }
       }
+      if (this.endingActive && this.endingTotalTicks >= 90 && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        this.finishArcadeEnding();
+        return;
+      }
       if (this.attractDemo.active && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         void this.audio.unlock().then(() => this.openCharSelectFromAttract());
@@ -1356,10 +1551,14 @@ class Vf1ViewerApp {
     // Virtual pad P/K/G buttons work cleanly to start from Opening Demo or confirm on Character Select (when NOT in layout edit mode!)
     this.el('virtual-pad').addEventListener('pointerdown', (e) => {
       if (this.vpadEditMode) return;
-      const btn = (e.target as HTMLElement)?.closest('[data-vbtn]');
+      const btn = (e.target as HTMLElement)?.closest('[data-vbtn], [data-vbtn-combo]');
       if (!btn) return;
       if (this.waitingInitialTap) {
         this.beginOpeningDemoAfterInitialTap();
+        return;
+      }
+      if (this.endingActive && this.endingTotalTicks >= 90) {
+        this.finishArcadeEnding();
         return;
       }
       if (this.attractDemo.active) {
@@ -1380,6 +1579,10 @@ class Vf1ViewerApp {
       if (this.vpadEditMode) return;
       if (this.waitingInitialTap) {
         this.beginOpeningDemoAfterInitialTap();
+        return;
+      }
+      if (this.endingActive && this.endingTotalTicks >= 90) {
+        this.finishArcadeEnding();
         return;
       }
       if (this.attractDemo.active) {
@@ -1444,12 +1647,58 @@ class Vf1ViewerApp {
       const sec = Number((e.target as HTMLSelectElement).value);
       this.combat.setRoundTimeLimit(Number.isFinite(sec) ? sec : 30);
     });
-    this.el<HTMLSelectElement>('play-ring-size-select').addEventListener('change', (e) => {
-      const mode = (e.target as HTMLSelectElement).value as '8' | '12' | '16' | 'inf';
+    const roundsSel = this.el<HTMLSelectElement>('play-rounds-select');
+    try {
+      const savedRounds = Number(window.localStorage.getItem(ARCADE_ROUNDS_STORAGE_KEY));
+      if (Number.isInteger(savedRounds) && savedRounds >= 1 && savedRounds <= 5) {
+        this.roundsToWin = savedRounds;
+        roundsSel.value = String(savedRounds);
+      }
+    } catch {
+      // ignore
+    }
+    this.combat.setRoundsToWin(this.roundsToWin);
+    roundsSel.addEventListener('change', (e) => {
+      const n = Math.max(1, Math.min(5, Math.round(Number((e.target as HTMLSelectElement).value) || 2)));
+      this.roundsToWin = n;
+      this.combat.setRoundsToWin(n);
+      this.lastHudKey = '';
+      try {
+        window.localStorage.setItem(ARCADE_ROUNDS_STORAGE_KEY, String(n));
+      } catch {
+        // ignore
+      }
+    });
+
+    const ringSizeSel = this.el<HTMLSelectElement>('play-ring-size-select');
+    try {
+      const savedRing = window.localStorage.getItem(ARCADE_RING_SIZE_STORAGE_KEY) as RingSizeMode | null;
+      if (
+        savedRing === '8' ||
+        savedRing === '12' ||
+        savedRing === '13' ||
+        savedRing === '14' ||
+        savedRing === '15' ||
+        savedRing === '16' ||
+        savedRing === 'inf'
+      ) {
+        this.ringSizeMode = savedRing;
+        ringSizeSel.value = savedRing;
+      }
+    } catch {
+      // ignore
+    }
+    ringSizeSel.addEventListener('change', (e) => {
+      const mode = (e.target as HTMLSelectElement).value as RingSizeMode;
+      this.ringSizeMode = mode;
+      try {
+        window.localStorage.setItem(ARCADE_RING_SIZE_STORAGE_KEY, mode);
+      } catch {
+        // ignore
+      }
       const ringSpec = STAGE_RINGS.find((r) => r.id === this.stageRingId);
       this.combat.setRingSizeMode(mode, ringSpec?.ringIds !== null);
-      const scaleXZ = mode === '8' ? 1.0 : mode === '12' ? 1.5 : mode === '16' ? 2.0 : 2.5;
-      this.viewer.setStageRingScale(scaleXZ);
+      this.viewer.setStageRingScale(ringSizeToVisualScale(mode));
     });
     this.el<HTMLSelectElement>('play-ring-select').addEventListener('change', (e) => {
       this.stageRingId = (e.target as HTMLSelectElement).value;
@@ -1841,6 +2090,47 @@ class Vf1ViewerApp {
         }
       }
 
+      // === 1993 VF1 ARCADE MODE CLEAR ENDING (PER-STAGE REPLAYS + STAFF ROLL) ===
+      if (this.endingActive) {
+        if (this.isPaused) {
+          return this.combat.getRenderFrame();
+        }
+        this.endingTotalTicks++;
+        if (
+          this.endingTotalTicks >= 90 &&
+          this.gamepadCaptureAction === null &&
+          (gpSys.confirmPressed || gpSys.startPressed || vpNav.confirmPressed)
+        ) {
+          this.finishArcadeEnding();
+          return null;
+        }
+        const track = document.getElementById('ending-credits-track');
+        if (track) {
+          // Smoothly scroll 1993 SEGA AM2 Staff Roll at 26px/sec
+          const scrollPx = Math.max(0, (this.endingTotalTicks / 60) * 26);
+          track.style.transform = `translate3d(0, ${-scrollPx.toFixed(1)}px, 0)`;
+        }
+        const clipDone = this.combat.stepEndingReplay();
+        for (const sfx of this.combat.consumeSfx()) {
+          this.playCombatSfx(sfx);
+        }
+        if (clipDone) {
+          this.endingReplayIdx++;
+          if (this.endingReplayIdx < this.arcadeStageReplays.length) {
+            this.loadEndingReplayStage(this.endingReplayIdx);
+          } else if (this.endingTotalTicks >= 1650 || this.arcadeStageReplays.length === 0) {
+            // All stage replays & credits finished (~27.5s+) -> transition cleanly to Attract Ranking!
+            this.finishArcadeEnding();
+            return null;
+          } else {
+            // Loop stage replays cleanly until the Staff Roll completes
+            this.endingReplayIdx = 0;
+            this.loadEndingReplayStage(0);
+          }
+        }
+        return this.combat.getRenderFrame();
+      }
+
       // === 1:1 1993 VF1 ROM CHARACTER SELECT SCREEN (0xFCE3AE..0xFCEFFF) ===
       if (this.charSelectActive) {
         if (!this.charSelectConfirmed) {
@@ -1955,6 +2245,28 @@ class Vf1ViewerApp {
         }
 
         if (af.act === 'title_logo') {
+          if (this.sega3dLogoRenderer) {
+            // Exact V60 0xFCF91A rotation rate: +0x2D8 turns/f @ 30Hz = +120°/sec (2.094395 rad/s)
+            this.sega3dAngleRad = (this.sega3dAngleRad + (2.094395 / 60)) % (Math.PI * 2);
+            const segaCanvas = document.getElementById('title-sega3d-canvas') as HTMLCanvasElement | null;
+            if (segaCanvas) {
+              this.sega3dLogoRenderer.renderFrame(segaCanvas, this.sega3dAngleRad);
+            }
+          }
+          return {
+            p1: this.combat.p1,
+            p2: this.combat.p2,
+            phase: 'fighting',
+            cameraShake: 0,
+            hideP2: true,
+            customCamera: null,
+          };
+        }
+
+        if (af.act === 'ranking') {
+          if (this.bgm.isPlaying()) {
+            this.bgm.stop();
+          }
           return {
             p1: this.combat.p1,
             p2: this.combat.p2,
@@ -2023,23 +2335,58 @@ class Vf1ViewerApp {
         };
       }
 
-      // === 1993 VF1 ARCADE MODE STAGE PROGRESSION ===
-      // Stages 1..8 auto-advance on victory; on Stage 9 (Dural) clear OR any defeat (GAME OVER),
-      // stop and let the user choose between REMATCH or returning to Opening Demo!
+      // === 1993 VF1 ARCADE MODE STAGE PROGRESSION, CLEAR TIME & ENDING TRANSITION ===
+      // Stages 1..8 auto-advance on victory; Stage 8 (Akira) victory records Clear Time and advances to Bonus Stage 9 (Dural);
+      // Stage 9 (Dural) completion (win OR lose, authentic 1993 VF1 Bonus Stage rule!) transitions into the Per-Stage Replay Ending!
       if (this.arcadeModeActive && this.combat.phase === 'match_end') {
-        if (
-          this.combat.p1.wins >= this.combat.p2.wins &&
-          this.arcadeStageIdx < ARCADE_STAGE_LADDER.length - 1
-        ) {
+        const playerWonMatch = this.combat.p1.wins >= this.combat.p2.wins;
+        const isBonusDural = this.arcadeStageIdx >= ARCADE_STAGE_LADDER.length - 1;
+        // Capture stage replay once per cleared/final stage for the Arcade Clear Ending!
+        if ((playerWonMatch || isBonusDural) && this.arcadeStageReplayCaptured !== this.arcadeStageIdx) {
+          this.arcadeStageReplayCaptured = this.arcadeStageIdx;
+          const clip = this.combat.getLastReplayClip();
+          if (clip.length >= 16) {
+            this.arcadeStageReplays.push({
+              stageNum: this.arcadeStageIdx + 1,
+              stageRingId: this.stageRingId,
+              p1Id: this.p1FighterId,
+              p2Id: this.p2FighterId,
+              p1Name: this.shortFighterName(this.p1FighterId),
+              p2Name: this.shortFighterName(this.p2FighterId),
+              clip,
+            });
+          }
+          // Stage 8 Akira clear -> record official 8-Stage Arcade Clear Time in Ranking!
+          if (this.arcadeStageIdx === ARCADE_STAGE_LADDER.length - 2 && playerWonMatch && !this.arcadeClearRecorded) {
+            this.arcadeClearRecorded = true;
+            this.recordClearTime(this.shortFighterName(this.p1FighterId), this.getArcadeElapsedMs(), 8);
+          } else if (isBonusDural && playerWonMatch) {
+            // Defeating Bonus Stage 9 Dural upgrades the record to 9/9 ALL+DURAL!
+            this.recordClearTime(this.shortFighterName(this.p1FighterId), this.getArcadeElapsedMs(), 9);
+          }
+        }
+        if (playerWonMatch && !isBonusDural) {
           this.arcadeAdvanceTimer++;
           // Advance promptly right as the 3.42s BGM #07 Victory Fanfare finishes (2.80s round_end + 0.65s = 3.45s!)
           if (this.arcadeAdvanceTimer >= 39) {
             this.arcadeAdvanceTimer = 0;
             this.startArcadeStage(this.arcadeStageIdx + 1);
           }
+        } else if (isBonusDural) {
+          this.arcadeAdvanceTimer++;
+          if (this.arcadeAdvanceTimer >= 42) {
+            this.arcadeAdvanceTimer = 0;
+            this.startArcadeEnding();
+            return null;
+          }
         }
       } else {
         this.arcadeAdvanceTimer = 0;
+      }
+
+      // Tick authentic Arcade Clear Time strictly while actively fighting in Arcade Mode!
+      if (this.arcadeModeActive && !this.endingActive && !this.isPaused && this.combat.phase === 'fighting') {
+        this.arcadeElapsedFrames++;
       }
 
       if (this.spectateMode && this.combat.phase === 'match_end') {
@@ -2520,12 +2867,25 @@ class Vf1ViewerApp {
       bankSel.appendChild(opt);
     }
 
-    // Decode authentic 496x384 1993 VF1 Title Logo, Character Select, & 16x24 Bitmap Fonts at runtime from loaded ROM!
+    // Decode authentic 496x384 1993 VF1 Title Logo, Opening © SEGA 1993 Logo, Rotating 3D SEGA Logo,
+    // Play Demo/Ranking AM2 Logo, Character Select, & 16x24 Bitmap Fonts at runtime from loaded ROM!
     this.romTitleLogoUrl = decodeRomTitleLogoDataUrl(romSet);
     const logoImg = document.getElementById('attract-rom-logo-img') as HTMLImageElement | null;
     if (logoImg && this.romTitleLogoUrl) {
       logoImg.src = this.romTitleLogoUrl;
     }
+    this.romOpeningSegaLogoUrl = decodeRomOpeningSegaLogoDataUrl(romSet);
+    const openSegaImg = document.getElementById('attract-sega-logo') as HTMLImageElement | null;
+    if (openSegaImg && this.romOpeningSegaLogoUrl) {
+      openSegaImg.src = this.romOpeningSegaLogoUrl;
+    }
+    this.romAm2LogoUrl = decodeRomAm2LogoDataUrl(romSet);
+    const am2Img = document.getElementById('attract-am2-logo') as HTMLImageElement | null;
+    if (am2Img && this.romAm2LogoUrl) {
+      am2Img.src = this.romAm2LogoUrl;
+    }
+    this.sega3dLogoRenderer = createRotating3dSegaLogoRenderer(romSet, catalog);
+    this.sega3dAngleRad = 0;
     this.romFont = Vf1RomFontRenderer.create(romSet);
     if (this.romFont) {
       this.romFont.drawToCanvas(
@@ -2622,10 +2982,9 @@ class Vf1ViewerApp {
       ringSpec.id
     );
 
-    this.combat.setRingBounds(ringSpec.ringIds !== null);
-    const curRingMode = (this.el<HTMLSelectElement>('play-ring-size-select').value || '12') as '8' | '12' | '16' | 'inf';
-    const curScale = curRingMode === '8' ? 1.0 : curRingMode === '12' ? 1.5 : curRingMode === '16' ? 2.0 : 2.5;
-    this.viewer.setStageRingScale(curScale);
+    this.combat.setRoundsToWin(this.roundsToWin);
+    this.combat.setRingSizeMode(this.ringSizeMode, ringSpec.ringIds !== null);
+    this.viewer.setStageRingScale(ringSizeToVisualScale(this.ringSizeMode));
     this.combat.setDifficulty(this.cpuDifficulty);
     if (resetMatch) {
       this.victoryFanfareActive = false;
@@ -2772,9 +3131,16 @@ class Vf1ViewerApp {
     if (!this.isPlayMode || !this.playBgmEnabled || this.audioUserMuted) return;
     const ctx = this.audio.getContext();
     if (!ctx || ctx.state !== 'running') return;
+    if (this.endingActive) {
+      const endTrack = this.bgm.tracks.find((t) => t.slotId === 19) ?? this.bgm.tracks[0];
+      if (endTrack && (!this.bgm.isPlaying() || this.bgm.getCurrentSlotId() !== endTrack.slotId)) {
+        this.bgm.playTrack(endTrack.slotId, ctx, true);
+      }
+      return;
+    }
     if (this.attractDemo.active) {
-      // Act 2 Demo Play is SILENT in 1993 VF1 arcade cabinet (SFX only, zero BGM!)
-      if (this.lastAttractAct === 'demo_bout') {
+      // Act 2 Demo Play & Ranking are SILENT in 1993 VF1 arcade cabinet (SFX only, zero BGM!)
+      if (this.lastAttractAct === 'demo_bout' || this.lastAttractAct === 'ranking') {
         if (this.bgm.isPlaying()) this.bgm.stop();
         return;
       }
@@ -2828,6 +3194,10 @@ class Vf1ViewerApp {
     this.charSelectActive = false;
     this.charSelectConfirmed = false;
     this.arcadeModeActive = false;
+    this.endingActive = false;
+    this.el('ending-overlay').classList.remove('visible');
+    this.el('hud-arcade-footer').classList.remove('visible');
+    this.el('viewport-wrap').classList.remove('ending-mode');
     this.viewer.setCharSelectView(false);
     this.el('char-select-overlay').classList.remove('visible');
     this.el('hud-match-end-actions').classList.remove('visible');
@@ -3034,10 +3404,156 @@ class Vf1ViewerApp {
     this.spectateMode = false;
     this.el<HTMLInputElement>('chk-spectate-mode').checked = false;
     this.arcadeModeActive = true;
+    this.endingActive = false;
     this.arcadeStageIdx = 0;
     this.arcadeAdvanceTimer = 0;
+    this.arcadeElapsedFrames = 0;
+    this.lastArcadeFooterKey = '';
+    this.arcadeStageReplays = [];
+    this.arcadeStageReplayCaptured = -1;
+    this.arcadeClearRecorded = false;
+    this.el('ending-overlay').classList.remove('visible');
+    this.el('viewport-wrap').classList.remove('ending-mode');
     this.updateArcadeDebugButtonLabel();
     this.startArcadeStage(0);
+  }
+
+  private getArcadeElapsedMs(): number {
+    return Math.round((this.arcadeElapsedFrames / 60) * 1000);
+  }
+
+  private loadClearRanking(): ArcadeClearRecord[] {
+    try {
+      const raw = window.localStorage.getItem(CLEAR_RANKING_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as ArcadeClearRecord[];
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed
+            .filter((r) => typeof r.fighter === 'string' && typeof r.timeMs === 'number' && Number.isFinite(r.timeMs))
+            .sort((a, b) => (b.stagesCleared - a.stagesCleared) || (a.timeMs - b.timeMs))
+            .slice(0, 8);
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_CLEAR_RANKING.map((r) => ({ ...r }));
+  }
+
+  private recordClearTime(fighter: string, timeMs: number, stagesCleared: number): void {
+    const cleanMs = Math.max(1000, Math.round(timeMs));
+    const list = this.clearRanking.map((r) => ({ ...r, isPlayer: false }));
+    list.push({ fighter, timeMs: cleanMs, stagesCleared, isPlayer: true });
+    list.sort((a, b) => (b.stagesCleared - a.stagesCleared) || (a.timeMs - b.timeMs));
+    this.clearRanking = list.slice(0, 8);
+    try {
+      window.localStorage.setItem(CLEAR_RANKING_STORAGE_KEY, JSON.stringify(this.clearRanking));
+    } catch {
+      // ignore
+    }
+    this.renderRankingTable();
+  }
+
+  private renderRankingTable(): void {
+    const box = document.getElementById('ranking-rows');
+    if (!box) return;
+    const rows = this.clearRanking.length > 0 ? this.clearRanking : DEFAULT_CLEAR_RANKING;
+    const ordinals = ['1ST', '2ND', '3RD', '4TH', '5TH', '6TH', '7TH', '8TH'];
+    box.innerHTML = rows
+      .slice(0, 8)
+      .map((r, i) => {
+        const stageTag = r.stagesCleared >= 9 ? 'ALL+D' : 'ALL';
+        const cls = `ranking-row${i === 0 ? ' top1' : ''}${r.isPlayer ? ' is-player' : ''}`;
+        return `<div class="${cls}">
+          <span class="rk-pos">${ordinals[i] ?? `${i + 1}TH`}</span>
+          <span class="rk-fighter">${r.fighter}</span>
+          <span class="rk-stage">${stageTag}</span>
+          <span class="rk-time">${formatClearTime(r.timeMs)}</span>
+        </div>`;
+      })
+      .join('');
+  }
+
+  private startArcadeEnding(): void {
+    if (!this.romSet || !this.catalog) return;
+    this.endingActive = true;
+    this.endingReplayIdx = 0;
+    this.endingTotalTicks = 0;
+    this.endingClearTimeMs = this.getArcadeElapsedMs();
+    this.victoryFanfareActive = false;
+    this.el('hud-match-end-actions').classList.remove('visible');
+    this.matchEndWasVisible = false;
+    this.el('hud-arcade-footer').classList.remove('visible');
+    this.el('viewport-wrap').classList.add('ending-mode');
+
+    const summaryEl = this.el('ending-summary');
+    const fighterName = this.shortFighterName(this.p1FighterId);
+    summaryEl.textContent = `${fighterName} ALL CLEAR · CLEAR TIME ${formatClearTime(this.endingClearTimeMs)}`;
+
+    // Populate authentic 1993 SEGA AM2 Staff Roll
+    const trackEl = this.el('ending-credits-track');
+    trackEl.style.transform = 'translate3d(0, 0, 0)';
+    trackEl.innerHTML =
+      VF1_ENDING_CREDITS.map(
+        ([role, name]) =>
+          `<div class="ec-block">${role ? `<div class="ec-role">${role}</div>` : ''}<div class="ec-name">${name}</div></div>`
+      ).join('') +
+      `<div class="ec-block ec-fin"><div class="ec-role">THANK YOU FOR PLAYING</div><div class="ec-name">VIRTUA FIGHTER (1993)</div></div>`;
+
+    this.el('ending-overlay').classList.add('visible');
+
+    // Start authentic ROM Ending BGM (#19 Advertize / Ending)
+    if (this.playBgmEnabled && !this.audioUserMuted) {
+      const ctx = this.audio.getContext();
+      if (ctx && ctx.state === 'running') {
+        const endTrack = this.bgm.tracks.find((t) => t.slotId === 19) ?? this.bgm.tracks[0];
+        if (endTrack) this.bgm.playTrack(endTrack.slotId, ctx, true);
+      }
+    }
+
+    if (this.arcadeStageReplays.length > 0) {
+      this.loadEndingReplayStage(0);
+    } else {
+      this.el('ending-stage-tag').textContent = 'SEGA AM2 STAFF ROLL';
+    }
+  }
+
+  private loadEndingReplayStage(idx: number): void {
+    const rec = this.arcadeStageReplays[idx];
+    if (!rec || !this.romSet || !this.catalog) return;
+    const p1Def = VF1_FIGHTER_BLOCKS.find((f) => f.id === rec.p1Id) ?? VF1_FIGHTER_BLOCKS[0];
+    let p2Def = VF1_FIGHTER_BLOCKS.find((f) => f.id === rec.p2Id) ?? VF1_FIGHTER_BLOCKS[8];
+    if (p2Def.id === p1Def.id) {
+      const altId = p1Def.id.endsWith('-2p') ? p1Def.id.replace(/-2p$/, '') : `${p1Def.id}-2p`;
+      const altDef = VF1_FIGHTER_BLOCKS.find((f) => f.id === altId);
+      if (altDef) p2Def = altDef;
+    }
+    const ringSpec = STAGE_RINGS.find((r) => r.id === rec.stageRingId) ?? STAGE_RINGS[0];
+    this.viewer.displayFighterArena(
+      this.romSet,
+      this.catalog,
+      p1Def,
+      this.getPalette(p1Def.defaultPaletteId),
+      p2Def,
+      this.getPalette(p2Def.defaultPaletteId),
+      ringSpec.ringIds,
+      this.getPalette('vf1-arcade'),
+      false,
+      ringSpec.id
+    );
+    this.viewer.setPlayMode(true);
+    this.viewer.setStageRingScale(ringSizeToVisualScale(this.ringSizeMode));
+    this.combat.startEndingReplayClip(rec.clip, rec.p1Name, rec.p2Name, rec.p1Id, rec.p2Id);
+    const stageLbl = rec.stageNum >= 9 ? 'BONUS STAGE' : `STAGE ${rec.stageNum}`;
+    this.el('ending-stage-tag').textContent = `${stageLbl} REPLAY — ${rec.p1Name} VS ${rec.p2Name}`;
+  }
+
+  private finishArcadeEnding(): void {
+    this.endingActive = false;
+    this.arcadeModeActive = false;
+    this.el('ending-overlay').classList.remove('visible');
+    this.el('viewport-wrap').classList.remove('ending-mode');
+    this.startAttractDemo(false);
   }
 
   private resolveArcadeStageDifficulty(stageIdx: number): CpuDifficulty {
@@ -3084,12 +3600,16 @@ class Vf1ViewerApp {
     this.charSelectActive = false;
     this.charSelectConfirmed = false;
     this.arcadeModeActive = false;
+    this.endingActive = false;
     this.viewer.setCharSelectView(false);
     this.combat.p1.directRomMotion = undefined;
     this.combat.p2.directRomMotion = undefined;
-    this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'char-select-mode');
+    this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'char-select-mode', 'ending-mode');
     this.el('attract-overlay').classList.remove('visible');
     this.el('attract-full-logo').classList.remove('visible');
+    this.el('attract-ranking-overlay').classList.remove('visible');
+    this.el('ending-overlay').classList.remove('visible');
+    this.el('hud-arcade-footer').classList.remove('visible');
     this.el('char-select-overlay').classList.remove('visible');
     this.selectedBgmSlot = this.attractSavedBgmSlot;
     this.updateArcadeDebugButtonLabel();
@@ -3120,10 +3640,8 @@ class Vf1ViewerApp {
       ringSpec.id
     );
     this.viewer.setPlayMode(true);
-    const curRingMode = (this.el<HTMLSelectElement>('play-ring-size-select').value || '12') as '8' | '12' | '16' | 'inf';
-    const curScale = curRingMode === '8' ? 1.0 : curRingMode === '12' ? 1.5 : curRingMode === '16' ? 2.0 : 2.5;
-    this.viewer.setStageRingScale(curScale);
-    this.combat.setRingBounds(ringSpec.ringIds !== null);
+    this.viewer.setStageRingScale(ringSizeToVisualScale(this.ringSizeMode));
+    this.combat.setRingSizeMode(this.ringSizeMode, ringSpec.ringIds !== null);
     this.combat.setDifficulty('hard');
     if (swap.startDemoBout) {
       // Act 2 Demo Play is SILENT (no BGM, SFX only!)
@@ -3147,18 +3665,41 @@ class Vf1ViewerApp {
   private renderAttractUi(ui: {
     showTitle: boolean;
     showFullTitleLogo: boolean;
+    showOpeningSegaLogo: boolean;
+    showRankingScreen: boolean;
+    showAm2Logo: boolean;
     profileName: string;
     profileStyle: string;
     profileCountry: string;
     showDemoBadge: boolean;
   }): void {
-    const key = `${ui.showTitle ? 1 : 0}|${ui.showFullTitleLogo ? 1 : 0}|${ui.profileName}|${ui.showDemoBadge ? 1 : 0}`;
+    const key = [
+      ui.showTitle ? 1 : 0,
+      ui.showFullTitleLogo ? 1 : 0,
+      ui.showOpeningSegaLogo ? 1 : 0,
+      ui.showRankingScreen ? 1 : 0,
+      ui.showAm2Logo ? 1 : 0,
+      ui.profileName,
+      ui.showDemoBadge ? 1 : 0,
+    ].join('|');
     if (key === this.lastAttractUiKey) return;
     this.lastAttractUiKey = key;
     this.el('attract-title-box').classList.toggle('visible', ui.showTitle && !ui.showFullTitleLogo);
     this.el('attract-full-logo').classList.toggle('visible', ui.showFullTitleLogo);
+    this.el('attract-ranking-overlay').classList.toggle('visible', ui.showRankingScreen);
+    if (ui.showRankingScreen) {
+      this.renderRankingTable();
+    }
+    this.el('attract-sega-logo').classList.toggle(
+      'visible',
+      ui.showOpeningSegaLogo && !!this.romOpeningSegaLogoUrl
+    );
+    this.el('attract-am2-logo').classList.toggle(
+      'visible',
+      ui.showAm2Logo && !!this.romAm2LogoUrl
+    );
     const profBox = this.el('attract-profile-box');
-    profBox.classList.toggle('visible', ui.profileName.length > 0 && !ui.showFullTitleLogo);
+    profBox.classList.toggle('visible', ui.profileName.length > 0 && !ui.showFullTitleLogo && !ui.showRankingScreen);
     if (ui.profileName.length > 0) {
       this.el('attract-prof-name').textContent = ui.profileName;
       this.el('attract-prof-style').textContent = ui.profileStyle;
@@ -3168,15 +3709,19 @@ class Vf1ViewerApp {
   }
 
   private exitPlayMode(): void {
-    if (this.attractDemo.active || this.charSelectActive || this.arcadeModeActive) {
+    if (this.attractDemo.active || this.charSelectActive || this.arcadeModeActive || this.endingActive) {
       this.attractDemo.stop();
       this.charSelectActive = false;
       this.charSelectConfirmed = false;
       this.arcadeModeActive = false;
+      this.endingActive = false;
       this.viewer.setCharSelectView(false);
-      this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'char-select-mode');
+      this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'char-select-mode', 'ending-mode');
       this.el('attract-overlay').classList.remove('visible');
       this.el('attract-full-logo').classList.remove('visible');
+      this.el('attract-ranking-overlay').classList.remove('visible');
+      this.el('ending-overlay').classList.remove('visible');
+      this.el('hud-arcade-footer').classList.remove('visible');
       this.el('char-select-overlay').classList.remove('visible');
       this.updateArcadeDebugButtonLabel();
     }
@@ -3484,19 +4029,42 @@ class Vf1ViewerApp {
 
   private renderArcadeHud(snap: MatchHudSnapshot): void {
     const isArcadeGameOver =
-      this.arcadeModeActive && snap.phase === 'match_end' && snap.p1.wins < snap.p2.wins;
+      this.arcadeModeActive &&
+      snap.phase === 'match_end' &&
+      snap.p1.wins < snap.p2.wins &&
+      this.arcadeStageIdx < ARCADE_STAGE_LADDER.length - 1;
     const isArcadeAutoAdvancing =
       this.arcadeModeActive &&
       snap.phase === 'match_end' &&
-      snap.p1.wins >= snap.p2.wins &&
-      this.arcadeStageIdx < ARCADE_STAGE_LADDER.length - 1;
+      (snap.p1.wins >= snap.p2.wins || this.arcadeStageIdx >= ARCADE_STAGE_LADDER.length - 1);
     // Always keep top-level REMATCH / 終了してデモへ overlay synchronized outside the HUD cache key!
     const showEndChoices =
       snap.phase === 'match_end' &&
       !isArcadeAutoAdvancing &&
+      !this.endingActive &&
       !this.spectateMode &&
       !this.attractDemo.active &&
       !this.charSelectActive;
+
+    // Fast-path Arcade Bottom Footer (Bottom-Left: STAGE/ROUND, Bottom-Right: Elapsed Clear Time MM'SS"CC)
+    const showArcFooter =
+      this.arcadeModeActive &&
+      !this.endingActive &&
+      !this.attractDemo.active &&
+      !this.charSelectActive;
+    const arcFooterEl = this.el('hud-arcade-footer');
+    const arcTimeStr = showArcFooter ? formatClearTime(this.getArcadeElapsedMs()) : '';
+    const arcStageLbl = this.arcadeStageIdx >= 8 ? 'BONUS' : `STAGE ${this.arcadeStageIdx + 1}`;
+    const arcRoundStr = showArcFooter ? `${arcStageLbl}  ROUND ${snap.roundNumber}` : '';
+    const arcFooterKey = showArcFooter ? `${arcRoundStr}|${arcTimeStr}` : 'OFF';
+    if (arcFooterKey !== this.lastArcadeFooterKey) {
+      this.lastArcadeFooterKey = arcFooterKey;
+      arcFooterEl.classList.toggle('visible', showArcFooter);
+      if (showArcFooter) {
+        this.el('hud-arcade-round').textContent = arcRoundStr;
+        this.el('hud-arcade-time').textContent = arcTimeStr;
+      }
+    }
     if (showEndChoices !== this.matchEndWasVisible) {
       if (showEndChoices) {
         this.matchEndFocusIdx = 0;
@@ -3539,6 +4107,7 @@ class Vf1ViewerApp {
       p2Trail.toFixed(1),
       snap.p1.wins,
       snap.p2.wins,
+      snap.roundsToWin,
       snap.roundNumber,
       snap.bannerTitle,
       snap.bannerSub,
@@ -3569,10 +4138,15 @@ class Vf1ViewerApp {
     p2Fill.classList.toggle('danger', p2Pct < 25);
     this.el('hud-p2-trail').style.width = `${p2Trail}%`;
 
-    this.el('hud-p1-pip-0').classList.toggle('won', snap.p1.wins >= 1);
-    this.el('hud-p1-pip-1').classList.toggle('won', snap.p1.wins >= 2);
-    this.el('hud-p2-pip-0').classList.toggle('won', snap.p2.wins >= 1);
-    this.el('hud-p2-pip-1').classList.toggle('won', snap.p2.wins >= 2);
+    const maxPips = Math.max(1, Math.min(5, snap.roundsToWin || 2));
+    for (let pi = 0; pi < 5; pi++) {
+      const p1Pip = this.el(`hud-p1-pip-${pi}`);
+      const p2Pip = this.el(`hud-p2-pip-${pi}`);
+      p1Pip.style.display = pi < maxPips ? '' : 'none';
+      p2Pip.style.display = pi < maxPips ? '' : 'none';
+      p1Pip.classList.toggle('won', snap.p1.wins >= pi + 1);
+      p2Pip.classList.toggle('won', snap.p2.wins >= pi + 1);
+    }
 
     this.el('hud-replay-badge').classList.toggle('visible', snap.isReplay);
 
@@ -4264,12 +4838,223 @@ class Vf1ViewerApp {
   }
 
   // =========================================================
-  // SEGA ASTRO CITY VIRTUAL PAD PER-BUTTON LAYOUT CUSTOMIZER (SWIPE + FINE -/+)
+  // SEGA ASTRO CITY VIRTUAL PAD PER-BUTTON LAYOUT CUSTOMIZER (SWIPE + FINE -/+ + CUSTOM MACRO BUTTONS)
   // =========================================================
-  private getVPadWidgetElement(id: VPadWidgetId): HTMLElement {
+  private isBuiltinVPadId(id: string): id is BuiltinVPadWidgetId {
+    return (VPAD_WIDGET_IDS as string[]).includes(id);
+  }
+
+  private getVPadWidgetGeom(id: VPadWidgetId): VPadWidgetGeom {
+    if (this.isBuiltinVPadId(id)) {
+      return this.vpadLayout[id];
+    }
+    const custom = this.customVpadButtons.find((b) => b.id === id);
+    if (custom) {
+      return this.vpadOrientation === 'landscape' ? custom.landscape : custom.portrait;
+    }
+    return this.vpadLayout.stick;
+  }
+
+  private getVPadWidgetElement(id: VPadWidgetId): HTMLElement | null {
     if (id === 'stick') return this.el('vpad-stick-zone');
     if (id === 'editBtn') return this.el('btn-vpad-quick-edit');
-    return this.el(`vpad-btn-${id}`);
+    if (this.isBuiltinVPadId(id)) return this.el(`vpad-btn-${id}`);
+    return document.getElementById(`vpad-custom-${id}`);
+  }
+
+  private loadCustomVPadButtons(): CustomVPadButtonDef[] {
+    try {
+      const raw = window.localStorage.getItem(CUSTOM_VPAD_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as CustomVPadButtonDef[];
+      if (!Array.isArray(parsed)) return [];
+      const validCombos = new Set<VpadMacroCombo>(['pg', 'pk', 'kg', 'pkg', 'g', 'p', 'k']);
+      const validColors = new Set<CustomVPadColorKey>(['cyan', 'violet', 'magenta', 'blue', 'indigo']);
+      const clamp = (v: unknown, lo: number, hi: number, fb: number) =>
+        typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : fb;
+      return parsed
+        .filter((b) => b && typeof b.id === 'string' && validCombos.has(b.combo))
+        .slice(0, 8)
+        .map((b, i) => ({
+          id: b.id,
+          combo: b.combo,
+          color: validColors.has(b.color) ? b.color : CUSTOM_VPAD_COLORS[i % CUSTOM_VPAD_COLORS.length].key,
+          portrait: {
+            x: clamp(b.portrait?.x, VPAD_X_MIN, VPAD_X_MAX, 76),
+            y: clamp(b.portrait?.y, VPAD_Y_MIN, VPAD_Y_MAX, 33),
+            scale: clamp(b.portrait?.scale, VPAD_SCALE_MIN, VPAD_SCALE_MAX, 1.0),
+          },
+          landscape: {
+            x: clamp(b.landscape?.x, VPAD_X_MIN, VPAD_X_MAX, 78),
+            y: clamp(b.landscape?.y, VPAD_Y_MIN, VPAD_Y_MAX, 34),
+            scale: clamp(b.landscape?.scale, VPAD_SCALE_MIN, VPAD_SCALE_MAX, 0.9),
+          },
+        }));
+    } catch {
+      return [];
+    }
+  }
+
+  private saveCustomVPadButtons(): void {
+    try {
+      window.localStorage.setItem(CUSTOM_VPAD_STORAGE_KEY, JSON.stringify(this.customVpadButtons));
+    } catch {
+      // ignore
+    }
+  }
+
+  private renderCustomVPadDom(): void {
+    const vpadRoot = this.el('virtual-pad');
+    vpadRoot.querySelectorAll('.custom-vpad-widget').forEach((el) => el.remove());
+
+    for (const btnDef of this.customVpadButtons) {
+      const label = CUSTOM_VPAD_COMBO_LABELS[btnDef.combo] ?? 'P+G';
+      const wrap = document.createElement('div');
+      wrap.id = `vpad-custom-${btnDef.id}`;
+      wrap.className = 'vpad-widget vpad-btn-widget custom-vpad-widget';
+      wrap.dataset.vpadWidget = btnDef.id;
+      wrap.dataset.vpadBtnZone = btnDef.id;
+      wrap.innerHTML = `
+        <div class="vpad-edit-tag">${label}</div>
+        <div class="vpad-resize-handle" data-vpad-resize="${btnDef.id}" title="スワイプでサイズ変更">⤢</div>
+        <button type="button" class="vbtn round custom-vbtn cv-${btnDef.color}${label.length >= 5 ? ' txt-xs' : label.length >= 3 ? ' txt-sm' : ''}" data-vbtn-combo="${btnDef.combo}">${label}</button>
+      `;
+      vpadRoot.appendChild(wrap);
+    }
+
+    const rebuildTabs = (containerId: string) => {
+      const box = document.getElementById(containerId);
+      if (!box) return;
+      const items: Array<{ id: string; label: string }> = [
+        { id: 'stick', label: '🕹' },
+        { id: 'g', label: 'G' },
+        { id: 'p', label: 'P' },
+        { id: 'k', label: 'K' },
+        ...this.customVpadButtons.map((b) => ({
+          id: b.id,
+          label: CUSTOM_VPAD_COMBO_LABELS[b.combo] ?? 'P+G',
+        })),
+        { id: 'editBtn', label: '⚙配置' },
+      ];
+      box.innerHTML = items
+        .map(
+          (it) =>
+            `<button type="button" class="btn btn-sm ${it.id === this.vpadEditTarget ? 'active-pose' : 'secondary'}" data-vpad-select="${it.id}">${it.label}</button>`
+        )
+        .join('');
+    };
+    rebuildTabs('vpad-opt-tabs');
+    rebuildTabs('vpad-et-tabs');
+
+    const listEl = document.getElementById('vpad-custom-list');
+    if (listEl) {
+      if (this.customVpadButtons.length === 0) {
+        listEl.innerHTML = '<div class="vpad-custom-empty">追加ボタンなし（上でコンボと色を選んで追加）</div>';
+      } else {
+        listEl.innerHTML = '';
+        for (const b of this.customVpadButtons) {
+          const row = document.createElement('div');
+          row.className = 'vpad-custom-row';
+
+          const dot = document.createElement('span');
+          dot.className = `vpad-color-dot cv-${b.color}`;
+
+          const cSel = document.createElement('select');
+          cSel.className = 'vpad-ca-sel';
+          for (const [k, lbl] of Object.entries(CUSTOM_VPAD_COMBO_LABELS)) {
+            const opt = document.createElement('option');
+            opt.value = k;
+            opt.textContent = lbl;
+            cSel.appendChild(opt);
+          }
+          cSel.value = b.combo;
+          cSel.addEventListener('change', () => {
+            b.combo = cSel.value as VpadMacroCombo;
+            this.saveCustomVPadButtons();
+            this.renderCustomVPadDom();
+            this.applyVPadLayout();
+          });
+
+          const colSel = document.createElement('select');
+          colSel.className = 'vpad-ca-sel';
+          for (const cDef of CUSTOM_VPAD_COLORS) {
+            const opt = document.createElement('option');
+            opt.value = cDef.key;
+            opt.textContent = cDef.label.split(' ')[0];
+            colSel.appendChild(opt);
+          }
+          colSel.value = b.color;
+          colSel.addEventListener('change', () => {
+            b.color = colSel.value as CustomVPadColorKey;
+            this.saveCustomVPadButtons();
+            this.renderCustomVPadDom();
+            this.applyVPadLayout();
+          });
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'btn secondary btn-sm vpad-del-btn';
+          delBtn.textContent = '×';
+          delBtn.title = 'このボタンを削除';
+          delBtn.addEventListener('click', () => {
+            this.customVpadButtons = this.customVpadButtons.filter((x) => x.id !== b.id);
+            if (this.vpadEditTarget === b.id) this.vpadEditTarget = 'stick';
+            this.saveCustomVPadButtons();
+            this.renderCustomVPadDom();
+            this.applyVPadLayout();
+          });
+
+          row.append(dot, cSel, colSel, delBtn);
+          listEl.appendChild(row);
+        }
+      }
+    }
+
+    this.input.refreshVirtualPadButtons(vpadRoot);
+  }
+
+  private bindCustomVPadEditor(): void {
+    const addBtn = document.getElementById('btn-vpad-add-custom');
+    const comboSel = document.getElementById('vpad-add-combo') as HTMLSelectElement | null;
+    const colorSel = document.getElementById('vpad-add-color') as HTMLSelectElement | null;
+    if (!addBtn || !comboSel || !colorSel) return;
+
+    addBtn.addEventListener('click', () => {
+      if (this.customVpadButtons.length >= 8) return;
+      const combo = (comboSel.value || 'pg') as VpadMacroCombo;
+      const color = (colorSel.value || 'cyan') as CustomVPadColorKey;
+      const idx = this.customVpadButtons.length;
+      const id = `c${Date.now().toString(36)}_${idx}`;
+      const def: CustomVPadButtonDef = {
+        id,
+        combo,
+        color,
+        portrait: {
+          x: Math.max(58, Math.min(92, 68 + (idx % 3) * 11)),
+          y: Math.min(58, 33 + Math.floor(idx / 3) * 12),
+          scale: 1.0,
+        },
+        landscape: {
+          x: Math.max(66, Math.min(94, 74 + (idx % 3) * 8)),
+          y: Math.min(70, 44 + Math.floor(idx / 3) * 16),
+          scale: 0.9,
+        },
+      };
+      this.customVpadButtons.push(def);
+      this.vpadEditTarget = id;
+      const nextColor = CUSTOM_VPAD_COLORS[(idx + 1) % CUSTOM_VPAD_COLORS.length].key;
+      colorSel.value = nextColor;
+      if (!this.showTouchPad) {
+        this.showTouchPad = true;
+        this.el<HTMLInputElement>('chk-touch-pad').checked = true;
+        this.el('virtual-pad').classList.add('visible');
+        this.el('btn-vpad-quick-edit').classList.add('visible');
+        this.input.setVisualPadVisible(true);
+      }
+      this.saveCustomVPadButtons();
+      this.renderCustomVPadDom();
+      this.applyVPadLayout();
+    });
   }
 
   private loadVPadLayout(orient: 'portrait' | 'landscape' = this.vpadOrientation): VPadLayout {
@@ -4277,12 +5062,11 @@ class Vf1ViewerApp {
     const out = cloneDefaultVPadLayout(orient);
     const key = orient === 'landscape' ? VPAD_LAYOUT_LANDSCAPE_KEY : VPAD_LAYOUT_PORTRAIT_KEY;
     try {
-      // Preserve existing user portrait settings from legacy key when migrating
       const raw =
         window.localStorage.getItem(key) ??
         (orient === 'portrait' ? window.localStorage.getItem(VPAD_LAYOUT_STORAGE_KEY) : null);
       if (!raw) return out;
-      const parsed = JSON.parse(raw) as Partial<Record<VPadWidgetId, Partial<VPadWidgetGeom>>>;
+      const parsed = JSON.parse(raw) as Partial<Record<BuiltinVPadWidgetId, Partial<VPadWidgetGeom>>>;
       const clamp = (v: unknown, lo: number, hi: number, fallback: number) =>
         typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : fallback;
       for (const id of VPAD_WIDGET_IDS) {
@@ -4310,12 +5094,18 @@ class Vf1ViewerApp {
     } catch {
       // ignore storage quota / private mode errors
     }
+    this.saveCustomVPadButtons();
   }
 
   private applyVPadLayout(): void {
-    for (const id of VPAD_WIDGET_IDS) {
-      const g = this.vpadLayout[id];
+    const allIds: VPadWidgetId[] = [
+      ...VPAD_WIDGET_IDS,
+      ...this.customVpadButtons.map((b) => b.id),
+    ];
+    for (const id of allIds) {
+      const g = this.getVPadWidgetGeom(id);
       const el = this.getVPadWidgetElement(id);
+      if (!el) continue;
       el.style.left = `${g.x.toFixed(1)}%`;
       el.style.bottom = `${g.y.toFixed(1)}%`;
       el.style.transform = `translate3d(-50%, 50%, 0) scale(${g.scale.toFixed(2)})`;
@@ -4323,7 +5113,7 @@ class Vf1ViewerApp {
     }
     this.input.invalidatePadRects();
 
-    const cur = this.vpadLayout[this.vpadEditTarget];
+    const cur = this.getVPadWidgetGeom(this.vpadEditTarget);
     const xVal = `${cur.x.toFixed(0)}%`;
     const yVal = `${cur.y.toFixed(0)}%`;
     const scVal = `${Math.round(cur.scale * 100)}%`;
@@ -4367,7 +5157,7 @@ class Vf1ViewerApp {
   }
 
   private stepVPadProp(prop: 'x' | 'y' | 'scale', delta: number): void {
-    const g = this.vpadLayout[this.vpadEditTarget];
+    const g = this.getVPadWidgetGeom(this.vpadEditTarget);
     if (prop === 'x') {
       g.x = Math.max(VPAD_X_MIN, Math.min(VPAD_X_MAX, Math.round((g.x + delta) * 10) / 10));
     } else if (prop === 'y') {
@@ -4391,7 +5181,6 @@ class Vf1ViewerApp {
     });
     this.el('btn-et-done').addEventListener('click', () => this.setVPadEditMode(false));
 
-    // 2-step confirmation on Reset so rapid tapping near SIZE + can NEVER accidentally wipe all positions!
     let resetArmed = false;
     let resetArmTimer = 0;
     const optResetBtn = this.el('btn-vpad-reset');
@@ -4424,20 +5213,16 @@ class Vf1ViewerApp {
     optResetBtn.addEventListener('click', resetLayout);
     etResetBtn.addEventListener('click', resetLayout);
 
-    // Individual widget selector tabs (🕹 / G / P / K / P+G)
-    document.querySelectorAll<HTMLButtonElement>('[data-vpad-select]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        disarmReset();
-        const id = btn.dataset.vpadSelect as VPadWidgetId;
-        if (VPAD_WIDGET_IDS.includes(id)) {
-          this.selectVPadEditTarget(id);
-        }
-      });
+    document.addEventListener('click', (e) => {
+      const btn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('[data-vpad-select]');
+      if (!btn) return;
+      e.preventDefault();
+      e.stopPropagation();
+      disarmReset();
+      const id = btn.dataset.vpadSelect;
+      if (id) this.selectVPadEditTarget(id);
     });
 
-    // Fine-tune +/- buttons (both Play tab options & floating toolbar)
     document.querySelectorAll<HTMLButtonElement>('[data-vpad-step]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.preventDefault();
@@ -4458,10 +5243,8 @@ class Vf1ViewerApp {
       });
     });
 
-    // Independent Swipe-to-Move & Corner Swipe-to-Resize on EVERY widget (stick, g, p, k, throw!)
-    // Uses signed radial projection along the grab direction so dragging inward/outward past min/max
-    // stays smoothly clamped at the boundary and NEVER bounces or resets to default!
     const vpadRoot = this.el('virtual-pad');
+    const quickEditEl = this.el('btn-vpad-quick-edit');
     let dragMode: null | {
       kind: 'move' | 'resize';
       target: VPadWidgetId;
@@ -4479,54 +5262,63 @@ class Vf1ViewerApp {
       moved: boolean;
     } = null;
 
-    for (const target of VPAD_WIDGET_IDS) {
-      const widgetEl = this.getVPadWidgetElement(target);
-      widgetEl.addEventListener(
-        'pointerdown',
-        (e) => {
-          if (!this.vpadEditMode) return;
-          // Allow short tap on editBtn to still fire click (to exit edit mode) while CSS touch-action:none handles drag
-          if (target !== 'editBtn') {
-            e.preventDefault();
-          }
-          e.stopPropagation();
-          this.selectVPadEditTarget(target);
-          try {
-            widgetEl.setPointerCapture(e.pointerId);
-          } catch {
-            // ignore if synthetic/unsupported
-          }
+    const beginWidgetDrag = (e: PointerEvent, target: VPadWidgetId, widgetEl: HTMLElement) => {
+      if (!this.vpadEditMode) return;
+      if (target !== 'editBtn') {
+        e.preventDefault();
+      }
+      e.stopPropagation();
+      this.selectVPadEditTarget(target);
+      try {
+        widgetEl.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore if synthetic/unsupported
+      }
 
-          const isResize = target !== 'editBtn' && !!(e.target as HTMLElement)?.closest('[data-vpad-resize]');
-          const rect = widgetEl.getBoundingClientRect();
-          const cx = rect.left + rect.width * 0.5;
-          const cy = rect.top + rect.height * 0.5;
-          const g = this.vpadLayout[target];
-          const vx = e.clientX - cx;
-          const vy = e.clientY - cy;
-          const r0 = Math.max(20, Math.hypot(vx, vy));
-          const len = Math.hypot(vx, vy);
+      const isResize = target !== 'editBtn' && !!(e.target as HTMLElement)?.closest('[data-vpad-resize]');
+      const rect = widgetEl.getBoundingClientRect();
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.5;
+      const g = this.getVPadWidgetGeom(target);
+      const vx = e.clientX - cx;
+      const vy = e.clientY - cy;
+      const r0 = Math.max(20, Math.hypot(vx, vy));
+      const len = Math.hypot(vx, vy);
 
-          dragMode = {
-            kind: isResize ? 'resize' : 'move',
-            target,
-            pointerId: e.pointerId,
-            startClientX: e.clientX,
-            startClientY: e.clientY,
-            startValX: g.x,
-            startValY: g.y,
-            startScale: g.scale,
-            centerClientX: cx,
-            centerClientY: cy,
-            startRadius: r0,
-            dirX: len > 1 ? vx / len : Math.SQRT1_2,
-            dirY: len > 1 ? vy / len : Math.SQRT1_2,
-            moved: false,
-          };
-        },
-        { passive: false }
-      );
-    }
+      dragMode = {
+        kind: isResize ? 'resize' : 'move',
+        target,
+        pointerId: e.pointerId,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startValX: g.x,
+        startValY: g.y,
+        startScale: g.scale,
+        centerClientX: cx,
+        centerClientY: cy,
+        startRadius: r0,
+        dirX: len > 1 ? vx / len : Math.SQRT1_2,
+        dirY: len > 1 ? vy / len : Math.SQRT1_2,
+        moved: false,
+      };
+    };
+
+    vpadRoot.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (!this.vpadEditMode) return;
+        const widgetEl = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-vpad-widget]');
+        if (!widgetEl) return;
+        const target = widgetEl.dataset.vpadWidget;
+        if (target) beginWidgetDrag(e, target, widgetEl);
+      },
+      { passive: false }
+    );
+    quickEditEl.addEventListener(
+      'pointerdown',
+      (e) => beginWidgetDrag(e, 'editBtn', quickEditEl),
+      { passive: false }
+    );
 
     window.addEventListener(
       'pointermove',
@@ -4545,7 +5337,7 @@ class Vf1ViewerApp {
         const padRect = vpadRoot.getBoundingClientRect();
         const padW = Math.max(1, padRect.width);
         const padH = Math.max(1, padRect.height);
-        const g = this.vpadLayout[dragMode.target];
+        const g = this.getVPadWidgetGeom(dragMode.target);
 
         if (dragMode.kind === 'move') {
           const dxPct = ((e.clientX - dragMode.startClientX) / padW) * 100;
@@ -4553,8 +5345,6 @@ class Vf1ViewerApp {
           g.x = Math.max(VPAD_X_MIN, Math.min(VPAD_X_MAX, Math.round((dragMode.startValX + dxPct) * 2) / 2));
           g.y = Math.max(VPAD_Y_MIN, Math.min(VPAD_Y_MAX, Math.round((dragMode.startValY + dyPct) * 2) / 2));
         } else {
-          // Signed radial projection along the handle direction: dragging past center yields <= 0
-          // and stays firmly clamped at VPAD_SCALE_MIN instead of bouncing back up!
           const signedProj =
             (e.clientX - dragMode.centerClientX) * dragMode.dirX +
             (e.clientY - dragMode.centerClientY) * dragMode.dirY;
@@ -4576,7 +5366,6 @@ class Vf1ViewerApp {
       dragMode = null;
       this.saveVPadLayout();
       if (wasEditDrag) {
-        // Guard against any trailing click event immediately following pointerup after dragging editBtn
         window.setTimeout(() => {
           suppressQuickEditClick = false;
         }, 120);
