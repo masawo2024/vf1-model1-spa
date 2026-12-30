@@ -1691,11 +1691,11 @@ input[type='range'] {
 
 .viewport-wrap canvas.title-sega3d-canvas {
   position: absolute;
-  right: 2.5%;
-  bottom: 3%;
-  width: clamp(148px, 34%, 285px);
+  right: 0.4%;
+  bottom: 0.4%;
+  width: clamp(144px, 32%, 268px);
   height: auto;
-  aspect-ratio: 280 / 156;
+  aspect-ratio: 280 / 104;
   pointer-events: none;
   z-index: 22;
   filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.8));
@@ -2994,7 +2994,7 @@ input[type='range'] {
 .im-move {
   color: #e2e8f0;
   font-size: 10.5px;
-  max-width: 220px;
+  max-width: 268px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

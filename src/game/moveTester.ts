@@ -1,4 +1,4 @@
-import { createEmptyInput, type FighterInput, type FighterState, type Vf1CombatEngine } from './combatEngine';
+import { createEmptyInput, type CpuDifficulty, type FighterInput, type FighterState, type Vf1CombatEngine } from './combatEngine';
 import {
   FIGHTER_CMD_THROWS,
   getFighterMoveLabel,
@@ -654,7 +654,7 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
   } else {
     cases.push({
       id: 'throw',
-      name: '通常投げ (P+G)',
+      name: lbl('throw'),
       command: 'P + G',
       expectedSeq: ['throw'],
       expectThrowExec: true,
@@ -755,7 +755,7 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
   }
   cases.push({
     id: 'pounce',
-    name: key === 'akira' ? '撃崩捶 Jumping Punch (↑+P)' : '飛び込みダウン (↑+P)',
+    name: lbl('pounce'),
     command: '↑ + P (相手ダウン中)',
     expectedSeq: ['pounce'],
     expectDownHit: true,
@@ -786,6 +786,7 @@ export class MoveTestController {
   private stepIdx = 0;
   private stepFrame = 0;
   private activeEngine: Vf1CombatEngine | null = null;
+  private savedDifficulty: CpuDifficulty | null = null;
   private observedSeq: MoveId[] = [];
   private observedThrowExec = false;
   private observedThrowSlot: ThrowSlotId | null = null;
@@ -825,6 +826,10 @@ export class MoveTestController {
   public stopAuto(): void {
     if (this.activeEngine) {
       this.activeEngine.autoTestLongDown = false;
+      if (this.savedDifficulty !== null) {
+        this.activeEngine.setDifficulty(this.savedDifficulty);
+        this.savedDifficulty = null;
+      }
       this.activeEngine = null;
     }
     this.queue = [];
@@ -842,6 +847,7 @@ export class MoveTestController {
     if (!tc) return;
     this.stopAuto();
     this.activeEngine = engine;
+    this.savedDifficulty = engine.difficulty;
     engine.autoTestLongDown = true;
     this.loopAll = false;
     this.queue = [tc];
@@ -858,6 +864,7 @@ export class MoveTestController {
       }
     }
     this.activeEngine = engine;
+    this.savedDifficulty = engine.difficulty;
     engine.autoTestLongDown = true;
     this.loopAll = true;
     this.loopCount = 1;
@@ -874,6 +881,10 @@ export class MoveTestController {
     }
     if (!next) {
       engine.autoTestLongDown = false;
+      if (this.savedDifficulty !== null) {
+        engine.setDifficulty(this.savedDifficulty);
+        this.savedDifficulty = null;
+      }
       this.activeEngine = null;
       this.activeCase = null;
       this.isAutoRunning = false;
@@ -946,10 +957,22 @@ export class MoveTestController {
       p2.state = 'guard_high';
       p2.stateFrame = 0;
     } else {
-      if (engine.difficulty === 'debug_guard_high') {
-        engine.setDifficulty('dummy');
+      // Restore the user's chosen 2P training mode (e.g. crouch guard, standing guard, crouch) instead of wiping to standing dummy!
+      const userDiff = this.savedDifficulty ?? engine.difficulty;
+      if (engine.difficulty !== userDiff) {
+        engine.setDifficulty(userDiff);
       }
-      p2.state = 'idle';
+      if (userDiff === 'debug_guard_low') {
+        p2.state = 'guard_low';
+      } else if (userDiff === 'debug_guard_high') {
+        p2.state = 'guard_high';
+      } else if (userDiff === 'debug_crouch') {
+        p2.state = 'crouch';
+      } else if (userDiff === 'debug_down') {
+        p2.state = 'knockdown';
+      } else {
+        p2.state = 'idle';
+      }
       p2.stateFrame = 0;
     }
 

@@ -395,10 +395,10 @@ export function createRotating3dSegaLogoRenderer(
       // Slight subtle X tilt (+10°) matching V60 0xFCF65B camera pitch & authentic large Title Screen scale
       const cosX = Math.cos(0.16);
       const sinX = Math.sin(0.16);
-      const camZ = 1.98;
-      const focal = Math.min(w * 1.48, h * 2.85);
-      const halfW = w * 0.5;
-      const halfH = h * 0.5;
+      const camZ = 1.94;
+      const focal = Math.min(w * 1.56, h * 3.75);
+      const halfW = w * 0.52;
+      const halfH = h * 0.54;
 
       for (let t = 0; t < triCount; t++) {
         order[t] = t;

@@ -126,6 +126,8 @@ export interface PairedThrowMeta {
   defEnd: [number, number];
   /** Exact yaw offset (radians) added to throwYaw so B1#117 knockdown matches throwDef's final head direction! */
   defEndKdYawOffset: number;
+  /** Exact yaw offset (radians) added to throwYaw so B1#27 getup matches throwAtk's final lying head direction when atkEndsGrounded! */
+  atkEndKdYawOffset?: number;
   /** True for suplex/brainbuster throws where attacker ends lying on the mat */
   atkEndsGrounded: boolean;
   /** Optional 30Hz frame where attacker finishes their throw motion early while victim is still airborne (e.g. Kage Tenfoot Toss B2#78=45f vs B2#79=70f -> juggle follow-up!) */
@@ -313,7 +315,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
       throwF: {
         atk: { bank: 2, id: 42 },  // Cmd[42] (47f) 旋風投げ
         def: { bank: 2, id: 43 },  // Paired victim (47f)
-        meta: { total30: 47, slam30: 34, atkEnd: [-0.34, 0.07], defEnd: [0.00, 1.50], defEndKdYawOffset: -0.007, atkEndsGrounded: true, damage: 60 },
+        meta: { total30: 47, slam30: 34, atkEnd: [-0.34, 0.07], defEnd: [0.00, 1.50], defEndKdYawOffset: -0.007, atkEndKdYawOffset: -3.132, atkEndsGrounded: true, damage: 60 },
       },
       throwB: {
         atk: { bank: 2, id: 570 }, // Cmd[48] (30f) 燕青返し
@@ -367,7 +369,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
       throwB: {
         atk: { bank: 2, id: 94 },  // Cmd[34] (50f) 虎燕巴投げ
         def: { bank: 2, id: 95 },  // Paired victim (50f)
-        meta: { total30: 50, slam30: 37, atkEnd: [0.00, 0.46], defEnd: [0.00, -1.16], defEndKdYawOffset: -3.140, atkEndsGrounded: true, damage: 60 },
+        meta: { total30: 50, slam30: 37, atkEnd: [0.00, 0.46], defEnd: [0.00, -1.16], defEndKdYawOffset: -3.140, atkEndKdYawOffset: -0.002, atkEndsGrounded: true, damage: 60 },
       },
       throwBF: {
         atk: { bank: 2, id: 19 },  // Cmd[10] (83f) 虎燕大車輪
@@ -396,19 +398,19 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     ppk: { bank: 1, id: 103 },       // fallback (Wolf has no P-P-K in VF1 ROM)
     cp: { bank: 2, id: 357 },        // k=26  (15f) Wolf Low Punch
     ck: { bank: 2, id: 384 },        // k=28  (26f) Wolf Low Kick
-    bp: { bank: 2, id: 446 },        // Cmd[10] (35f) ショートラリアット Lariat!
+    bp: { bank: 2, id: 446 },        // Cmd[10] (35f, limb=1 shldrR, dmg=70) ショルダータックル Shoulder Tackle (←→+P / ←+P)!
     bk: { bank: 2, id: 519 },        // k=50    (28f) ローリングソバット Spin Kick (forward AR@f6 y=0.96m)!
     dfP: { bank: 2, id: 164 },       // k=100   (25f) ボディブロー / アッパー (↘+P)!
     dfK: { bank: 2, id: 517 },       // k=48    (18f) ローニー / ミドルキック (↘+K)!
-    dashP: { bank: 2, id: 31 },      // Cmd[9]  (44f) ボディプレス Charging Body Press (→→+P)!
+    dashP: { bank: 2, id: 31 },      // Cmd[9]  (44f, limb=23 armL, dmg=40) ショートラリアット Short Lariat (→→+P)!
     dashK: { bank: 2, id: 144 },     // k=41    (30f) ドロップキック True Flying Dropkick (→→+K, pelY=1.85m)!
-    sigPK: { bank: 2, id: 342 },     // k=5     (17f) トマホーク / 強打 (P+K, replaces air-landing k=44 B1#123)!
+    sigPK: { bank: 2, id: 162 },     // 0x224[R17] k=137 (24f, limb=4 elbL, dmg=20) エルボーバット Elbow Butt (↓長押し→+P / P+K)!
     sigKG: { bank: 2, id: 386 },     // k=94    (29f) フライングニールキック (K+G)!
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Wolf Power Combo
     kk: { bank: 2, id: 388 },        // k=109   (26f) Wolf Boot
     throwAtk: { bank: 2, id: 207 },  // Cmd[39] (70f) フロントスープレックス / ボディスラム Wolf Normal P+G Throw!
     throwDef: { bank: 2, id: 208 },  // Paired victim motion (V60 u16@13 = vid 450)
-    throwMeta: { total30: 70, slam30: 57, atkEnd: [0.25, 1.00], defEnd: [0.00, -0.20], defEndKdYawOffset: -3.142, atkEndsGrounded: true, damage: 70 },
+    throwMeta: { total30: 70, slam30: 57, atkEnd: [0.25, 1.00], defEnd: [0.00, -0.20], defEndKdYawOffset: -3.142, atkEndKdYawOffset: 0.002, atkEndsGrounded: true, damage: 70 },
     cmdThrows: {
       throwF: {
         atk: { bank: 2, id: 145 }, // Cmd[5]  (90f) パワーボム Powerbomb!
@@ -451,15 +453,15 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     bk: { bank: 2, id: 519 },        // k=50    (28f) ヒールキック Heel Kick (forward AR@f6 y=0.96m)!
     dfP: { bank: 2, id: 160 },       // k=100   (25f) アッパーカット Uppercut (↘+P)!
     dfK: { bank: 2, id: 517 },       // k=48    (18f) トーキック Toe Kick (↘+K)!
-    dashP: { bank: 2, id: 433 },     // Cmd[9]  (23f) ヘッドバット / Charge (→→+P)!
-    dashK: { bank: 2, id: 144 },     // k=41    (30f) ヒップアタック / フライングキック (→→+K)!
-    sigPK: { bank: 2, id: 349 },     // k=5     (17f) ダブルハンマー / 強打 (P+K, replaces air-landing k=44 B1#123)!
+    dashP: { bank: 2, id: 433 },     // Cmd[9]  (23f, limb=3 elbR, dmg=20) ダッシュエルボー Dash Elbow (→→+P)!
+    dashK: { bank: 2, id: 144 },     // k=41    (30f, limb=9 legR, dmg=50) ドロップキック Dropkick (→→+K)!
+    sigPK: { bank: 2, id: 441 },     // Cmd[38] -> v683 (37f, limb=13 bothHands, dmg=30) ダブルハンマー Double Hammer (←→+P / P+K)!
     sigKG: { bank: 2, id: 541 },     // Cmd[36] (27f) ケンカキック Power Spin Kick (K+G)!
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Jeffry Finisher
     kk: { bank: 2, id: 383 },        // k=109   (26f) Jeffry Kick
     throwAtk: { bank: 2, id: 48 },   // Cmd[39] (89f) バックドロップ / スープレックス Jeffry Normal P+G Throw!
     throwDef: { bank: 2, id: 49 },   // Paired victim motion (V60 u16@13 = vid 291)
-    throwMeta: { total30: 89, slam30: 58, atkEnd: [0.00, 1.19], defEnd: [0.00, 0.00], defEndKdYawOffset: 1.585, atkEndsGrounded: true, damage: 60 },
+    throwMeta: { total30: 89, slam30: 58, atkEnd: [0.00, 1.19], defEnd: [0.00, 0.00], defEndKdYawOffset: 1.585, atkEndKdYawOffset: 0.016, atkEndsGrounded: true, damage: 60 },
     cmdThrows: {
       throwF: {
         atk: { bank: 2, id: 526 }, // Cmd[20] (127f) パワーボム Powerbomb!
@@ -558,7 +560,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     lowKG: { bank: 2, id: 272 },     // Cmd[18] (30f) レッグスライサー Leg Slicer (↓+K+G, pelY=0.73..0.77, AR y=0.79m, LOW, dmg=26)!
     dashP: { bank: 1, id: 56 },      // 234[R17] vid=57 (20f, limb=3, MID, dmg=12) ライジングエルボー Rising Elbow (was mistakenly B2#309 straight punch!)
     dashK: { bank: 2, id: 463 },     // Cmd[31] (34f) ダッシュニー / フライングキック Flying Kick (→→+K, dZ:+1.96m, MID, dmg=30)!
-    sigPK: { bank: 2, id: 373 },     // k=13    (24f) ハイステップキック Step High Kick (P+K, AL y=1.42m, HIGH, dmg=24; replaces air-landing k=44 B2#278)!
+    sigPK: { bank: 2, id: 254 },     // 0x0A4[R17] k=41/147 (30f, limb=9 legR, MID, dmg=40, y=0.23..1.99m) ステップジャンプキック Step Jump Kick (P+K, replaces duplicate plain K B2#373)!
     sigKG: { bank: 2, id: 529 },     // Cmd[36] (27f) スピンサイドキック Spin Side Kick (K+G, yaw=-77°, AL y=1.13m, MID, dmg=24)!
     somersault: { bank: 2, id: 538 }, // V60 chain @0x2639 (30f) サマーソルトキック True Backflip Somersault (footY=2.44m, spin=360°)!
     pppk: { bank: 2, id: 266 },      // V60 chain @0x262f (40f) Sarah P-P-P-K (jumping kick, dZ=1.43m)!
@@ -571,7 +573,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
       throwF: {
         atk: { bank: 2, id: 13 },  // Cmd[9] (45f) ニーストライク投げ!
         def: { bank: 2, id: 14 },  // Paired victim (47f)
-        meta: { total30: 47, slam30: 31, atkEnd: [0.29, 2.91], defEnd: [-0.03, 1.92], defEndKdYawOffset: -3.037, atkEndsGrounded: true, damage: 50 },
+        meta: { total30: 47, slam30: 31, atkEnd: [0.29, 2.91], defEnd: [-0.03, 1.92], defEndKdYawOffset: -3.037, atkEndKdYawOffset: 0.510, atkEndsGrounded: true, damage: 50 },
       },
     },
     pounce: { bank: 2, id: 228 },    // k=130   (42f) ジャンピングスタンプ Down Attack!
@@ -600,7 +602,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     bp: { bank: 2, id: 226 },        // k=7     (24f) スピンバックナックル Spin Backfist!
     bk: { bank: 2, id: 628 },        // Cmd[31] (25f) スピンヒールキック Spin Heel Kick (footY=1.45m)!
     dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) ライトニングアッパー Uppercut (↘+P)!
-    dfK: { bank: 2, id: 272 },       // Cmd[18] (30f) サイドキック Side Kick (↘+K)!
+    dfK: { bank: 2, id: 411 },       // 0x1A0[R17] k=104 (28f, limb=9 legR, MID, dmg=24) サイドキック Side Kick (↘+K)!
     lowKG: { bank: 2, id: 272 },     // Cmd[18] (30f) レッグスライサー Leg Slicer (↓+K+G, LOW, dmg=26)!
     dashP: { bank: 2, id: 199 },     // (20f)   ビートバックナックル Beat Backfist (→→+P, true strike)!
     dashK: { bank: 2, id: 177 },     // Cmd[2]  (36f) ハイスピンキック High Spin Kick (→→+K)!
@@ -611,12 +613,12 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     kk: { bank: 2, id: 225 },        // V60 chain (32f) Jacky K-K Spinning Back Kick!
     throwAtk: { bank: 2, id: 33 },   // Cmd[39] (78f) ブレーンバスター Jacky Normal P+G Throw!
     throwDef: { bank: 2, id: 34 },   // Paired victim motion (V60 u16@13 = vid 276)
-    throwMeta: { total30: 80, slam30: 61, atkEnd: [-0.45, 0.92], defEnd: [-0.63, 2.00], defEndKdYawOffset: 0.207, atkEndsGrounded: true, damage: 60 },
+    throwMeta: { total30: 80, slam30: 61, atkEnd: [-0.45, 0.92], defEnd: [-0.63, 2.00], defEndKdYawOffset: 0.207, atkEndKdYawOffset: -2.170, atkEndsGrounded: true, damage: 60 },
     cmdThrows: {
       throwF: {
         atk: { bank: 2, id: 13 },  // Cmd[9] (45f) ニーストライク投げ!
         def: { bank: 2, id: 14 },  // Paired victim (47f)
-        meta: { total30: 47, slam30: 31, atkEnd: [0.29, 2.91], defEnd: [-0.03, 1.92], defEndKdYawOffset: -3.037, atkEndsGrounded: true, damage: 50 },
+        meta: { total30: 47, slam30: 31, atkEnd: [0.29, 2.91], defEnd: [-0.03, 1.92], defEndKdYawOffset: -3.037, atkEndKdYawOffset: 0.510, atkEndsGrounded: true, damage: 50 },
       },
     },
     pounce: { bank: 2, id: 228 },    // k=130   (42f) ジャンピングスタンプ Down Attack!
@@ -654,7 +656,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     kk: { bank: 1, id: 3 },          // k=109   (25f) Dural Kick
     throwAtk: { bank: 2, id: 207 },  // Cmd[39] (70f) Chrome Front Suplex Normal P+G Throw!
     throwDef: { bank: 2, id: 208 },  // Paired victim motion (V60 u16@13 = vid 450)
-    throwMeta: { total30: 70, slam30: 57, atkEnd: [0.25, 1.00], defEnd: [0.00, -0.20], defEndKdYawOffset: -3.142, atkEndsGrounded: true, damage: 70 },
+    throwMeta: { total30: 70, slam30: 57, atkEnd: [0.25, 1.00], defEnd: [0.00, -0.20], defEndKdYawOffset: -3.142, atkEndKdYawOffset: 0.002, atkEndsGrounded: true, damage: 70 },
     cmdThrows: {
       throwF: {
         atk: { bank: 2, id: 25 },  // Cmd[15] (125f) Chrome Splash Mountain!
@@ -664,7 +666,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
       throwB: {
         atk: { bank: 2, id: 94 },  // Cmd[34] (50f) Chrome Tomoe Throw!
         def: { bank: 2, id: 95 },
-        meta: { total30: 50, slam30: 37, atkEnd: [0.00, 0.46], defEnd: [0.00, -1.16], defEndKdYawOffset: -3.140, atkEndsGrounded: true, damage: 60 },
+        meta: { total30: 50, slam30: 37, atkEnd: [0.00, 0.46], defEnd: [0.00, -1.16], defEndKdYawOffset: -3.140, atkEndKdYawOffset: -0.002, atkEndsGrounded: true, damage: 60 },
       },
       throwBF: {
         atk: { bank: 2, id: 237 }, // Cmd[16] (114f) Chrome Giant Swing!
@@ -1453,9 +1455,10 @@ export function applyCombatRigPose(
       f.ringoutKind === 'downFwd' ||
       f.ringoutKind === 'downBack');
   const isAtomicThrowHandoff =
-    (f.state === 'knockdown' || f.state === 'ko') &&
-    (!!f.postThrowDown || !!f.airLandBounce) &&
-    f.stateFrame <= 2;
+    ((f.state === 'knockdown' || f.state === 'ko') &&
+      (!!f.postThrowDown || !!f.airLandBounce) &&
+      f.stateFrame <= 2) ||
+    (f.state === 'getup' && f.stateFrame <= 1);
   const isFastSpinSweep =
     f.state === 'attack' && (f.moveId === 'pppkLow' || f.moveId === 'dfK' || f.moveId === 'pppk');
   const isKnockdownFall = f.state === 'knockdown' || f.state === 'ko';

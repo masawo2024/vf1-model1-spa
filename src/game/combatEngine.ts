@@ -54,6 +54,7 @@ export type CombatSfxKind =
   | 'roundNumber'
   | 'roundReady'
   | 'roundGo'
+  | 'coin'
   | 'victory'
   | 'stageClearFanfare';
 
@@ -741,6 +742,7 @@ export class Vf1CombatEngine {
     atkEnd: [number, number];
     defEnd: [number, number];
     defEndKdYawOffset: number;
+    atkEndKdYawOffset: number;
     atkEndsGrounded: boolean;
     atkFree60: number;
     damage: number;
@@ -2703,6 +2705,18 @@ export class Vf1CombatEngine {
         this.startAttack(f, 'dfP');
       } else if (effInp.down) {
         this.startAttack(f, 'cp');
+      } else if (effInp.forward && this.risingFromCrouchFrames[sIdx] > 0 && fKey0 === 'wolf') {
+        // Exact V60 0x224[R17] k=137: Wolf ↓長押し→+P -> B2#162 エルボーバット Elbow Butt!
+        this.risingFromCrouchFrames[sIdx] = 0;
+        this.startAttack(f, 'sigPK');
+      } else if (effInp.forward && this.recentBackFrames[sIdx] > 0 && fKey0 === 'wolf') {
+        // Exact V60 Cmd[10] (←→+P): Wolf B2#446 ショルダータックル Shoulder Tackle!
+        this.recentBackFrames[sIdx] = 0;
+        this.startAttack(f, 'bp');
+      } else if (effInp.forward && this.recentBackFrames[sIdx] > 0 && fKey0 === 'jeffry') {
+        // Exact V60 Cmd[38] (←→+P): Jeffry B2#441 ダブルハンマー Double Hammer!
+        this.recentBackFrames[sIdx] = 0;
+        this.startAttack(f, 'sigPK');
       } else if (effInp.forward) {
         this.startAttack(f, 'fp');
       } else if (effInp.back) {
@@ -3382,7 +3396,7 @@ export class Vf1CombatEngine {
     f.guardBlockFrames = 0;
     f.bufferedChain = carryBufferedChain;
     f.nextBufferedChain = null;
-    f.lastMoveLabel = getFighterMoveLabel(f.fighterId, moveId);
+    f.lastMoveLabel = getFighterMoveLabel(f.fighterId, moveId, prevMove);
 
     // V60 0xFEAA08 (#3FC00000 = 1.50m): standing P selects 0x0C[R17] stepping punch when dist > 1.50m!
     const opp = f.slot === 0 ? this.p2 : this.p1;
@@ -4584,6 +4598,7 @@ export class Vf1CombatEngine {
     att.bufferedChain = null;
     att.nextBufferedChain = null;
     att.activeThrowSlot = throwSlot;
+    att.lastMoveLabel = getFighterMoveLabel(att.fighterId, throwSlot);
     att.x = originX;
     att.z = originZ;
     att.y = 0;
@@ -4654,6 +4669,7 @@ export class Vf1CombatEngine {
       atkEnd: meta.atkEnd,
       defEnd: meta.defEnd,
       defEndKdYawOffset: meta.defEndKdYawOffset,
+      atkEndKdYawOffset: meta.atkEndKdYawOffset ?? 0,
       atkEndsGrounded: meta.atkEndsGrounded,
       atkFree60: meta.atkFree30 ? meta.atkFree30 * 2 : 0,
       damage: meta.damage,
@@ -4905,7 +4921,13 @@ export class Vf1CombatEngine {
 
     const fdx = def.x - att.x;
     const fdz = def.z - att.z;
-    if (!(t.atkEndsGrounded && (attOffDeck || isOverRim(att.x, att.z))) && fdx * fdx + fdz * fdz > 0.002) {
+    // Exact V60 ROM grounded-throw handoff: when the thrower ends lying on their back (Wolf B2#207,
+    // Jeffry B2#48, Jacky B2#33, Pai B2#42, Lau B2#94, Sarah/Jacky B2#13), preserve their EXACT 3D
+    // lying head-direction (t.yaw + t.atkEndKdYawOffset) into B1#27 getup (ZERO 180° head/feet snap!).
+    // Auto-facing smoothly turns them toward the opponent once upright in getup (>= 55% duration).
+    if (t.atkEndsGrounded) {
+      att.facingYaw = t.yaw + t.atkEndKdYawOffset;
+    } else if (fdx * fdx + fdz * fdz > 0.002) {
       att.facingYaw = Math.atan2(fdx, fdz);
     }
     def.facingYaw = t.yaw + t.defEndKdYawOffset;

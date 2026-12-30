@@ -112,7 +112,7 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
   },
   p2: {
     id: 'p2',
-    label: 'Straight (P-P)',
+    label: '2連パンチ Straight (P-P)',
     startup: 7,
     active: 5,
     recovery: 13,
@@ -134,7 +134,7 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
   },
   p3: {
     id: 'p3',
-    label: 'Palm Finisher (P-P-P)',
+    label: '3連パンチ Finisher (P-P-P)',
     startup: 9,
     active: 5,
     recovery: 18,
@@ -281,7 +281,7 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
   },
   pppkLow: {
     id: 'pppkLow',
-    label: '4-Hit Low Sweep (P-P-P-↓+K)',
+    label: '4連下段派生 Low Sweep (P-P-P-↓+K)',
     startup: 11,
     active: 6,
     recovery: 22,
@@ -302,7 +302,7 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
   },
   ppbp: {
     id: 'ppbp',
-    label: 'Beat Backfist (P-P-←+P)',
+    label: 'ビートバックナックル (P-P-←+P)',
     startup: 9,
     active: 5,
     recovery: 16,
@@ -976,16 +976,16 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     pounce: '虎燕追い討ち (↑+P)',
   },
   wolf: {
-    bp: 'ショートラリアット Lariat (←+P)',
+    bp: 'ショルダータックル Shoulder Tackle (←+P / ←→+P)',
     bk: 'ローリングソバット Sobat (←+K)',
     dfP: 'ボディブロー / アッパー (↘+P)',
     dfK: 'ローニー / ミドルキック (↘+K)',
-    dashP: 'ボディプレス Body Press (→→+P)',
+    dashP: 'ショートラリアット Short Lariat (→→+P)',
     dashK: 'ドロップキック Dropkick (→→+K)',
-    sigPK: 'トマホークチョップ Chop (P+K)',
+    sigPK: 'エルボーバット Elbow Butt (↓長押し→+P / P+K)',
     sigKG: 'フライングニールキック (K+G)',
     pppk: 'パワーコンビネーション (P-P-P-K)',
-    throwLabel: 'ボディスラム / スープレックス (P+G)',
+    throwLabel: 'フロントスープレックス / ボディスラム (P+G)',
     pounce: 'エルボードロップ追い討ち (↑+P)',
   },
   jeffry: {
@@ -993,23 +993,23 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     bk: 'ヒールキック Heel Kick (←+K)',
     dfP: 'アッパーカット Uppercut (↘+P)',
     dfK: 'トーキック Toe Kick (↘+K)',
-    dashP: 'ヘッドバット Headbutt (→→+P)',
-    dashK: 'ヒップアタック / 飛び蹴り (→→+K)',
-    sigPK: 'ダブルハンマー Double (P+K)',
+    dashP: 'ダッシュエルボー Dash Elbow (→→+P)',
+    dashK: 'ドロップキック Dropkick (→→+K)',
+    sigPK: 'ダブルハンマー Double Hammer (←→+P / P+K)',
     sigKG: 'ケンカキック Power Kick (K+G)',
     pppk: 'パンクラチオン連撃 (P-P-P-K)',
     throwLabel: 'バックドロップ / スープレックス (P+G)',
-    pounce: 'ボディスタンプ追い討ち (↑+P)',
+    pounce: 'ダイビングヘッドバット / ボディプレス (↑+P)',
   },
   kage: {
-    bp: '霞掌打 / 裏拳 Uraken (←+P)',
+    bp: '踏み込み手刀 Stepping Chop (←+P)',
     bk: '弧月蹴り Kogetsu Kick (←+K)',
     dfP: '水月掌 Suigetsu Palm (↘+P)',
     dfK: '影すくい Low Spin Sweep (↘+K)',
     dashP: '影滑り・前転突進 Roll (→→+P)',
     dashK: '龍尾閃 Dragon Roll Kick (→→+K)',
     sigPK: '葉隠疾風連撃 Shippu (P+K)',
-    sigKG: '踵落とし Heel Drop (K+G)',
+    sigKG: '飛び膝蹴り Flying Knee (K+G)',
     lowKG: '弧月蹴り Kogetsu Kick (↓+K+G)',
     pppk: '葉隠四連撃 (P-P-P-K)',
     throwLabel: '肩車 / 葉隠投げ (P+G)',
@@ -1019,28 +1019,28 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     bp: 'スピンバックナックル Backfist (←+P)',
     bk: 'スピンハイキック Spin High Kick (←+K)',
     dfP: 'アッパーカット Uppercut (↘+P)',
-    dfK: 'ジャックナイフキック Jackknife (↘+K)',
+    dfK: 'ミドルキック / ジャックナイフ (↘+K)',
     dashP: 'ライジングエルボー Rising Elbow (→+P / →→+P)',
-    dashK: 'ダッシュニー / フライングキック (→→+K)',
-    sigPK: 'ハイステップキック Step High Kick (P+K)',
+    dashK: 'ダッシュニー Lunging Knee (→→+K)',
+    sigPK: 'ステップジャンプキック Step Jump Kick (P+K)',
     sigKG: 'スピンサイドキック Spin Side (K+G)',
     lowKG: 'レッグスライサー Leg Slicer (↓+K+G)',
-    pppk: 'マーシャル四連撃 (P-P-P-K)',
+    pppk: 'コンボ・ライジングニー (P-P-P-K)',
     throwLabel: 'フロントスープレックス Front Suplex (P+G)',
-    pounce: 'ジャンピングスタンプ (↑+P)',
+    pounce: 'ジャンピングニースタンプ (↑+P)',
   },
   jacky: {
-    bp: 'スピンバックナックル (←+P)',
-    bk: 'スピンヒールキック Spin (←+K)',
-    dfP: 'ライトニングアッパー (↘+P)',
+    bp: 'スピンバックナックル Backfist (←+P)',
+    bk: 'スピンヒールキック Spin Heel (←+K)',
+    dfP: 'ライトニングアッパー Uppercut (↘+P)',
     dfK: 'サイドキック Side Kick (↘+K)',
-    dashP: 'ビートバックナックル Backfist (→→+P)',
-    dashK: 'ハイスピンキック Spin (→→+K)',
-    sigPK: 'ライトニングキック (P+K)',
-    sigKG: 'スピンサイドキック (K+G)',
+    dashP: 'ダッシュエルボー Dash Elbow (→→+P)',
+    dashK: 'ハイスピンキック Spin Kick (→→+K)',
+    sigPK: 'ライトニングキック Lightning Kick (P+K)',
+    sigKG: 'スピンサイドキック Spin Side (K+G)',
     lowKG: 'レッグスライサー Leg Slicer (↓+K+G)',
     pppk: '截拳道四連撃 (P-P-P-K)',
-    throwLabel: 'ブレーンバスター (P+G)',
+    throwLabel: 'ブレーンバスター Brainbuster (P+G)',
     pounce: 'ジャンピングスタンプ (↑+P)',
   },
   dural: {
@@ -1123,13 +1123,46 @@ export function hasFighterCmdThrow(fighterId: string, id: CmdThrowId): boolean {
   return !!FIGHTER_CMD_THROWS[key]?.[id];
 }
 
-export function getFighterMoveLabel(fighterId: string, moveId: MoveId): string {
+export function getFighterMoveLabel(fighterId: string, moveId: MoveId, prevMove?: MoveId | null): string {
   const base = fighterId.replace(/-2p$/, '');
   const key = base.startsWith('akira') ? 'akira' : base;
   if (moveId === 'throwF' || moveId === 'throwB' || moveId === 'throwBF') {
     const ct = FIGHTER_CMD_THROWS[key]?.[moveId];
     if (ct) return ct.label;
   }
+  // Context-aware combo labels so top & bottom HUDs clearly display chained combos!
+  if (key === 'sarah') {
+    if (moveId === 'somersault' && prevMove === 'p3') return 'コンボサマーソルト (P-P-P-←+K)';
+    if (moveId === 'somersault' && prevMove === 'p2') return 'コンボサマーソルト (P-P-←+K)';
+    if (moveId === 'fk' && (prevMove === 'fp' || prevMove === 'dashP')) return 'ダブルジョイントバット (→+P, K)';
+    if (moveId === 'kk') return 'ハイキックストレート (K-P)';
+    if (moveId === 'fp') return 'ライジングエルボー Rising Elbow (→+P)';
+    if (moveId === 'fk') return 'ニーキック Knee (→+K)';
+  }
+  if (key === 'jacky') {
+    if (moveId === 'fp') return 'エルボー Elbow (→+P)';
+    if (moveId === 'fk') return 'ニーキック Knee (→+K)';
+    if (moveId === 'kk') return '2連キック Spin Back Kick (K-K)';
+    if (moveId === 'ppbpK') return 'ビート&スピン (P-P-←+P-K)';
+  }
+  if (key === 'wolf' || key === 'jeffry') {
+    if (moveId === 'fp') return 'ステップパンチ Stepping Punch (→+P)';
+    if (moveId === 'fk') return 'ニーリフト Knee (→+K)';
+  }
+  if (key === 'pai') {
+    if (moveId === 'fp') return 'ステップ掌打 Stepping Palm (→+P)';
+    if (moveId === 'fk') return 'ステップハイキック Stepping Kick (→+K)';
+  }
+  if (key === 'lau') {
+    if (moveId === 'fp') return '虎燕エルボー Elbow (→+P)';
+    if (moveId === 'fk') return 'ステップハイキック Stepping Kick (→+K)';
+  }
+  if (key === 'kage') {
+    if (moveId === 'fp') return '葉隠エルボー Elbow (→+P)';
+    if (moveId === 'fk') return 'ステップキック Stepping Kick (→+K)';
+  }
+  if (moveId === 'pk' && key !== 'akira') return 'ワンツーキック (P-K)';
+  if (moveId === 'ppk' && key !== 'akira') return '3連コンビネーション (P-P-K)';
   const fl = FIGHTER_MOVE_FLAVOR[key];
   if (fl) {
     if (key === 'akira') {
@@ -1143,7 +1176,6 @@ export function getFighterMoveLabel(fighterId: string, moveId: MoveId): string {
       if (moveId === 'pk') return '連捶派生 K止め (→→+P+K, K)';
       if (moveId === 'ppk') return '連捶派生 PK止め (→→+P+K, P, K)';
     }
-    if (key === 'sarah' && moveId === 'fp') return 'ライジングエルボー Rising Elbow (→+P)';
     if (moveId === 'bp') return fl.bp;
     if (moveId === 'bk') return fl.bk;
     if (moveId === 'dfP') return fl.dfP;

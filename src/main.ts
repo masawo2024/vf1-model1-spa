@@ -410,7 +410,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v163 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v164 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1058,7 +1058,7 @@ class Vf1ViewerApp {
                 </div>
                 <div id="attract-full-logo" class="attract-full-logo">
                   <img id="attract-rom-logo-img" class="attract-rom-logo-img" alt="Virtua Fighter 1993 ROM Title Logo" />
-                  <canvas id="title-sega3d-canvas" class="title-sega3d-canvas" width="280" height="156"></canvas>
+                  <canvas id="title-sega3d-canvas" class="title-sega3d-canvas" width="280" height="104"></canvas>
                 </div>
                 <div id="attract-ranking-overlay" class="attract-ranking-overlay">
                   <div class="ranking-card">
@@ -1637,7 +1637,10 @@ class Vf1ViewerApp {
     });
 
     this.el('game-screen').addEventListener('pointerdown', (e) => {
-      if ((e.target as HTMLElement)?.closest('#char-select-overlay')) return;
+      const targetEl = e.target as HTMLElement | null;
+      if (targetEl?.closest('#char-select-overlay, #hud-utility-bar, #btn-mobile-menu, button, a, input, select, #input-monitor-hud')) {
+        return;
+      }
       if (this.el('sidebar').classList.contains('open')) {
         this.setSidebarOpen(false);
         return;
@@ -2089,12 +2092,18 @@ class Vf1ViewerApp {
       }
       this.el('input-monitor-hud').classList.toggle('hidden', !vis);
     });
+    const isDebugDummyMode = (d: CpuDifficulty) =>
+      d === 'dummy' || d.startsWith('debug_');
+
     this.el('btn-mt-run-all').addEventListener('click', () => {
       if (!this.isPlayMode) return;
-      // Automatically switch 2P to Standing Dummy & reveal Virtual Controller so auto-test inputs are mirrored live!
-      this.cpuDifficulty = 'dummy';
-      this.el<HTMLSelectElement>('play-diff-select').value = 'dummy';
-      this.combat.setDifficulty('dummy');
+      // Preserve user-selected Debug 2P modes (e.g. crouch guard, standing guard, crouch, downed);
+      // only auto-switch to Standing Dummy if 2P was an active CPU or Local 2P!
+      if (!isDebugDummyMode(this.cpuDifficulty)) {
+        this.cpuDifficulty = 'dummy';
+        this.el<HTMLSelectElement>('play-diff-select').value = 'dummy';
+        this.combat.setDifficulty('dummy');
+      }
       this.input.setLocal2P(false);
       if (!this.showTouchPad) {
         this.showTouchPad = true;
@@ -3371,6 +3380,9 @@ class Vf1ViewerApp {
     this.input.setEnabled(false);
     this.updateArcadeDebugButtonLabel();
 
+    // Play authentic 1993 VF1 arcade Coin Insert chime (V60 0xFE47F8 #9E0A7F -> 68k 0x582c Chip 1 #11 @ 24kHz)!
+    this.playCombatSfx({ kind: 'coin' });
+
     // Play authentic V60 BGM #01 (Fighter Select)
     if (this.playBgmEnabled && !this.audioUserMuted) {
       const ctx = this.audio.getContext();
@@ -4092,9 +4104,12 @@ class Vf1ViewerApp {
       runBtn.title = `${c.name} を自動入力テスト`;
       runBtn.addEventListener('click', () => {
         if (!this.isPlayMode) return;
-        this.cpuDifficulty = 'dummy';
-        this.el<HTMLSelectElement>('play-diff-select').value = 'dummy';
-        this.combat.setDifficulty('dummy');
+        // Preserve user's chosen Debug 2P stance/guard (e.g. crouch guard debug_guard_low) instead of resetting to standing!
+        if (!(this.cpuDifficulty === 'dummy' || this.cpuDifficulty.startsWith('debug_'))) {
+          this.cpuDifficulty = 'dummy';
+          this.el<HTMLSelectElement>('play-diff-select').value = 'dummy';
+          this.combat.setDifficulty('dummy');
+        }
         this.input.setLocal2P(false);
         if (!this.showTouchPad) {
           this.showTouchPad = true;
@@ -4652,6 +4667,10 @@ class Vf1ViewerApp {
       case 'roundReady':
         // Exact V60 0xFE2005 (R0=0x2E -> 0xFDA5D5 -> 68k 0xB2 -> Chip 1 #183 "READY!", Reg3=0x00)
         triggerChip1(183, RATE_REG3_00, 0.95, 0);
+        break;
+      case 'coin':
+        // Exact V60 0xFE47F8 / 0xFE4813 (#9E0A7F Coin Chute 1/2) -> 68k epr-16120.7 @ 0x582c n=0x0a -> Chip 1 #11 @ 24kHz!
+        triggerChip1(11, RATE_REG3_00, 0.94, 0);
         break;
       case 'roundGo':
         // Exact V60 0xFE2109 (R0=0x2F -> 0xFDA5DD -> 68k 0xC9 -> Chip 1 #206 "GO!", Reg3=0x00)
