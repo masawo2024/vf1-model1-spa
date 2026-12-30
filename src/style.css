@@ -1838,8 +1838,87 @@ input[type='range'] {
 .viewport-wrap.ending-mode .vf-banner,
 .viewport-wrap.ending-mode .vf-replay-badge,
 .viewport-wrap.ending-mode .input-monitor-hud,
-.viewport-wrap.ending-mode .hud-bottom-bar {
+.viewport-wrap.ending-mode .hud-bottom-bar,
+.viewport-wrap.name-entry-mode .vf-topbar,
+.viewport-wrap.name-entry-mode .vf-banner,
+.viewport-wrap.name-entry-mode .vf-replay-badge,
+.viewport-wrap.name-entry-mode .input-monitor-hud,
+.viewport-wrap.name-entry-mode .hud-bottom-bar {
   display: none !important;
+}
+
+/* === 1993 VF1 ROM NAME ENTRY OVERLAY (V60 0xFE3782..0xFE38E2 & 0xFF77B4..0xFF7C04) === */
+.name-entry-overlay {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  background: radial-gradient(ellipse at center, rgba(4, 10, 32, 0.72) 0%, rgba(2, 6, 20, 0.88) 100%);
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.name-entry-overlay.visible {
+  display: flex;
+}
+
+.viewport-wrap canvas.name-entry-canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  pointer-events: auto;
+  filter: drop-shadow(2px 3px 1px rgba(0, 0, 0, 0.92));
+}
+
+.name-entry-touch-bar {
+  position: absolute;
+  bottom: clamp(10px, 3.2%, 24px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 27;
+  pointer-events: auto;
+}
+
+.name-entry-touch-bar.hidden {
+  display: none;
+}
+
+.ne-btn {
+  appearance: none;
+  border: 2px solid rgba(250, 204, 21, 0.85);
+  background: linear-gradient(180deg, rgba(15, 23, 54, 0.92) 0%, rgba(6, 12, 32, 0.96) 100%);
+  color: #fef08a;
+  font-family: var(--font-mono);
+  font-size: clamp(12px, 2.6vw, 15px);
+  font-weight: 900;
+  padding: 6px 14px;
+  border-radius: 8px;
+  cursor: pointer;
+  letter-spacing: 0.06em;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.65);
+  touch-action: manipulation;
+}
+
+.ne-btn:active {
+  transform: scale(0.95);
+  background: rgba(30, 58, 138, 0.95);
+}
+
+.ne-btn-bs {
+  border-color: rgba(248, 113, 113, 0.85);
+  color: #fecaca;
+}
+
+.ne-btn-ok {
+  border-color: rgba(52, 211, 153, 0.95);
+  background: linear-gradient(180deg, rgba(6, 95, 70, 0.94) 0%, rgba(4, 62, 47, 0.96) 100%);
+  color: #d1fae5;
+  padding: 6px 18px;
 }
 
 .ending-overlay {

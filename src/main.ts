@@ -52,6 +52,7 @@ import {
 } from './game/inputController';
 import { formatInputGlyphs, MoveTestController } from './game/moveTester';
 import { Vf1AttractDemoDirector } from './game/attractDemo';
+import { computeRankingInsertionIndex, Vf1NameEntryController } from './game/nameEntry';
 import {
   createRotating3dSegaLogoRenderer,
   decodeRomAm2LogoDataUrl,
@@ -324,6 +325,9 @@ class Vf1ViewerApp {
   private endingInFinale = false;
   private endingFinaleTicks = 0;
   private endingClearTimeMs = 0;
+  private nameEntry = new Vf1NameEntryController();
+  private nameEntryPadCooldown = 0;
+  private pendingArcadeClear: { fighter: string; timeMs: number; stagesCleared: number } | null = null;
   private customVpadButtons: CustomVPadButtonDef[] = [];
   private fullScreenAspect = false;
   private showTopMoveHud = true;
@@ -423,7 +427,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v166 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v167 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1147,6 +1151,16 @@ class Vf1ViewerApp {
                 </div>
                 <div class="ending-skip-hint">PRESS START / TAP TO CONTINUE</div>
               </div>
+              <!-- 1:1 1993 VF1 ROM Name Entry Overlay (V60 0xFE3782..0xFE38E2 & 0xFF77B4..0xFF7C04) -->
+              <div id="name-entry-overlay" class="name-entry-overlay">
+                <canvas id="name-entry-canvas" class="rom-font-canvas name-entry-canvas" width="496" height="384"></canvas>
+                <div id="name-entry-touch-bar" class="name-entry-touch-bar">
+                  <button type="button" id="btn-ne-left" class="ne-btn">◀</button>
+                  <button type="button" id="btn-ne-right" class="ne-btn">▶</button>
+                  <button type="button" id="btn-ne-bs" class="ne-btn ne-btn-bs">BS</button>
+                  <button type="button" id="btn-ne-ok" class="ne-btn ne-btn-ok">決定 / END</button>
+                </div>
+              </div>
               <!-- 1:1 1993 VF1 ROM Character Select Overlay (496x384 live decoded from ROM + live 3D ROM Head!) -->
               <div id="char-select-overlay" class="char-select-overlay">
                 <div id="cs-rom-stage" class="cs-rom-stage">
@@ -1632,6 +1646,29 @@ class Vf1ViewerApp {
           return;
         }
       }
+      if (this.nameEntry.active && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (this.nameEntry.phase === 'post_ranking') {
+          e.preventDefault();
+          if (this.nameEntry.confirm() === 'skip_ranking') this.finishNameEntry();
+          return;
+        }
+        if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
+          e.preventDefault();
+          this.handleNameEntryMove(-1);
+        } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+          e.preventDefault();
+          this.handleNameEntryMove(1);
+        } else if (e.key === 'Backspace') {
+          e.preventDefault();
+          if (this.nameEntry.backspace()) {
+            this.playCombatSfx({ kind: 'whoosh', fighterId: this.p1FighterId, whooshTier: 'light' });
+          }
+        } else if (e.key === 'Enter' || e.key === ' ' || e.key === 'j' || e.key === 'J' || e.key === 'k' || e.key === 'K' || e.key === 'l' || e.key === 'L') {
+          e.preventDefault();
+          this.handleNameEntryConfirm();
+        }
+        return;
+      }
       if (this.endingActive && this.endingTotalTicks >= 90 && !e.metaKey && !e.ctrlKey && !e.altKey) {
         e.preventDefault();
         this.finishArcadeEnding();
@@ -1662,13 +1699,55 @@ class Vf1ViewerApp {
       this.beginOpeningDemoAfterInitialTap();
     });
 
-    // Virtual pad P/K/G buttons work cleanly to start from Opening Demo or confirm on Character Select (when NOT in layout edit mode!)
+    // Name Entry on-screen touch / click controls
+    this.el('btn-ne-left').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handleNameEntryMove(-1);
+    });
+    this.el('btn-ne-right').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handleNameEntryMove(1);
+    });
+    this.el('btn-ne-bs').addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (this.nameEntry.backspace()) {
+        this.playCombatSfx({ kind: 'whoosh', fighterId: this.p1FighterId, whooshTier: 'light' });
+      }
+    });
+    this.el('btn-ne-ok').addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.handleNameEntryConfirm();
+    });
+    this.el('name-entry-canvas').addEventListener('pointerdown', (e) => {
+      if (!this.nameEntry.active) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (this.nameEntry.phase === 'post_ranking') {
+        if (this.nameEntry.confirm() === 'skip_ranking') this.finishNameEntry();
+        return;
+      }
+      const rect = this.el('name-entry-canvas').getBoundingClientRect();
+      const nx = (e.clientX - rect.left) / Math.max(1, rect.width);
+      if (nx < 0.36) {
+        this.handleNameEntryMove(-1);
+      } else if (nx > 0.64) {
+        this.handleNameEntryMove(1);
+      } else {
+        this.handleNameEntryConfirm();
+      }
+    });
+
+    // Virtual pad P/K/G buttons work cleanly to start from Opening Demo or confirm on Character Select / Name Entry (when NOT in layout edit mode!)
     this.el('virtual-pad').addEventListener('pointerdown', (e) => {
       if (this.vpadEditMode) return;
       const btn = (e.target as HTMLElement)?.closest('[data-vbtn], [data-vbtn-combo], [data-vbtn-macro]');
       if (!btn) return;
       if (this.waitingInitialTap) {
         this.beginOpeningDemoAfterInitialTap();
+        return;
+      }
+      if (this.nameEntry.active) {
+        this.handleNameEntryConfirm();
         return;
       }
       if (this.endingActive && this.endingTotalTicks >= 90) {
@@ -1686,7 +1765,7 @@ class Vf1ViewerApp {
 
     this.el('game-screen').addEventListener('pointerdown', (e) => {
       const targetEl = e.target as HTMLElement | null;
-      if (targetEl?.closest('#char-select-overlay, #hud-utility-bar, #btn-mobile-menu, button, a, input, select, #input-monitor-hud')) {
+      if (targetEl?.closest('#char-select-overlay, #name-entry-overlay, #hud-utility-bar, #btn-mobile-menu, button, a, input, select, #input-monitor-hud')) {
         return;
       }
       if (this.el('sidebar').classList.contains('open')) {
@@ -1983,7 +2062,7 @@ class Vf1ViewerApp {
       this.togglePauseState();
     });
     this.input.onPauseShortcut(() => {
-      if (!this.isPlayMode || this.attractDemo.active || this.waitingInitialTap) return;
+      if (!this.isPlayMode || this.attractDemo.active || this.waitingInitialTap || this.nameEntry.active) return;
       if (this.combat.phase === 'match_end' || this.matchEndWasVisible) return; // match-end UI navigation handles Start!
       this.togglePauseState();
     });
@@ -2244,6 +2323,61 @@ class Vf1ViewerApp {
             this.triggerHudExitDemoFn?.();
           }
         }
+      }
+
+      // === 1:1 1993 VF1 ROM NAME ENTRY SCREEN (V60 0xFE3782..0xFE38E2 & 0xFF77B4..0xFF7C04) ===
+      if (this.nameEntry.active) {
+        if (this.isPaused) {
+          return this.combat.getRenderFrame();
+        }
+        if (this.nameEntryPadCooldown > 0) this.nameEntryPadCooldown--;
+        if (this.gamepadCaptureAction === null && this.gamepadMacroCaptureTarget === null) {
+          if (this.nameEntry.phase === 'post_ranking') {
+            if (gpSys.confirmPressed || gpSys.startPressed || vpNav.confirmPressed) {
+              if (this.nameEntry.confirm() === 'skip_ranking') {
+                this.finishNameEntry();
+                return null;
+              }
+            }
+          } else {
+            if (gpSys.confirmPressed || gpSys.startPressed) {
+              this.nameEntryPadCooldown = 14;
+              this.handleNameEntryConfirm();
+            } else if (this.nameEntryPadCooldown === 0) {
+              const vpIn = !this.vpadEditMode ? this.input.sampleP1(true) : null;
+              if (gpSys.rightPressed || vpNav.rightPressed || vpIn?.forward) {
+                this.nameEntryPadCooldown = 10;
+                this.handleNameEntryMove(1);
+              } else if (gpSys.leftPressed || vpNav.leftPressed || vpIn?.back) {
+                this.nameEntryPadCooldown = 10;
+                this.handleNameEntryMove(-1);
+              }
+            }
+          }
+        }
+        const neEv = this.nameEntry.step();
+        if (neEv === 'timeout_committed') {
+          this.commitNameEntryAndShowRanking();
+        } else if (neEv === 'finished') {
+          this.finishNameEntry();
+          return null;
+        }
+        if (this.nameEntry.phase === 'entry' && this.romFont) {
+          const canvas = document.getElementById('name-entry-canvas') as HTMLCanvasElement | null;
+          if (canvas) {
+            this.romFont.drawNameEntryScreenToCanvas(canvas, this.nameEntry.getRenderState());
+          }
+        }
+        this.combat.p1.state = 'victory';
+        this.combat.p1.stateFrame++;
+        return {
+          p1: this.combat.p1,
+          p2: this.combat.p2,
+          phase: 'round_end',
+          cameraShake: 0,
+          hideP2: true,
+          customCamera: null,
+        };
       }
 
       // === 1993 VF1 ARCADE MODE CLEAR ENDING (PER-STAGE REPLAYS + STAFF ROLL + CONGRATULATIONS FINALE) ===
@@ -2528,13 +2662,21 @@ class Vf1ViewerApp {
               clip,
             });
           }
-          // Stage 8 Akira clear -> record official 8-Stage Arcade Clear Time in Ranking!
+          // Stage 8 Akira clear -> save provisional 8-Stage Clear Time (committed after Ending + Name Entry!)
           if (this.arcadeStageIdx === ARCADE_STAGE_LADDER.length - 2 && playerWonMatch && !this.arcadeClearRecorded) {
             this.arcadeClearRecorded = true;
-            this.recordClearTime(this.shortFighterName(this.p1FighterId), this.getArcadeElapsedMs(), 8);
+            this.pendingArcadeClear = {
+              fighter: this.shortFighterName(this.p1FighterId),
+              timeMs: this.getArcadeElapsedMs(),
+              stagesCleared: 8,
+            };
           } else if (isBonusDural && playerWonMatch) {
-            // Defeating Bonus Stage 9 Dural upgrades the record to 9/9 ALL+DURAL!
-            this.recordClearTime(this.shortFighterName(this.p1FighterId), this.getArcadeElapsedMs(), 9);
+            // Defeating Bonus Stage 9 Dural upgrades provisional clear to 9/9 ALL+DURAL!
+            this.pendingArcadeClear = {
+              fighter: this.shortFighterName(this.p1FighterId),
+              timeMs: this.getArcadeElapsedMs(),
+              stagesCleared: 9,
+            };
           }
         }
         if (playerWonMatch && !isBonusDural) {
@@ -3288,7 +3430,12 @@ class Vf1ViewerApp {
   }
 
   private updateArcadeDebugButtonLabel(): void {
-    const inArcadeFlow = this.attractDemo.active || this.charSelectActive || this.arcadeModeActive;
+    const inArcadeFlow =
+      this.attractDemo.active ||
+      this.charSelectActive ||
+      this.arcadeModeActive ||
+      this.endingActive ||
+      this.nameEntry.active;
     this.el('btn-attract-demo').textContent = inArcadeFlow
       ? '🛠 デバッグモード'
       : '🕹 アーケードモード';
@@ -3313,6 +3460,13 @@ class Vf1ViewerApp {
     if (!this.isPlayMode || !this.playBgmEnabled || this.audioUserMuted) return;
     const ctx = this.audio.getContext();
     if (!ctx || ctx.state !== 'running') return;
+    if (this.nameEntry.active) {
+      const neTrack = this.bgm.tracks.find((t) => t.slotId === 11) ?? this.bgm.tracks[0];
+      if (neTrack && (!this.bgm.isPlaying() || this.bgm.getCurrentSlotId() !== neTrack.slotId)) {
+        this.bgm.playTrack(neTrack.slotId, ctx, true);
+      }
+      return;
+    }
     if (this.endingActive) {
       const endTrack = this.bgm.tracks.find((t) => t.slotId === 19) ?? this.bgm.tracks[0];
       if (endTrack && (!this.bgm.isPlaying() || this.bgm.getCurrentSlotId() !== endTrack.slotId)) {
@@ -3377,9 +3531,12 @@ class Vf1ViewerApp {
     this.charSelectConfirmed = false;
     this.arcadeModeActive = false;
     this.endingActive = false;
+    this.nameEntry.stop();
+    this.pendingArcadeClear = null;
     this.el('ending-overlay').classList.remove('visible');
+    this.el('name-entry-overlay').classList.remove('visible');
     this.el('hud-arcade-footer').classList.remove('visible');
-    this.el('viewport-wrap').classList.remove('ending-mode');
+    this.el('viewport-wrap').classList.remove('ending-mode', 'name-entry-mode');
     this.viewer.setCharSelectView(false);
     this.el('char-select-overlay').classList.remove('visible');
     this.el('hud-match-end-actions').classList.remove('visible');
@@ -3597,8 +3754,11 @@ class Vf1ViewerApp {
     this.arcadeStageReplays = [];
     this.arcadeStageReplayCaptured = -1;
     this.arcadeClearRecorded = false;
+    this.pendingArcadeClear = null;
+    this.nameEntry.stop();
     this.el('ending-overlay').classList.remove('visible');
-    this.el('viewport-wrap').classList.remove('ending-mode');
+    this.el('name-entry-overlay').classList.remove('visible');
+    this.el('viewport-wrap').classList.remove('ending-mode', 'name-entry-mode');
     this.updateArcadeDebugButtonLabel();
     this.startArcadeStage(0);
   }
@@ -3641,10 +3801,11 @@ class Vf1ViewerApp {
     return DEFAULT_CLEAR_RANKING.map((r) => ({ ...r }));
   }
 
-  private recordClearTime(fighter: string, timeMs: number, stagesCleared: number): void {
+  private recordClearTime(fighter: string, timeMs: number, stagesCleared: number, playerName = 'YOU'): void {
     const cleanMs = Math.max(1000, Math.round(timeMs));
+    const cleanName = (playerName || 'YOU').toUpperCase().padEnd(3, ' ').slice(0, 3);
     const list = this.clearRanking.map((r) => ({ ...r, isPlayer: false }));
-    list.push({ name: 'YOU', fighter: fighter.toUpperCase(), timeMs: cleanMs, stagesCleared, isPlayer: true });
+    list.push({ name: cleanName, fighter: fighter.toUpperCase(), timeMs: cleanMs, stagesCleared, isPlayer: true });
     list.sort((a, b) => (b.stagesCleared - a.stagesCleared) || (a.timeMs - b.timeMs));
     this.clearRanking = list.slice(0, 18);
     try {
@@ -3795,6 +3956,101 @@ class Vf1ViewerApp {
     this.el('ending-overlay').classList.remove('visible');
     this.el('ending-finale-box').classList.remove('visible');
     this.el('viewport-wrap').classList.remove('ending-mode');
+
+    // Exact V60 0xFE3782..0xFE37A1: If player's clear time qualifies for Top 18, enter authentic 1993 VF1 Name Entry!
+    const pending = this.pendingArcadeClear;
+    this.pendingArcadeClear = null;
+    if (pending) {
+      const rankIdx = computeRankingInsertionIndex(this.clearRanking, pending.timeMs, pending.stagesCleared);
+      if (rankIdx >= 0) {
+        this.startNameEntry(rankIdx, pending);
+        return;
+      }
+    }
+    this.startAttractDemo(false);
+  }
+
+  private startNameEntry(
+    rankIdx: number,
+    pending: { fighter: string; timeMs: number; stagesCleared: number }
+  ): void {
+    this.nameEntry.start(
+      rankIdx,
+      pending.fighter,
+      pending.timeMs,
+      formatClearTime(pending.timeMs),
+      pending.stagesCleared
+    );
+    this.nameEntryPadCooldown = 16;
+    this.el('viewport-wrap').classList.add('name-entry-mode');
+    this.el('name-entry-overlay').classList.add('visible');
+    this.el('name-entry-touch-bar').classList.remove('hidden');
+
+    // Exact V60 0xFF77F1 (#AE100B): Play authentic ROM BGM #11 (Name Entry)!
+    if (this.playBgmEnabled && !this.audioUserMuted) {
+      const ctx = this.audio.getContext();
+      if (ctx && ctx.state === 'running') {
+        const neTrack = this.bgm.tracks.find((t) => t.slotId === 11) ?? this.bgm.tracks[0];
+        if (neTrack) this.bgm.playTrack(neTrack.slotId, ctx, true);
+      }
+    }
+
+    const canvas = document.getElementById('name-entry-canvas') as HTMLCanvasElement | null;
+    if (canvas && this.romFont) {
+      this.romFont.drawNameEntryScreenToCanvas(canvas, this.nameEntry.getRenderState());
+    }
+  }
+
+  private handleNameEntryMove(delta: number): void {
+    if (this.nameEntry.phase !== 'entry') return;
+    this.nameEntry.moveWheel(delta);
+    this.playCombatSfx({ kind: 'whoosh', fighterId: this.p1FighterId, whooshTier: 'light' });
+  }
+
+  private handleNameEntryConfirm(): void {
+    const res = this.nameEntry.confirm();
+    if (res === 'char') {
+      this.playCombatSfx({ kind: 'guard' });
+    } else if (res === 'bs') {
+      this.playCombatSfx({ kind: 'whoosh', fighterId: this.p1FighterId, whooshTier: 'light' });
+    } else if (res === 'committed') {
+      this.commitNameEntryAndShowRanking();
+    } else if (res === 'skip_ranking') {
+      this.finishNameEntry();
+    }
+  }
+
+  private commitNameEntryAndShowRanking(): void {
+    this.recordClearTime(
+      this.nameEntry.fighter,
+      this.nameEntry.timeMs,
+      this.nameEntry.stagesCleared,
+      this.nameEntry.committedName
+    );
+    this.playCombatSfx({ kind: 'coin' });
+    this.el('name-entry-touch-bar').classList.add('hidden');
+    // Exact V60 0xFE383D..0xFE38E1: Display the 6-row Ranking page containing the newly registered record!
+    const canvas = document.getElementById('name-entry-canvas') as HTMLCanvasElement | null;
+    if (canvas && this.romFont) {
+      const all = this.clearRanking.length >= 18 ? this.clearRanking : DEFAULT_CLEAR_RANKING;
+      const p = Math.max(0, Math.min(2, this.nameEntry.pageIdx));
+      const startIdx = p * 6;
+      const pageRows = all.slice(startIdx, startIdx + 6).map((r, i) => ({
+        rank: startIdx + i + 1,
+        name: r.name || 'YOU',
+        timeStr: formatClearTime(r.timeMs),
+        fighter: r.fighter,
+        highlight: !!r.isPlayer,
+      }));
+      this.romFont.drawRankingPageToCanvas(canvas, pageRows);
+    }
+  }
+
+  private finishNameEntry(): void {
+    this.nameEntry.stop();
+    this.el('name-entry-overlay').classList.remove('visible');
+    this.el('name-entry-touch-bar').classList.remove('hidden');
+    this.el('viewport-wrap').classList.remove('name-entry-mode');
     this.startAttractDemo(false);
   }
 
@@ -3843,14 +4099,17 @@ class Vf1ViewerApp {
     this.charSelectConfirmed = false;
     this.arcadeModeActive = false;
     this.endingActive = false;
+    this.nameEntry.stop();
+    this.pendingArcadeClear = null;
     this.viewer.setCharSelectView(false);
     this.combat.p1.directRomMotion = undefined;
     this.combat.p2.directRomMotion = undefined;
-    this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'attract-ranking-bg', 'char-select-mode', 'ending-mode');
+    this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'attract-ranking-bg', 'char-select-mode', 'ending-mode', 'name-entry-mode');
     this.el('attract-overlay').classList.remove('visible');
     this.el('attract-full-logo').classList.remove('visible');
     this.el('attract-ranking-overlay').classList.remove('visible');
     this.el('ending-overlay').classList.remove('visible');
+    this.el('name-entry-overlay').classList.remove('visible');
     this.el('hud-arcade-footer').classList.remove('visible');
     this.el('char-select-overlay').classList.remove('visible');
     this.selectedBgmSlot = this.attractSavedBgmSlot;
@@ -3886,7 +4145,8 @@ class Vf1ViewerApp {
     this.combat.setRingSizeMode(this.ringSizeMode, ringSpec.ringIds !== null);
     this.combat.setDifficulty('hard');
     if (swap.startDemoBout) {
-      // Act 2 Demo Play is SILENT (no BGM, SFX only!)
+      // Act 2/3 Play Demo & Ranking background bout is SILENT (no BGM, no FIGHT!/announcer voices, no fanfare!)
+      this.victoryFanfareActive = false;
       this.bgm.stop();
       this.combat.resetMatch(
         this.shortFighterName(p1Def.id),
@@ -3894,6 +4154,8 @@ class Vf1ViewerApp {
         p1Def.id,
         p2Def.id
       );
+      // Flush queued roundStart ("FIGHT!") SFX from resetMatch so Play Demo NEVER shouts "FIGHT!" on start!
+      this.combat.consumeSfx();
       this.combat.phase = 'fighting';
       this.combat.phaseFrame = 0;
       this.combat.bannerTitle = '';
@@ -3954,18 +4216,21 @@ class Vf1ViewerApp {
   }
 
   private exitPlayMode(): void {
-    if (this.attractDemo.active || this.charSelectActive || this.arcadeModeActive || this.endingActive) {
+    if (this.attractDemo.active || this.charSelectActive || this.arcadeModeActive || this.endingActive || this.nameEntry.active) {
       this.attractDemo.stop();
       this.charSelectActive = false;
       this.charSelectConfirmed = false;
       this.arcadeModeActive = false;
       this.endingActive = false;
+      this.nameEntry.stop();
+      this.pendingArcadeClear = null;
       this.viewer.setCharSelectView(false);
-      this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'attract-ranking-bg', 'char-select-mode', 'ending-mode');
+      this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'attract-ranking-bg', 'char-select-mode', 'ending-mode', 'name-entry-mode');
       this.el('attract-overlay').classList.remove('visible');
       this.el('attract-full-logo').classList.remove('visible');
       this.el('attract-ranking-overlay').classList.remove('visible');
       this.el('ending-overlay').classList.remove('visible');
+      this.el('name-entry-overlay').classList.remove('visible');
       this.el('hud-arcade-footer').classList.remove('visible');
       this.el('char-select-overlay').classList.remove('visible');
       this.updateArcadeDebugButtonLabel();
@@ -4725,7 +4990,9 @@ class Vf1ViewerApp {
   private playCombatSfx(ev: CombatSfxEvent): void {
     // Exact V60 0xFF93DE..0xFF942F Stage Clear Victory Fanfare (BGM #07) / Arcade Defeat Jingle (BGM #08):
     // Driven by playBgmEnabled (NOT playSfxEnabled) so the authentic 1993 Model 1 fanfare plays alongside the victory pose & voice!
+    // NEVER play victory fanfare during Attract Mode (Play Demo / Ranking)!
     if (ev.kind === 'stageClearFanfare') {
+      if (this.attractDemo.active) return;
       if (this.playBgmEnabled && !this.audioUserMuted) {
         const ctx = this.audio.getContext();
         if (ctx && ctx.state === 'running') {
@@ -4888,10 +5155,11 @@ class Vf1ViewerApp {
         // Strike KO plays heavy impact (#30); Throw KO already played throwSlam.
         // Exact V60 0xFE2499..0xFE24DF: Perfect HP plays ONLY Announcer "EXCELLENT!" (#181, Reg3=0xF6) —
         // NEVER plays "K.O.!" (#165) on an Excellent finish!
+        // During Attract Play Demo, suppress ALL announcer voices cleanly!
         if (!ev.fromThrow) {
           triggerChip1(30, RATE_REG3_00, 1.0, 0);
         }
-        if (!ev.suppressAnnouncer) {
+        if (!ev.suppressAnnouncer && !this.attractDemo.active) {
           if (ev.isExcellent) {
             triggerChip1(181, RATE_REG3_F6, 0.96, 0);
           } else {
@@ -4900,14 +5168,18 @@ class Vf1ViewerApp {
         }
         break;
       case 'ringOut':
-        // Authentic 1993 VF1 Ring Out: Announcer "RING OUT!" (#178, Reg3=0xF6) ONLY — ZERO strike hit SFX!
+        // Authentic 1993 VF1 Ring Out: Announcer "RING OUT!" (#178, Reg3=0xF6) ONLY — suppressed in Attract Play Demo!
+        if (this.attractDemo.active) break;
         triggerChip1(178, RATE_REG3_F6, 0.98, 0);
         break;
       case 'timeOver':
-        // Authentic mpr-16125.5 Announcer "TIME OVER!" (#168, Reg3=0xF6)
+        // Authentic mpr-16125.5 Announcer "TIME OVER!" (#168, Reg3=0xF6) — suppressed in Attract Play Demo!
+        if (this.attractDemo.active) break;
         triggerChip1(168, RATE_REG3_F6, 0.96, 0);
         break;
       case 'roundStart': {
+        // Suppressed in Attract Play Demo (NO "FIGHT!" shout at demo start or between demo rounds!)
+        if (this.attractDemo.active) break;
         // Restore stage BGM cleanly whenever a new match/rematch starts after a Stage Clear fanfare!
         if (this.victoryFanfareActive) {
           this.victoryFanfareActive = false;
@@ -4918,12 +5190,14 @@ class Vf1ViewerApp {
         break;
       }
       case 'roundNumber': {
+        if (this.attractDemo.active) break;
         // Exact V60 0xFF8F9A (R0=0x1A+rn-1 -> 0xFDA535+ -> 68k 0xB4+ -> Chip 1 #185..193 "ONE..NINE", Reg3=0xF6)
         const rn = Math.max(1, Math.min(9, ev.roundNumber ?? 1));
         triggerChip1(184 + rn, RATE_REG3_F6, 0.94, 0);
         break;
       }
       case 'roundReady':
+        if (this.attractDemo.active) break;
         // Exact V60 0xFE2005 (R0=0x2E -> 0xFDA5D5 -> 68k 0xB2 -> Chip 1 #183 "READY!", Reg3=0x00)
         triggerChip1(183, RATE_REG3_00, 0.95, 0);
         break;
@@ -4932,6 +5206,7 @@ class Vf1ViewerApp {
         triggerChip1(11, RATE_REG3_00, 0.94, 0);
         break;
       case 'roundGo':
+        if (this.attractDemo.active) break;
         // Exact V60 0xFE2109 (R0=0x2F -> 0xFDA5DD -> 68k 0xC9 -> Chip 1 #206 "GO!", Reg3=0x00)
         triggerChip1(206, RATE_REG3_00, 0.98, 0);
         break;

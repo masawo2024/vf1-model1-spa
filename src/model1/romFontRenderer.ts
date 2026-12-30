@@ -45,6 +45,36 @@ export interface RomRankingRowData {
   highlight?: boolean;
 }
 
+/** Exact 32-entry V60 ROM Name Entry charset from epr-16080.4+81.5 @ 0xFD2622:
+ *   [0] = ')' (BS / Backspace), [1] = '>' (END), [2..27] = 'A'..'Z', [28] = '.', [29] = ' ', [30] = '!', [31] = '?' */
+export const V60_NAME_ENTRY_CHARSET: readonly string[] = [
+  'BS', 'END',
+  'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
+  'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+  '.', ' ', '!', '?',
+];
+
+export interface RomNameEntryRenderState {
+  /** 1-based rank (1..18) */
+  rank: number;
+  /** Current 3 entered characters (unfilled slots = ' ') */
+  chars: readonly [string, string, string];
+  /** Active edit cursor slot (0, 1, 2, or 3 when all 3 entered and selecting BS/END) */
+  cursorPos: number;
+  /** Active wheel index (0..31 into V60_NAME_ENTRY_CHARSET) */
+  wheelIdx: number;
+  /** Smoothly interpolated wheel angle index for fluid 32-slot carousel animation */
+  wheelVisualIdx: number;
+  /** Remaining countdown seconds (0..30) */
+  timerSec: number;
+  /** Blink phase (60Hz frame counter) */
+  frame: number;
+  /** Formatted clear time string MM'SS"CC */
+  timeStr: string;
+  /** Short fighter name (e.g. AKIRA, SARAH) */
+  fighter: string;
+}
+
 const CALLOUT_TILEMAP_ADDR: Record<Exclude<Vf1CalloutKind, 'set' | 'set_ready'>, number> = {
   ready: 0x1c10ef,    // H3 @ 0xFF8FBD (col=17, row=14, 28x7 = 224x56px, yellow/green)
   ko: 0x1c0f69,       // H6 @ 0xFF92F2 (col=25, row=21, 16x7 = 128x56px, yellow/red)
@@ -58,19 +88,28 @@ const CALLOUT_TILEMAP_ADDR: Record<Exclude<Vf1CalloutKind, 'set' | 'set_ready'>,
 };
 
 export class Vf1RomFontRenderer {
-  /** 0x0000..0x1FFF tiles (Pack 0 @ 0x0000..0x0FFF + Pack 1 @ 0x1000..0x1FFF) */
+  /** Gameplay VRAM bank: Pack 0 (0x0000..0x0FFF) + Pack 1 (0x1000..0x1FFF: Callouts, Timer, Congratulations!) */
   private readonly vramTiles = new Uint8Array(0x40000);
   private readonly palR = new Uint8Array(4096);
   private readonly palG = new Uint8Array(4096);
   private readonly palB = new Uint8Array(4096);
+  /** Attract/Ranking VRAM bank: Pack 0 (0x0000..0x0FFF) + Pack 2 (0x1000..0x2ABC: RANKING / RANK / NAME / TIME / CHARACTER plaques!) */
+  private readonly attractVramTiles = new Uint8Array(0x60000);
+  private readonly attractPalR = new Uint8Array(4096);
+  private readonly attractPalG = new Uint8Array(4096);
+  private readonly attractPalB = new Uint8Array(4096);
   private readonly tilemapRom: Uint8Array | null;
   /** Reusable zero-allocation 48x24 RGBA scratch buffer for 60Hz V60 round timer rendering */
   private readonly timerRgbaBuf = new Uint8ClampedArray(48 * 24 * 4);
+  /** Reusable 496x384 RGBA scratch buffer for 60Hz Name Entry rendering */
+  private readonly nameEntryRgbaBuf = new Uint8ClampedArray(496 * 384 * 4);
 
   private constructor(bank01: Uint8Array, tilemapRom: Uint8Array | null) {
     this.tilemapRom = tilemapRom;
-    this.loadPack(bank01, 0);
-    this.loadPack(bank01, 1);
+    this.loadPackInto(bank01, 0, this.vramTiles, this.palR, this.palG, this.palB);
+    this.loadPackInto(bank01, 1, this.vramTiles, this.palR, this.palG, this.palB);
+    this.loadPackInto(bank01, 0, this.attractVramTiles, this.attractPalR, this.attractPalG, this.attractPalB);
+    this.loadPackInto(bank01, 2, this.attractVramTiles, this.attractPalR, this.attractPalG, this.attractPalB);
   }
 
   public static create(romSet: Model1RomSet): Vf1RomFontRenderer | null {
@@ -92,14 +131,21 @@ export class Vf1RomFontRenderer {
     return (buf[off] | (buf[off + 1] << 8)) & 0xffff;
   }
 
-  private loadPack(bank01: Uint8Array, packIdx: number): void {
+  private loadPackInto(
+    bank01: Uint8Array,
+    packIdx: number,
+    dstTiles: Uint8Array,
+    dstPalR: Uint8Array,
+    dstPalG: Uint8Array,
+    dstPalB: Uint8Array
+  ): void {
     const packAddr = this.u32(bank01, packIdx * 4);
     if (packAddr < 0x100000 || packAddr >= 0x100000 + bank01.byteLength) return;
     const packOff = packAddr - 0x100000;
     const pTiles = this.u32(bank01, packOff);
     const pPals = this.u32(bank01, packOff + 4);
 
-    // Load Pack tile blocks into 0x780000..0x7BFFFF (vramTiles 0x00000..0x3FFFF)
+    // Load Pack tile blocks into 0x780000..0x7DFFFF
     let o = pTiles - 0x100000;
     while (o >= 0 && o + 8 <= bank01.byteLength) {
       const src = this.u32(bank01, o);
@@ -111,8 +157,8 @@ export class Vf1RomFontRenderer {
       const cnt = this.u32(bank01, srcOff);
       const nBytes = cnt * 32;
       const dstOff = dst - 0x780000;
-      if (dstOff >= 0 && dstOff + nBytes <= this.vramTiles.byteLength && srcOff + 4 + nBytes <= bank01.byteLength) {
-        this.vramTiles.set(bank01.subarray(srcOff + 4, srcOff + 4 + nBytes), dstOff);
+      if (dstOff >= 0 && dstOff + nBytes <= dstTiles.byteLength && srcOff + 4 + nBytes <= bank01.byteLength) {
+        dstTiles.set(bank01.subarray(srcOff + 4, srcOff + 4 + nBytes), dstOff);
       }
     }
 
@@ -129,9 +175,9 @@ export class Vf1RomFontRenderer {
         const idx = dstIdx + i;
         if (idx >= 0 && idx < 4096 && o + i * 2 + 1 < bank01.byteLength) {
           const c = this.u16(bank01, o + i * 2);
-          this.palR[idx] = Math.round(((c & 0x1f) * 255) / 31);
-          this.palG[idx] = Math.round((((c >> 5) & 0x1f) * 255) / 31);
-          this.palB[idx] = Math.round((((c >> 10) & 0x1f) * 255) / 31);
+          dstPalR[idx] = Math.round(((c & 0x1f) * 255) / 31);
+          dstPalG[idx] = Math.round((((c >> 5) & 0x1f) * 255) / 31);
+          dstPalB[idx] = Math.round((((c >> 10) & 0x1f) * 255) / 31);
         }
       }
       o += cntU16 * 2;
@@ -145,13 +191,18 @@ export class Vf1RomFontRenderer {
     bufH: number,
     dstX0: number,
     dstY0: number,
-    tileIdx: number
+    tileIdx: number,
+    useAttractPack = false
   ): void {
-    const t = tileIdx & 0x1fff;
-    // Tile 0x0000 and 0x1000 are empty transparent space tiles in Pack 0 / Pack 1
+    const t = tileIdx & 0x3fff;
+    // Tile 0x0000 and 0x1000 are empty transparent space tiles in Pack 0 / Pack 1 / Pack 2
     if (t === 0 || t === 0x1000) return;
+    const tiles = useAttractPack ? this.attractVramTiles : this.vramTiles;
+    const palR = useAttractPack ? this.attractPalR : this.palR;
+    const palG = useAttractPack ? this.attractPalG : this.palG;
+    const palB = useAttractPack ? this.attractPalB : this.palB;
     const tileOff = t * 32;
-    if (tileOff + 32 > this.vramTiles.byteLength) return;
+    if (tileOff + 32 > tiles.byteLength) return;
     const palBase = (t >> 7) * 16;
     for (let y = 0; y < 8; y++) {
       const py = dstY0 + y;
@@ -161,14 +212,14 @@ export class Vf1RomFontRenderer {
       for (let x = 0; x < 8; x++) {
         const px = dstX0 + x;
         if (px < 0 || px >= bufW) continue;
-        const byteVal = this.vramTiles[rowByteOff + ((x >> 1) ^ 1)];
+        const byteVal = tiles[rowByteOff + ((x >> 1) ^ 1)];
         const nib = (x & 1) === 0 ? (byteVal >> 4) & 0x0f : byteVal & 0x0f;
         if (nib === 0) continue;
         const pIdx = palBase + nib;
         const out = (rowPxOff + px) * 4;
-        rgba[out] = this.palR[pIdx];
-        rgba[out + 1] = this.palG[pIdx];
-        rgba[out + 2] = this.palB[pIdx];
+        rgba[out] = palR[pIdx];
+        rgba[out + 1] = palG[pIdx];
+        rgba[out + 2] = palB[pIdx];
         rgba[out + 3] = 255;
       }
     }
@@ -181,7 +232,8 @@ export class Vf1RomFontRenderer {
     bufH: number,
     dstX0: number,
     dstY0: number,
-    va: number
+    va: number,
+    useAttractPack = false
   ): { cols: number; rows: number } | null {
     const tm = this.tilemapRom;
     if (!tm) return null;
@@ -198,7 +250,7 @@ export class Vf1RomFontRenderer {
         const idx = r * cols + c;
         const v = mode === 0 ? tm[dataOff + idx] : this.u16(tm, dataOff + idx * 2);
         const entry = (baseT + v) & 0xffff;
-        this.blitTile8x8(rgba, bufW, bufH, dstX0 + c * 8, dstY0 + r * 8, entry & 0x1fff);
+        this.blitTile8x8(rgba, bufW, bufH, dstX0 + c * 8, dstY0 + r * 8, entry & 0x3fff, useAttractPack);
       }
     }
     return { cols, rows };
@@ -400,11 +452,90 @@ export class Vf1RomFontRenderer {
     }
   }
 
+  /** Blit a Pack 0 16x24 ROM character with integer/fractional nearest-neighbor scaling (for 3D perspective Name Entry wheel). */
+  private blitPack0CharScaled(
+    rgba: Uint8ClampedArray,
+    bufW: number,
+    bufH: number,
+    centerX: number,
+    centerY: number,
+    asciiCode: number,
+    style: RomFontStyle,
+    scale: number,
+    alphaMul = 1.0
+  ): void {
+    const code = asciiCode - 0x20;
+    if (code <= 0 || code >= 96) return;
+    const baseTile = style === 'silver' ? 0x0100 : 0x0480;
+    const palBank = style === 'silver' ? 0x02 : 0x09;
+    const palBase = palBank * 16;
+    const charBaseTile = baseTile + code * 6;
+    const dstW = Math.max(4, Math.round(16 * scale));
+    const dstH = Math.max(6, Math.round(24 * scale));
+    const x0 = Math.round(centerX - dstW * 0.5);
+    const y0 = Math.round(centerY - dstH * 0.5);
+    const aByte = Math.max(0, Math.min(255, Math.round(255 * alphaMul)));
+    for (let dy = 0; dy < dstH; dy++) {
+      const py = y0 + dy;
+      if (py < 0 || py >= bufH) continue;
+      const sy = Math.min(23, Math.floor((dy * 24) / dstH));
+      const tr = sy >> 3;
+      const ly = sy & 7;
+      const rowPxOff = py * bufW;
+      for (let dx = 0; dx < dstW; dx++) {
+        const px = x0 + dx;
+        if (px < 0 || px >= bufW) continue;
+        const sx = Math.min(15, Math.floor((dx * 16) / dstW));
+        const tc = sx >> 3;
+        const lx = sx & 7;
+        const tileOff = (charBaseTile + tr * 2 + tc) * 32;
+        const byteVal = this.vramTiles[tileOff + ly * 4 + ((lx >> 1) ^ 1)];
+        const nib = (lx & 1) === 0 ? (byteVal >> 4) & 0x0f : byteVal & 0x0f;
+        if (nib === 0) continue;
+        const pIdx = palBase + nib;
+        const out = (rowPxOff + px) * 4;
+        rgba[out] = this.palR[pIdx];
+        rgba[out + 1] = this.palG[pIdx];
+        rgba[out + 2] = this.palB[pIdx];
+        rgba[out + 3] = aByte;
+      }
+    }
+  }
+
+  private fillRectRgba(
+    rgba: Uint8ClampedArray,
+    bufW: number,
+    bufH: number,
+    x0: number,
+    y0: number,
+    w: number,
+    h: number,
+    r: number,
+    g: number,
+    b: number,
+    a: number
+  ): void {
+    const x1 = Math.max(0, Math.min(bufW, Math.round(x0)));
+    const y1 = Math.max(0, Math.min(bufH, Math.round(y0)));
+    const x2 = Math.max(0, Math.min(bufW, Math.round(x0 + w)));
+    const y2 = Math.max(0, Math.min(bufH, Math.round(y0 + h)));
+    for (let y = y1; y < y2; y++) {
+      const row = y * bufW;
+      for (let x = x1; x < x2; x++) {
+        const o = (row + x) * 4;
+        rgba[o] = r;
+        rgba[o + 1] = g;
+        rgba[o + 2] = b;
+        rgba[o + 3] = a;
+      }
+    }
+  }
+
   /**
    * Render the EXACT 1993 Sega Model 1 VF1 Clear Time Ranking screen (496x384 transparent overlay)
    * directly from V60 `0xFF89D3..0xFF8A75` + `0xFF6ABC..0xFF6D10`:
-   *   - Title banner : 0x1C491B (208x64) @ (col=18, row=1 -> x=144, y=8)
-   *   - Column hdrs  : 0x1C4449 (col=2), 0x1C4421 (col=13), 0x1C4471 (col=24), 0x1C43D9 (col=45) @ row=10 (y=80)
+   *   - Title banner : 0x1C491B (208x64, Pack 2 tiles 0x1BB1..0x1C80) @ (col=18, row=1 -> x=144, y=8)
+   *   - Column hdrs  : 0x1C4449 (col=2), 0x1C4421 (col=13), 0x1C4471 (col=24), 0x1C43D9 (col=45) @ row=10 (y=80, Pack 2 tiles 0x1A00..0x1A4F)
    *   - 6 rows/page  : row = 13 + i*4 (y = 104, 136, 168, 200, 232, 264) using Pack 0 16x24 ROM bitmap font:
    *       Rank digits @ x=24/40 + exact V60 FF3287 ordinal glyph (0x3A=ST, 0x3B=ND, 0x3C=RD, 0x3D=TH) @ x=56
    *       3-letter Name @ x=112, Clear Time MM'SS"CC @ x=184, Character Name @ x=360!
@@ -414,11 +545,12 @@ export class Vf1RomFontRenderer {
     const height = 384;
     const rgba = new Uint8ClampedArray(width * height * 4);
     if (this.tilemapRom) {
-      this.blitFF3986(rgba, width, height, 18 * 8, 1 * 8, 0x1c491b);
-      this.blitFF3986(rgba, width, height, 2 * 8, 10 * 8, 0x1c4449);
-      this.blitFF3986(rgba, width, height, 13 * 8, 10 * 8, 0x1c4421);
-      this.blitFF3986(rgba, width, height, 24 * 8, 10 * 8, 0x1c4471);
-      this.blitFF3986(rgba, width, height, 45 * 8, 10 * 8, 0x1c43d9);
+      // Exact V60 Pack 2 brass plaques (RANKING / VIRTUA FIGHTER, RANK, NAME, TIME, CHARACTER)!
+      this.blitFF3986(rgba, width, height, 18 * 8, 1 * 8, 0x1c491b, true);
+      this.blitFF3986(rgba, width, height, 2 * 8, 10 * 8, 0x1c4449, true);
+      this.blitFF3986(rgba, width, height, 13 * 8, 10 * 8, 0x1c4421, true);
+      this.blitFF3986(rgba, width, height, 24 * 8, 10 * 8, 0x1c4471, true);
+      this.blitFF3986(rgba, width, height, 45 * 8, 10 * 8, 0x1c43d9, true);
     } else {
       this.blitPack0String(rgba, width, height, 136, 24, 'BEST CLEAR TIME', 'yellow');
     }
@@ -443,6 +575,165 @@ export class Vf1RomFontRenderer {
     }
 
     return { width, height, rgba };
+  }
+
+  /**
+   * Render the EXACT 1993 Sega Model 1 VF1 Name Entry screen (496x384)
+   * directly from V60 `0xFE3782..0xFE3828` + `0xFF77B4..0xFF7B01` + `0xFF6E84`:
+   *   - Top Banner       : `0x1C09F7` ("Congratulations!", 328x48, Pack 1) @ (col=7, row=2 -> x=56, y=16)
+   *   - Countdown Timer  : `0x1C0701` (24x40/digit, Pack 0 pal 0x1A -> baseWord 0x8D00) @ x=424, 448, y=20
+   *   - Middle Wheel     : 32-slot V60 `0xFD2622` carousel (`BS`, `END`, `A..Z`, `.`, ` `, `!`, `?`) with
+   *                        smooth cylindrical perspective arc + glowing center selection frame
+   *   - Bottom Entry Row : Pack 2 column headers (`RANK`, `NAME`, `TIME`, `CHARACTER`) @ y=276 + live player row @ y=308
+   *                        with V60 `0xFF7A5B..0xFF7B01` blinking active cursor slot!
+   */
+  public renderNameEntryScreen(st: RomNameEntryRenderState): RenderedRomText | null {
+    const width = 496;
+    const height = 384;
+    const rgba = this.nameEntryRgbaBuf;
+    rgba.fill(0);
+
+    // 1. Top "Congratulations!" ROM artwork (0x1C09F7, Pack 1) + 2-digit ROM countdown (0x1C0701, Pack 0 pal 0x1A)
+    if (this.tilemapRom) {
+      this.blitFF3986(rgba, width, height, 48, 16, 0x1c09f7, false);
+      const sec = Math.max(0, Math.min(99, Math.floor(st.timerSec)));
+      this.blitFF54E1Digit(rgba, width, height, 424, 20, 0x1c0701, Math.floor(sec / 10), 0x8d00);
+      this.blitFF54E1Digit(rgba, width, height, 450, 20, 0x1c0701, sec % 10, 0x8d00);
+    } else {
+      this.blitPack0String(rgba, width, height, 80, 24, 'CONGRATULATIONS!', 'yellow');
+    }
+
+    // 2. Subtitle ("ENTER YOUR INITIALS") in Pack 0 silver font
+    this.blitPack0String(rgba, width, height, 96, 76, 'ENTER YOUR NAME', 'silver');
+
+    // 3. Authentic V60 32-Slot Rotating Character Ring (0xFF6E84 / 0xFD2622)
+    //    Center highlight box at (cx=248, cy=168)
+    const cx = 248;
+    const cy = 166;
+    const pulse = (st.frame & 15) < 8;
+    const bx = cx - 34;
+    const by = cy - 36;
+    const bw = 68;
+    const bh = 72;
+    this.fillRectRgba(rgba, width, height, bx, by, bw, bh, 8, 22, 68, 205);
+    const br = pulse ? 255 : 230;
+    const bg = pulse ? 226 : 185;
+    const bb = pulse ? 48 : 32;
+    this.fillRectRgba(rgba, width, height, bx, by, bw, 3, br, bg, bb, 255);
+    this.fillRectRgba(rgba, width, height, bx, by + bh - 3, bw, 3, br, bg, bb, 255);
+    this.fillRectRgba(rgba, width, height, bx, by, 3, bh, br, bg, bb, 255);
+    this.fillRectRgba(rgba, width, height, bx + bw - 3, by, 3, bh, br, bg, bb, 255);
+
+    const nChars = V60_NAME_ENTRY_CHARSET.length;
+    // Draw from outer ring slots inward so center slot renders cleanly on top
+    const offsets = [-6, 6, -5, 5, -4, 4, -3, 3, -2, 2, -1, 1, 0];
+    const centerBase = Math.round(st.wheelVisualIdx);
+    const frac = st.wheelVisualIdx - centerBase;
+    for (const d of offsets) {
+      const idx = (((centerBase + d) % nChars) + nChars) % nChars;
+      const rel = d - frac;
+      const angle = rel * 0.285; // cylindrical wheel spacing (prevents 3-char 'END' touching center frame!)
+      const sx = cx + Math.sin(angle) * 224;
+      const depth = Math.cos(angle);
+      if (depth <= 0.08) continue;
+      const sy = cy - (1 - depth) * 26;
+      const isActive = idx === st.wheelIdx && Math.abs(rel) < 0.55;
+      const scale = isActive ? 2.05 : 0.68 + depth * 0.72;
+      const alpha = isActive ? 1.0 : Math.max(0.28, depth * 0.9);
+      const lockedOut = st.cursorPos >= 3 && idx >= 2;
+      const style: RomFontStyle = isActive ? 'yellow' : 'silver';
+      const label = V60_NAME_ENTRY_CHARSET[idx];
+      if (label === 'BS') {
+        this.blitPack0CharScaled(rgba, width, height, sx - 8.5 * scale, sy, 'B'.charCodeAt(0), style, scale * 0.68, lockedOut ? 0.25 : alpha);
+        this.blitPack0CharScaled(rgba, width, height, sx + 8.5 * scale, sy, 'S'.charCodeAt(0), style, scale * 0.68, lockedOut ? 0.25 : alpha);
+      } else if (label === 'END') {
+        const es = scale * (isActive ? 0.60 : 0.52);
+        this.blitPack0CharScaled(rgba, width, height, sx - 10 * scale, sy, 'E'.charCodeAt(0), style, es, alpha);
+        this.blitPack0CharScaled(rgba, width, height, sx, sy, 'N'.charCodeAt(0), style, es, alpha);
+        this.blitPack0CharScaled(rgba, width, height, sx + 10 * scale, sy, 'D'.charCodeAt(0), style, es, alpha);
+      } else if (label === ' ') {
+        // Space glyph indicator ('_' bar)
+        const sw = Math.round(14 * scale);
+        const sh = Math.max(3, Math.round(4 * scale));
+        this.fillRectRgba(rgba, width, height, sx - sw * 0.5, sy + 7 * scale, sw, sh, isActive ? 255 : 190, isActive ? 230 : 200, isActive ? 50 : 220, Math.round(255 * (lockedOut ? 0.25 : alpha)));
+      } else {
+        this.blitPack0CharScaled(rgba, width, height, sx, sy, label.charCodeAt(0), style, scale, lockedOut ? 0.22 : alpha);
+      }
+    }
+
+    // 4. Pack 2 brass column plaques right above the player's live record row
+    if (this.tilemapRom) {
+      this.blitFF3986(rgba, width, height, 2 * 8, 31 * 8, 0x1c4449, true);
+      this.blitFF3986(rgba, width, height, 13 * 8, 31 * 8, 0x1c4421, true);
+      this.blitFF3986(rgba, width, height, 24 * 8, 31 * 8, 0x1c4471, true);
+      this.blitFF3986(rgba, width, height, 45 * 8, 31 * 8, 0x1c43d9, true);
+    }
+
+    // 5. Player's live ranking row at y = 276 (34.5 * 8) with blinking active letter slot (V60 0xFF7A5B..0xFF7B01)
+    const rowY = 278;
+    const rankNum = Math.max(1, Math.min(18, Math.floor(st.rank)));
+    if (rankNum >= 10) {
+      this.blitPack0Char(rgba, width, height, 3 * 8, rowY, 0x30 + Math.floor(rankNum / 10), 'yellow');
+    }
+    this.blitPack0Char(rgba, width, height, 5 * 8, rowY, 0x30 + (rankNum % 10), 'yellow');
+    const ordCode = Math.min(0x3d, 0x39 + rankNum);
+    this.blitPack0Char(rgba, width, height, 7 * 8, rowY, ordCode, 'yellow');
+
+    const blinkOn = (st.frame & 15) < 10;
+    for (let s = 0; s < 3; s++) {
+      const slotX = 14 * 8 + s * 16;
+      // Draw crisp underline under each of the 3 initial slots
+      const isCur = s === st.cursorPos;
+      this.fillRectRgba(
+        rgba,
+        width,
+        height,
+        slotX + 1,
+        rowY + 26,
+        14,
+        3,
+        isCur ? 255 : 140,
+        isCur ? 225 : 165,
+        isCur ? 48 : 210,
+        255
+      );
+      if (isCur) {
+        if (blinkOn) {
+          const curTok = V60_NAME_ENTRY_CHARSET[st.wheelIdx] ?? 'A';
+          if (curTok.length === 1 && curTok !== ' ') {
+            this.blitPack0Char(rgba, width, height, slotX, rowY, curTok.charCodeAt(0), 'yellow');
+          }
+        }
+      } else {
+        const ch = st.chars[s] ?? ' ';
+        if (ch !== ' ') {
+          this.blitPack0Char(rgba, width, height, slotX, rowY, ch.charCodeAt(0), 'silver');
+        }
+      }
+    }
+
+    this.blitPack0String(rgba, width, height, 23 * 8, rowY, st.timeStr.slice(0, 8), 'yellow');
+    this.blitPack0String(rgba, width, height, 45 * 8, rowY, st.fighter.slice(0, 6), 'yellow');
+
+    return { width, height, rgba };
+  }
+
+  public drawNameEntryScreenToCanvas(
+    canvas: HTMLCanvasElement,
+    st: RomNameEntryRenderState
+  ): boolean {
+    const rendered = this.renderNameEntryScreen(st);
+    if (!rendered) return false;
+    if (canvas.width !== rendered.width || canvas.height !== rendered.height) {
+      canvas.width = rendered.width;
+      canvas.height = rendered.height;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+    const imgData = ctx.createImageData(rendered.width, rendered.height);
+    imgData.data.set(rendered.rgba);
+    ctx.putImageData(imgData, 0, 0);
+    return true;
   }
 
   public drawRankingPageToCanvas(
