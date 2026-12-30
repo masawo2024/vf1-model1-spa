@@ -1537,13 +1537,15 @@ export class Vf1CombatEngine {
    * NOTE: Active Down-Attack HIT COLLISION does NOT use this timer — it uses exact V60 0xFFB4EB..0xFFB519
    * (3D bone overlap excluding feet + defender pelvis Y <= 0.85m [#3F59999A]) in checkAttackHit()!
    */
-  private isOpponentDownTargetable(opp: FighterState, juggleMaxY = 0.45): boolean {
+  private isOpponentDownTargetable(opp: FighterState, juggleMaxY = 0.95): boolean {
     if (opp.state === 'knockdown' || opp.state === 'ko') return true;
     if (opp.state === 'getup') {
       const gk = opp.getupKind ?? 'normal';
-      if (gk === 'normal') return opp.stateFrame < 28;
-      if (gk === 'midKick' || gk === 'lowKick') return opp.stateFrame < 18;
-      return opp.stateFrame < 12;
+      // Keep opponent targetable for down-attack initiation while pelvis remains low (<= 0.85m);
+      // final hit/evasion still uses exact V60 0xFFB50D 3D bone collision + pelvisY <= 0.85m!
+      if (gk === 'normal') return opp.stateFrame < 42;
+      if (gk === 'midKick' || gk === 'lowKick') return opp.stateFrame < 26;
+      return opp.stateFrame < 36;
     }
     return opp.state === 'juggle' && opp.y < juggleMaxY && opp.vy <= 0;
   }
@@ -1715,11 +1717,13 @@ export class Vf1CombatEngine {
         // - > 14f (high up in mid-air): locked out per V60 0xFE9CBB (bge FE9F1F) -> normal Jump Punch (jp)!
         const recBufJ = this.recoveryInputBuf[sIdx];
         const isHighPounceIntent = f.jumpDur60 >= 36 || (inp.up && f.stateFrame >= 3);
-        const pounceTriggerP = inp.pPressed || (recBufJ.ttl > 0 && recBufJ.p && isHighPounceIntent);
+        const pounceTriggerP = inp.pPressed || (recBufJ.ttl > 0 && recBufJ.p);
         const isHighJump = f.jumpDur60 >= 36;
-        const maxPounceFrame = 14;
+        // Allow Small Down Attack on early takeoff (0..2f) and High-Leap Down Attack throughout the ascent
+        // (up to 24f while rising f.vy > 0) so holding ↑ slightly longer before pressing P never drops pounce!
+        const maxPounceFrame = isHighPounceIntent && f.vy > 0 ? 24 : 14;
         const oppTargetableForPounce =
-          this.isOpponentDownTargetable(opp, isHighPounceIntent ? 1.15 : 0.45) && !opp.downHitTaken;
+          this.isOpponentDownTargetable(opp, isHighPounceIntent ? 1.45 : 0.95) && !opp.downHitTaken;
         if (
           f.stateFrame <= maxPounceFrame &&
           pounceTriggerP &&
@@ -2317,6 +2321,21 @@ export class Vf1CombatEngine {
         }
       }
       if (inp.pPressed) {
+        // Allow canceling forward dash/run straight into Down Attack (↑+P or ↓+P) when opponent is downed!
+        const dashOppDown = this.isOpponentDownTargetable(opp, 0.95) && !opp.downHitTaken;
+        if (dashOppDown && inp.up && distOpp < 6.5) {
+          this.startPounceAttack(f, opp, this.upHoldFrames[sIdx] >= 3 ? 0.72 : 0);
+          return;
+        }
+        if (
+          dashOppDown &&
+          inp.down &&
+          hasFighterLowDown(f.fighterId) &&
+          (opp.state === 'knockdown' || opp.state === 'ko' || (opp.state === 'getup' && (opp.getupKind ?? 'normal') === 'normal' && opp.stateFrame < 42))
+        ) {
+          this.startAttack(f, 'lowDown');
+          return;
+        }
         this.startDashPOrMixupThrow(f, opp);
         return;
       }
@@ -2396,9 +2415,25 @@ export class Vf1CombatEngine {
           return;
         }
         if (f.moveFrame <= 4 && (inp.kgPressed || (inp.k && inp.g))) {
-          this.startAttack(f, inp.down && hasFighterLowKG(f.fighterId) ? 'lowKG' : 'sigKG');
-          return;
+          if (fKey0 !== 'wolf') {
+            this.startAttack(f, inp.down && hasFighterLowKG(f.fighterId) ? 'lowKG' : 'sigKG');
+            return;
+          }
         }
+      }
+      // 4-frame ↑+P chord-cancel forgiveness: if P arrived 1..4 frames BEFORE ↑ while opponent is downed,
+      // cancel early standing/crouching jab cleanly into Down Attack (pounce) instead of whiffing over the foe!
+      if (
+        (f.moveId === 'p1' || f.moveId === 'cp' || f.moveId === 'fp') &&
+        f.moveFrame <= 4 &&
+        inp.up &&
+        !inp.g &&
+        !opp.downHitTaken &&
+        this.isOpponentDownTargetable(opp, 0.95) &&
+        Math.hypot(opp.x - f.x, opp.z - f.z) < 6.5
+      ) {
+        this.startPounceAttack(f, opp, this.upHoldFrames[sIdx] >= 3 ? 0.72 : 0);
+        return;
       }
 
       // Responsive VF1 combo input buffer: accept P/K combo follow-ups across the full attack
@@ -2566,7 +2601,7 @@ export class Vf1CombatEngine {
         return;
       }
       // Guard-usable →→+P (裡門頂肘), →→+K (連環腿), ↓長押し→+P (猛虎硬爬山)
-      if (dashAvail && effInp.pPressed && !effInp.k) {
+      if (dashAvail && effInp.pPressed && !effInp.k && !effInp.up && !effInp.down) {
         this.recentDashFwdFrames[sIdx] = 0;
         this.startAttack(f, 'dashP');
         return;
@@ -2597,7 +2632,8 @@ export class Vf1CombatEngine {
     const pgAttempt =
       effInp.throwPressed || (effInp.pPressed && effInp.g) || (effInp.gPressed && effInp.p);
     // Allow guard-usable →→+P (exact V60 Cmd[9]: Sarah/Jacky auto-mixup Neckbreaker Drop vs Rising Elbow!)
-    if (dashAvail && effInp.pPressed && !effInp.k && !effInp.throwPressed && fKey0 !== 'akira') {
+    // NEVER hijack ↑+P / ↓+P Down Attacks right after dashing up to a downed opponent!
+    if (dashAvail && effInp.pPressed && !effInp.k && !effInp.throwPressed && !effInp.up && !effInp.down && fKey0 !== 'akira') {
       this.recentDashFwdFrames[sIdx] = 0;
       this.startDashPOrMixupThrow(f, opp);
       return;
@@ -2628,7 +2664,7 @@ export class Vf1CombatEngine {
 
     // 1. Check VF1 Down Attacks (追い討ち) using unified V60 bit 0xF check (0xfedc8b..0xfee1b6)
     const isHeldUpHighPounce = effInp.up && this.upHoldFrames[sIdx] >= 3;
-    const oppDownOrLanding = this.isOpponentDownTargetable(opp, isHeldUpHighPounce ? 1.15 : 0.45);
+    const oppDownOrLanding = this.isOpponentDownTargetable(opp, isHeldUpHighPounce ? 1.45 : 0.95);
     if (oppDownOrLanding && !opp.downHitTaken) {
       const distToDown = Math.hypot(opp.x - f.x, opp.z - f.z);
       if (effInp.pPressed && effInp.up && distToDown < 6.5) {
@@ -2639,7 +2675,7 @@ export class Vf1CombatEngine {
         hasFighterLowDown(f.fighterId) &&
         (opp.state === 'knockdown' ||
           opp.state === 'ko' ||
-          (opp.state === 'getup' && (opp.getupKind ?? 'normal') === 'normal' && opp.stateFrame < 40)) &&
+          (opp.state === 'getup' && (opp.getupKind ?? 'normal') === 'normal' && opp.stateFrame < 42)) &&
         effInp.pPressed &&
         !effInp.g &&
         (effInp.down || distToDown < 1.38)
@@ -2660,8 +2696,8 @@ export class Vf1CombatEngine {
       return;
     }
     if (effInp.kgPressed || (effInp.kPressed && effInp.g) || (effInp.gPressed && effInp.k)) {
-      if (fKey0 === 'akira') {
-        // Akira K+G outside →→ throw range does NOT fire 独歩頂膝 (just guards!)
+      if (fKey0 === 'akira' || fKey0 === 'wolf') {
+        // 1993 VF1 ROM: Akira outside →→ throw range & Wolf have NO K+G special (just guards!)
         this.clearRecoveryEdges(sIdx);
         f.vx = 0;
         f.vz = 0;
@@ -2778,7 +2814,7 @@ export class Vf1CombatEngine {
       else if (effInp.down && effInp.forward) this.startAttack(f, 'dfK');
       else if (effInp.down) this.startAttack(f, 'ck');
       else if (effInp.forward) this.startAttack(f, 'fk');
-      else if (effInp.back) this.startAttack(f, 'bk');
+      else if (effInp.back && fKey0 !== 'wolf' && fKey0 !== 'jeffry') this.startAttack(f, 'bk');
       else this.startAttack(f, 'k');
       return;
     }

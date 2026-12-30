@@ -390,6 +390,8 @@ export interface AttractFrameOutput {
     showFullTitleLogo: boolean;
     showOpeningSegaLogo: boolean;
     showRankingScreen: boolean;
+    /** Exact V60 0xFF8996..0xFF8A53 Ranking page index (0=1ST..6TH, 1=7TH..12TH, 2=13TH..18TH, 4.0s/page!) */
+    rankingPageIdx: number;
     showAm2Logo: boolean;
     profileName: string;
     profileStyle: string;
@@ -399,19 +401,28 @@ export interface AttractFrameOutput {
 }
 
 /**
- * Exact V60 Attract Loop Timing (0xFE089A..0xFE0938, synced 1:1 with BGM #19 32.98s):
+ * Exact V60 Attract Loop Timing (0xFE089A..0xFE0A64):
+ *   Opening Demo -> Title Logo -> Ranking (3 pages x 4.0s = 12.0s WITH live Play Demo behind!) -> Play Demo -> Opening Demo (loop!)
  *   - Act 1 Opening Montage (0xFE097C #384): 900f @ 30Hz (30.0s, 1800 ticks @ 60Hz) + bottom © SEGA 1993 logo (0x2FEF62)
- *   - Act 1b Title Logo + Rotating 3D SEGA Logo (0xFE0950 #96 / 0xFCF5DA): 180f @ 30Hz (6.0s, 360 ticks @ 60Hz)
- *   - Act 1c Clear Time Ranking Screen (0xFE09BC #FF88F3): 300f @ 30Hz (10.0s, 600 ticks @ 60Hz) + bottom-right AM2 logo (0x1C51C9)
- *   - Act 2 Silent Play Demo Bout (0xFE09FD, CPU vs CPU, NO BGM!): 1200 ticks @ 60Hz (20.0s) + bottom-right AM2 logo (0x1C51C9)
+ *   - Act 2 Title Logo + Rotating 3D SEGA Logo (0xFE0950 #96 / 0xFCF5DA): 180f @ 30Hz (6.0s, 360 ticks @ 60Hz)
+ *   - Act 3 Clear Time Ranking (0xFE09BC #FF88F3, #168=360f@30Hz = 12.0s, 720 ticks @ 60Hz):
+ *       Page 0 (1..6) 0..4s -> Page 1 (7..12) 4..8s -> Page 2 (13..18) 8..12s, live CPU vs CPU Play Demo running behind!
+ *   - Act 4 Silent Play Demo Bout (0xFE09FD, CPU vs CPU, NO BGM!): 900 ticks @ 60Hz (15.0s) + bottom-right AM2 logo (0x1C51C9)
  */
 export const ACT1_OPENING_FRAMES = 900 * 2;
 export const ACT_TITLE_FRAMES = 180 * 2;
-export const ACT_RANKING_FRAMES = 300 * 2;
-export const ACT2_DEMO_FRAMES = 1200;
+export const ACT_RANKING_FRAMES = 360 * 2;
+export const ACT2_DEMO_FRAMES = 900;
 const TOTAL_LOOP_FRAMES =
   ACT1_OPENING_FRAMES + ACT_TITLE_FRAMES + ACT_RANKING_FRAMES + ACT2_DEMO_FRAMES;
 const V60_GRAVITY = 9.80001;
+
+const DEMO_BOUT_MATCHUPS: ReadonlyArray<{ p1Id: string; p2Id: string; stageRingId: string }> = [
+  { p1Id: 'akira', p2Id: 'jacky', stageRingId: 'jacky' },
+  { p1Id: 'sarah', p2Id: 'kage', stageRingId: 'sarah' },
+  { p1Id: 'pai', p2Id: 'lau', stageRingId: 'pai' },
+  { p1Id: 'wolf', p2Id: 'jeffry', stageRingId: 'wolf' },
+];
 
 function makeActor(fighterId: string, x: number, z: number, facingYaw: number): AttractActorPose {
   return {
@@ -443,6 +454,7 @@ function makeActor(fighterId: string, x: number, z: number, facingYaw: number): 
 export class Vf1AttractDemoDirector {
   public active = false;
   private tick = 0;
+  private loopCount = 0;
   private lastSceneKey = '';
   private lastCamKeyIdx = -1;
   private emittedSfxKeys = new Set<string>();
@@ -450,6 +462,7 @@ export class Vf1AttractDemoDirector {
   public start(): void {
     this.active = true;
     this.tick = 0;
+    this.loopCount = 0;
     this.lastSceneKey = '';
     this.lastCamKeyIdx = -1;
     this.emittedSfxKeys.clear();
@@ -458,6 +471,7 @@ export class Vf1AttractDemoDirector {
   public stop(): void {
     this.active = false;
     this.tick = 0;
+    this.loopCount = 0;
     this.lastSceneKey = '';
     this.lastCamKeyIdx = -1;
     this.emittedSfxKeys.clear();
@@ -475,8 +489,10 @@ export class Vf1AttractDemoDirector {
     const t = this.tick % TOTAL_LOOP_FRAMES;
     const isLoopStart = t === 0;
     if (isLoopStart && this.tick > 0) {
+      this.loopCount++;
       this.emittedSfxKeys.clear();
       this.lastCamKeyIdx = -1;
+      this.lastSceneKey = '';
     }
     this.tick++;
 
@@ -752,6 +768,7 @@ export class Vf1AttractDemoDirector {
           showFullTitleLogo: false,
           showOpeningSegaLogo: true,
           showRankingScreen: false,
+          rankingPageIdx: 0,
           showAm2Logo: false,
           profileName: '',
           profileStyle: '',
@@ -777,6 +794,7 @@ export class Vf1AttractDemoDirector {
           showFullTitleLogo: true,
           showOpeningSegaLogo: false,
           showRankingScreen: false,
+          rankingPageIdx: 0,
           showAm2Logo: false,
           profileName: '',
           profileStyle: '',
@@ -786,14 +804,28 @@ export class Vf1AttractDemoDirector {
       };
     }
 
+    const boutMatch = DEMO_BOUT_MATCHUPS[this.loopCount % DEMO_BOUT_MATCHUPS.length];
+
     if (t < ACT1_OPENING_FRAMES + ACT_TITLE_FRAMES + ACT_RANKING_FRAMES) {
-      // Exact V60 Clear Time Ranking Screen (0xFE09BC -> #FF88F3 + bottom-right AM2 logo 0x1C51C9!)
-      const sceneKey = 'act1c:ranking';
+      // Exact V60 Clear Time Ranking Screen (0xFE09BC -> #FF88F3 + br FE0A44 live Play Demo behind!):
+      // 3 pages x 4.0s (240 ticks @ 60Hz): Page 0 = 1ST..6TH, Page 1 = 7TH..12TH, Page 2 = 13TH..18TH!
+      const rankTick = t - (ACT1_OPENING_FRAMES + ACT_TITLE_FRAMES);
+      const rankingPageIdx = Math.min(2, Math.floor(rankTick / 240));
+      const sceneKey = `act2:demo_live:${this.loopCount}`;
+      const swapped = sceneKey !== this.lastSceneKey;
       this.lastSceneKey = sceneKey;
       return {
         act: 'ranking',
         restartOpeningBgm: false,
-        sceneSwap: null,
+        sceneSwap: swapped
+          ? {
+              p1Id: boutMatch.p1Id,
+              p2Id: boutMatch.p2Id,
+              stageRingId: boutMatch.stageRingId,
+              hideP2: false,
+              startDemoBout: true,
+            }
+          : null,
         pairPoses: null,
         camera: null,
         sfxEvents: [],
@@ -802,6 +834,7 @@ export class Vf1AttractDemoDirector {
           showFullTitleLogo: false,
           showOpeningSegaLogo: false,
           showRankingScreen: true,
+          rankingPageIdx,
           showAm2Logo: true,
           profileName: '',
           profileStyle: '',
@@ -811,7 +844,8 @@ export class Vf1AttractDemoDirector {
       };
     }
 
-    const sceneKey = 'act2:demo_bout';
+    // Act 4: Silent Play Demo Bout continues seamlessly right after Ranking clears -> then loops back to Opening Demo!
+    const sceneKey = `act2:demo_live:${this.loopCount}`;
     const swapped = sceneKey !== this.lastSceneKey;
     this.lastSceneKey = sceneKey;
 
@@ -820,9 +854,9 @@ export class Vf1AttractDemoDirector {
       restartOpeningBgm: false,
       sceneSwap: swapped
         ? {
-            p1Id: 'akira',
-            p2Id: 'jacky',
-            stageRingId: 'jacky',
+            p1Id: boutMatch.p1Id,
+            p2Id: boutMatch.p2Id,
+            stageRingId: boutMatch.stageRingId,
             hideP2: false,
             startDemoBout: true,
           }
@@ -835,6 +869,7 @@ export class Vf1AttractDemoDirector {
         showFullTitleLogo: false,
         showOpeningSegaLogo: false,
         showRankingScreen: false,
+        rankingPageIdx: 0,
         showAm2Logo: true,
         profileName: '',
         profileStyle: '',

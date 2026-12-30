@@ -402,13 +402,13 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     cp: { bank: 2, id: 357 },        // k=26  (15f) Wolf Low Punch
     ck: { bank: 2, id: 384 },        // k=28  (26f) Wolf Low Kick
     bp: { bank: 2, id: 446 },        // Cmd[10] (35f, limb=1 shldrR, dmg=70) ショルダータックル Shoulder Tackle (←→+P / ←+P)!
-    bk: { bank: 2, id: 522 },        // 0x060[R17] v764 (25f, yaw=8->180° 172° spin!, dmg=28, legR) ローリングソバット Rolling Sobat!
+    bk: { bank: 2, id: 385 },        // 1993 VF1 ROM: Wolf has NO ←+K Rolling Sobat (VF2 move); ←+K dispatches standing High Boot K (B2#385)!
     dfP: { bank: 2, id: 164 },       // k=100   (25f) ボディブロー / アッパー (↘+P)!
     dfK: { bank: 2, id: 386 },       // 0x1A0[R17] v628 (29f, dZ=+0.87m, dmg=28, legR) サイドキック Side Kick (↘+K)!
     dashP: { bank: 2, id: 31 },      // Cmd[9]  (44f, limb=23 armL, dmg=40) ショートラリアット Short Lariat (→→+P)!
     dashK: { bank: 2, id: 144 },     // k=41    (30f) ドロップキック True Flying Dropkick (→→+K, pelY=1.85m)!
     sigPK: { bank: 2, id: 162 },     // 0x224[R17] k=137 (24f, limb=4 elbL, dmg=20) エルボーバット Elbow Butt (↓長押し→+P / P+K)!
-    sigKG: { bank: 2, id: 521 },     // 0x0A8[R17] v763 (30f, pelY=2.01m, yaw=180°, pitch=-73..36°, dmg=48, fullLegL) フライングニールキック (K+G)!
+    sigKG: { bank: 2, id: 386 },     // 1993 VF1 ROM: Wolf has NO K+G Flying Heel Kick (VF2 move; B2#521 is High-Jump ←+K only!)
     pppk: { bank: 1, id: 57 },       // k=110   (35f) Wolf Power Combo
     kk: { bank: 2, id: 388 },        // k=109   (26f) Wolf Boot
     throwAtk: { bank: 2, id: 207 },  // Cmd[39] (70f) フロントスープレックス / ボディスラム Wolf Normal P+G Throw!
@@ -453,7 +453,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     cp: { bank: 2, id: 358 },        // k=26  (15f) Jeffry Low Punch
     ck: { bank: 2, id: 379 },        // k=28  (26f) Jeffry Low Kick
     bp: { bank: 2, id: 161 },        // k=101   (25f) ハンマーパンチ Hammer!
-    bk: { bank: 2, id: 522 },        // 0x060[R17] v764 (25f, 172° spin!) スピンヒールキック Spin Heel Kick!
+    bk: { bank: 2, id: 380 },        // 1993 VF1 ROM: Jeffry has NO ←+K special; ←+K dispatches standing High Kick (B2#380)!
     dfP: { bank: 2, id: 160 },       // k=100   (25f) アッパーカット Uppercut (↘+P)!
     dfK: { bank: 2, id: 381 },       // 0x1A0[R17] v623 (29f, dmg=28, legR) サイドキック Side Kick (↘+K)!
     dashP: { bank: 2, id: 433 },     // Cmd[9]  (23f, limb=3 elbR, dmg=20) ダッシュエルボー Dash Elbow (→→+P)!
@@ -1313,16 +1313,45 @@ function computeCombatHandOpenness(
   f: PoseInputState,
   timeSec: number
 ): [number, number, number] {
-  const [stanceBase] = rig.def.stanceHandOpen ?? [0.6, 0.6];
-  const breath = 0.5 + 0.5 * Math.sin(timeSec * 3.2);
+  const [stanceL, stanceR] = rig.def.stanceHandOpen ?? [0.6, 0.6];
+
+  // Opening Attract Demo (`directRomMotion` active): drive smooth 16/32-frame Bank 1 ROM finger morphs
+  // synchronized to punches (clenched fist), palm strikes/throws/knockdowns (spread fingers), & martial stances!
+  if (f.directRomMotion) {
+    const { bank, id } = f.directRomMotion;
+    // Synchronized throws & airborne knockdowns: smoothly spread fingers wide open
+    if (
+      (bank === 1 && (id === 87 || id === 112 || id === 113 || id === 237 || id === 238)) ||
+      (bank === 2 && (id === 78 || id === 79))
+    ) {
+      return [0.98, 0.98, 0.16];
+    }
+    // Akira palm strikes (B1#98 Upper Palm, B2#1 Mouko Kouhazan): open striking palm!
+    if ((bank === 1 && id === 98) || (bank === 2 && id === 1)) {
+      return [0.96, 1.0, 0.18];
+    }
+    // Punches & elbows (B1#0, B1#56, B1#59, B1#60, B1#132): smooth clench into fist
+    if (bank === 1 && (id === 0 || id === 56 || id === 59 || id === 60 || id === 132)) {
+      return [0.06, 0.04, 0.2];
+    }
+    // Kicks & step-ins: natural open guard balance
+    return [0.85, 0.85, 0.16];
+  }
+
+  // Smooth full-range martial-arts finger breathing across ALL 16/32 Bank 1 ROM morph frames!
+  const breathL = 0.5 + 0.5 * Math.sin(timeSec * 2.1);
+  const breathR = 0.5 + 0.5 * Math.sin(timeSec * 2.1 + 0.55);
 
   switch (f.state) {
     case 'idle':
     case 'char_select':
     case 'walk_fwd':
     case 'walk_back': {
-      const v = Math.max(0.05, Math.min(1, stanceBase + (breath - 0.5) * 0.3));
-      return [v, v, 0.24];
+      const loL = Math.max(0.05, stanceL - 0.35);
+      const hiL = Math.min(0.98, stanceL + 0.32);
+      const loR = Math.max(0.05, stanceR - 0.35);
+      const hiR = Math.min(0.98, stanceR + 0.32);
+      return [loL + (hiL - loL) * breathL, loR + (hiR - loR) * breathR, 0.14];
     }
 
     case 'dash_fwd':
@@ -1358,7 +1387,7 @@ function computeCombatHandOpenness(
         moveId === 'pounce' ||
         moveId === 'lowDown'
       ) {
-        return inStrike ? [0.0, 0.0, 0.55] : [stanceBase, stanceBase, 0.3];
+        return inStrike ? [0.0, 0.0, 0.35] : [stanceL, stanceR, 0.18];
       }
       if (moveId === 'throw' || moveId === 'throwF' || moveId === 'throwB' || moveId === 'throwBF') {
         if (frac < 0.65) return [1.0, 1.0, 0.7];

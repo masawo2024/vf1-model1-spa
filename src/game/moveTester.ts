@@ -549,17 +549,21 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
           { frames: 36, dir: 'N' },
         ],
       },
-      {
-        id: 'bk',
-        name: lbl('bk'),
-        command: '← + K',
-        expectedSeq: ['bk'],
-        setup: 'mid',
-        buildSteps: () => [
-          { frames: 2, dir: 'B', k: true, kTap: true },
-          { frames: 38, dir: 'N' },
-        ],
-      },
+      ...(key !== 'wolf' && key !== 'jeffry'
+        ? [
+            {
+              id: 'bk',
+              name: lbl('bk'),
+              command: '← + K',
+              expectedSeq: ['bk'] as MoveId[],
+              setup: 'mid' as const,
+              buildSteps: () => [
+                { frames: 2, dir: 'B' as const, k: true, kTap: true },
+                { frames: 38, dir: 'N' as const },
+              ],
+            },
+          ]
+        : []),
       {
         id: 'dashP',
         name: lbl('dashP'),
@@ -595,17 +599,21 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
           { frames: 40, dir: 'N' },
         ],
       },
-      {
-        id: 'sigKG',
-        name: lbl('sigKG'),
-        command: 'K + G',
-        expectedSeq: ['sigKG'],
-        setup: 'mid',
-        buildSteps: () => [
-          { frames: 2, dir: 'N', k: true, g: true, kTap: true, gTap: true },
-          { frames: 40, dir: 'N' },
-        ],
-      }
+      ...(key !== 'wolf'
+        ? [
+            {
+              id: 'sigKG',
+              name: lbl('sigKG'),
+              command: 'K + G',
+              expectedSeq: ['sigKG'] as MoveId[],
+              setup: 'mid' as const,
+              buildSteps: () => [
+                { frames: 2, dir: 'N' as const, k: true, g: true, kTap: true, gTap: true },
+                { frames: 40, dir: 'N' as const },
+              ],
+            },
+          ]
+        : [])
     );
   }
 

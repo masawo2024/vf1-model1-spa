@@ -1019,21 +1019,21 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     pounce: '虎燕追い討ち (↑+P)',
   },
   wolf: {
-    bp: 'ショルダータックル Shoulder Tackle (←+P / ←→+P)',
-    bk: 'ローリングソバット Rolling Sobat (←+K)',
+    bp: 'ショルダータックル Shoulder Tackle (←→+P / ←+P)',
+    bk: 'ハイキック High Boot (K)',
     dfP: 'ボディブロー / アッパー (↘+P)',
     dfK: 'サイドキック Side Kick (↘+K)',
     dashP: 'ショートラリアット Short Lariat (→→+P)',
     dashK: 'ドロップキック Dropkick (→→+K)',
     sigPK: 'エルボーバット Elbow Butt (↓長押し→+P / P+K)',
-    sigKG: 'フライングニールキック Flying Heel Kick (K+G)',
+    sigKG: 'サイドキック Side Kick (↘+K)',
     pppk: 'パワーコンビネーション (P-P-P-K)',
     throwLabel: 'フロントスープレックス / ボディスラム (P+G)',
     pounce: 'エルボードロップ追い討ち (↑+P)',
   },
   jeffry: {
     bp: 'ハンマーパンチ Hammer (←+P)',
-    bk: 'スピンヒールキック Spin Heel Kick (←+K)',
+    bk: 'ハイキック High Kick (K)',
     dfP: 'アッパーカット Uppercut (↘+P)',
     dfK: 'サイドキック Side Kick (↘+K)',
     dashP: 'ダッシュエルボー Dash Elbow (→→+P)',
@@ -1392,11 +1392,11 @@ export function getFighterCommandList(fighterId: string): Array<[string, string]
     ['↘ + P', fl.dfP],
     ['↘ + K', fl.dfK],
     ['← + P', fl.bp],
-    ['← + K', fl.bk],
+    ...(key !== 'wolf' && key !== 'jeffry' ? [['← + K', fl.bk] as [string, string]] : []),
     ['→→ + P', fl.dashP],
     ['→→ + K', fl.dashK],
     ['P + K (or I)', fl.sigPK],
-    ['K + G (or O)', fl.sigKG],
+    ...(key !== 'wolf' ? [['K + G (or O)', fl.sigKG] as [string, string]] : []),
   ];
   if (fl.lowKG) {
     rows.push(['↓ + K + G', fl.lowKG]);
@@ -1586,13 +1586,13 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     p3: [25, 4, 11, 0],
     pk: [23, 6, 10, 0],
     bp: [35, 6, 14, 0],      // B2#446 ショートラリアット
-    bk: [25, 8, 9, 0],       // B2#522 0x060[R17] ローリングソバット (172° spin kick!)
+    bk: [26, 9, 10, 0],      // B2#385 1993 VF1 ROM: Wolf has no ←+K Sobat (dispatches normal High Boot K)
     dfP: [25, 4, 10, 0],     // B2#164 ボディブロー
     dfK: [29, 9, 10, 0],     // B2#386 0x1A0[R17] サイドキック
     dashP: [44, 12, 22, 0],  // B2#31 ショートラリアット
     dashK: [30, 6, 13, 0],   // B2#144 ドロップキック
     sigPK: [24, 7, 8, 0],    // B2#162 エルボーバット
-    sigKG: [30, 6, 8, 0],    // B2#521 0x0A8[R17] フライングニールキック (2.01m 180° airborne heel kick!)
+    sigKG: [29, 9, 10, 0],   // B2#386 1993 VF1 ROM: Wolf has no K+G Flying Heel Kick
     k: [26, 7, 11, 0],
     fk: [26, 7, 11, 0],
     pounce: [37, 18, 19, 0],   // B2#227 V60 ROM (dur30=37, hit=18..19)
@@ -1603,7 +1603,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     p3: [25, 4, 11, 0],
     pk: [23, 6, 10, 0],
     bp: [25, 6, 11, 0],      // B2#161 ハンマーパンチ
-    bk: [25, 8, 9, 0],       // B2#522 0x060[R17] スピンヒールキック (172° spin kick!)
+    bk: [26, 9, 10, 0],      // B2#380 1993 VF1 ROM: Jeffry has no ←+K special (dispatches normal High Kick)
     dfP: [25, 4, 10, 0],     // B2#160 アッパーカット
     dfK: [29, 9, 10, 0],     // B2#381 0x1A0[R17] サイドキック
     dashP: [23, 9, 10, 0],   // B2#433 ダッシュエルボー

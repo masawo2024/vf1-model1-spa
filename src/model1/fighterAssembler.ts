@@ -817,7 +817,7 @@ export interface FighterRig {
   dispose: () => void;
 }
 
-const HAND_MORPH_STEPS = 8; // 8 pre-decoded ROM keyframes per hand (0=clenched fist .. 7=fully spread fingers)
+const MAX_HAND_MORPH_STEPS = 32; // Decode ALL 16 or 32 real Bank 1 ROM keyframes per hand (ZERO decimation — 1:1 smooth fingers!)
 
 /**
  * Exact NEC V60 Master Character Table (0xFD2E8F) slot mapping for 1P/2P fighters.
@@ -1176,8 +1176,8 @@ export function buildFighterRig(
   };
 
   /**
-   * Build 8 pre-decoded Bank 1 ROM animated finger morph frames (closed fist -> spread open palm)
-   * on a wrist joint, toggling visibility for zero runtime allocations & constant draw calls!
+   * Build ALL real Bank 1 ROM animated finger morph frames (16 or 32 frames: closed fist -> spread open palm)
+   * on a wrist joint, toggling visibility for zero runtime allocations & constant draw calls (1:1 ROM smoothness!).
    */
   const attachAnimatedHand = (
     wrist: THREE.Group,
@@ -1188,11 +1188,12 @@ export function buildFighterRig(
     const bank1Objs = catalog.byBank[1];
     if (morphDef && bank1Objs) {
       const startIdx = side === 'L' ? morphDef.leftStart : morphDef.rightStart;
+      const totalSteps = Math.max(2, Math.min(MAX_HAND_MORPH_STEPS, morphDef.frameCount));
       const maxFrame = morphDef.frameCount - 1;
       const holders: THREE.Group[] = [];
 
-      for (let s = 0; s < HAND_MORPH_STEPS; s++) {
-        const frameOffset = Math.round((s / (HAND_MORPH_STEPS - 1)) * maxFrame);
+      for (let s = 0; s < totalSteps; s++) {
+        const frameOffset = Math.round((s / (totalSteps - 1)) * maxFrame);
         const meta = bank1Objs[startIdx + frameOffset];
         if (!meta) continue;
         const holder = buildMeshHolder(

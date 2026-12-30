@@ -37,6 +37,14 @@ export interface RenderedRomText {
   rgba: Uint8ClampedArray;
 }
 
+export interface RomRankingRowData {
+  rank: number;
+  name: string;
+  timeStr: string;
+  fighter: string;
+  highlight?: boolean;
+}
+
 const CALLOUT_TILEMAP_ADDR: Record<Exclude<Vf1CalloutKind, 'set' | 'set_ready'>, number> = {
   ready: 0x1c10ef,    // H3 @ 0xFF8FBD (col=17, row=14, 28x7 = 224x56px, yellow/green)
   ko: 0x1c0f69,       // H6 @ 0xFF92F2 (col=25, row=21, 16x7 = 128x56px, yellow/red)
@@ -330,6 +338,129 @@ export class Vf1RomFontRenderer {
     const ok4 = this.blitFF54E1Digit(rgba, width, height, 40, 8, 0x1c06e3, csOnes, 0x8c80);
     if (!ok1 || !ok2 || !okQ || !ok3 || !ok4) return null;
     return { width, height, rgba };
+  }
+
+  /** Blit a single Pack 0 16x24 ROM character (6 sequential 8x8 tiles: 2 cols x 3 rows) onto RGBA buffer. */
+  private blitPack0Char(
+    rgba: Uint8ClampedArray,
+    bufW: number,
+    bufH: number,
+    dstX0: number,
+    dstY0: number,
+    asciiCode: number,
+    style: RomFontStyle = 'yellow'
+  ): void {
+    const code = asciiCode - 0x20;
+    if (code <= 0 || code >= 96) return;
+    const baseTile = style === 'silver' ? 0x0100 : 0x0480;
+    const palBank = style === 'silver' ? 0x02 : 0x09;
+    const palBase = palBank * 16;
+    const charBaseTile = baseTile + code * 6;
+    for (let tr = 0; tr < 3; tr++) {
+      for (let tc = 0; tc < 2; tc++) {
+        const tileOff = (charBaseTile + tr * 2 + tc) * 32;
+        const tx0 = dstX0 + tc * 8;
+        const ty0 = dstY0 + tr * 8;
+        for (let y = 0; y < 8; y++) {
+          const py = ty0 + y;
+          if (py < 0 || py >= bufH) continue;
+          const rowByteOff = tileOff + y * 4;
+          const rowPxOff = py * bufW;
+          for (let x = 0; x < 8; x++) {
+            const px = tx0 + x;
+            if (px < 0 || px >= bufW) continue;
+            const byteVal = this.vramTiles[rowByteOff + ((x >> 1) ^ 1)];
+            const nib = (x & 1) === 0 ? (byteVal >> 4) & 0x0f : byteVal & 0x0f;
+            if (nib === 0) continue;
+            const pIdx = palBase + nib;
+            const out = (rowPxOff + px) * 4;
+            rgba[out] = this.palR[pIdx];
+            rgba[out + 1] = this.palG[pIdx];
+            rgba[out + 2] = this.palB[pIdx];
+            rgba[out + 3] = 255;
+          }
+        }
+      }
+    }
+  }
+
+  /** Blit a string of Pack 0 16x24 ROM characters starting at (x0, y0) with 16px advance. */
+  private blitPack0String(
+    rgba: Uint8ClampedArray,
+    bufW: number,
+    bufH: number,
+    x0: number,
+    y0: number,
+    text: string,
+    style: RomFontStyle = 'yellow'
+  ): void {
+    const up = text.toUpperCase();
+    for (let i = 0; i < up.length; i++) {
+      this.blitPack0Char(rgba, bufW, bufH, x0 + i * 16, y0, up.charCodeAt(i), style);
+    }
+  }
+
+  /**
+   * Render the EXACT 1993 Sega Model 1 VF1 Clear Time Ranking screen (496x384 transparent overlay)
+   * directly from V60 `0xFF89D3..0xFF8A75` + `0xFF6ABC..0xFF6D10`:
+   *   - Title banner : 0x1C491B (208x64) @ (col=18, row=1 -> x=144, y=8)
+   *   - Column hdrs  : 0x1C4449 (col=2), 0x1C4421 (col=13), 0x1C4471 (col=24), 0x1C43D9 (col=45) @ row=10 (y=80)
+   *   - 6 rows/page  : row = 13 + i*4 (y = 104, 136, 168, 200, 232, 264) using Pack 0 16x24 ROM bitmap font:
+   *       Rank digits @ x=24/40 + exact V60 FF3287 ordinal glyph (0x3A=ST, 0x3B=ND, 0x3C=RD, 0x3D=TH) @ x=56
+   *       3-letter Name @ x=112, Clear Time MM'SS"CC @ x=184, Character Name @ x=360!
+   */
+  public renderRankingPage(rows: readonly RomRankingRowData[]): RenderedRomText | null {
+    const width = 496;
+    const height = 384;
+    const rgba = new Uint8ClampedArray(width * height * 4);
+    if (this.tilemapRom) {
+      this.blitFF3986(rgba, width, height, 18 * 8, 1 * 8, 0x1c491b);
+      this.blitFF3986(rgba, width, height, 2 * 8, 10 * 8, 0x1c4449);
+      this.blitFF3986(rgba, width, height, 13 * 8, 10 * 8, 0x1c4421);
+      this.blitFF3986(rgba, width, height, 24 * 8, 10 * 8, 0x1c4471);
+      this.blitFF3986(rgba, width, height, 45 * 8, 10 * 8, 0x1c43d9);
+    } else {
+      this.blitPack0String(rgba, width, height, 136, 24, 'BEST CLEAR TIME', 'yellow');
+    }
+
+    const count = Math.min(6, rows.length);
+    for (let i = 0; i < count; i++) {
+      const r = rows[i];
+      const y = (13 + i * 4) * 8; // 104, 136, 168, 200, 232, 264
+      const style: RomFontStyle = r.highlight ? 'silver' : 'yellow';
+      const rankNum = Math.max(1, Math.min(99, Math.floor(r.rank)));
+      if (rankNum >= 10) {
+        this.blitPack0Char(rgba, width, height, 3 * 8, y, 0x30 + Math.floor(rankNum / 10), style);
+      }
+      this.blitPack0Char(rgba, width, height, 5 * 8, y, 0x30 + (rankNum % 10), style);
+      // Exact V60 0xFF6C8B (`add.b #39, R13; cmp #3D; mov #3D`) ordinal glyph in Pack 0 font:
+      // 0x3A=':' (ST), 0x3B=';' (ND), 0x3C='<' (RD), 0x3D='=' (TH)!
+      const ordCode = Math.min(0x3d, 0x39 + rankNum);
+      this.blitPack0Char(rgba, width, height, 7 * 8, y, ordCode, style);
+      this.blitPack0String(rgba, width, height, 14 * 8, y, r.name.slice(0, 3), style);
+      this.blitPack0String(rgba, width, height, 23 * 8, y, r.timeStr.slice(0, 8), style);
+      this.blitPack0String(rgba, width, height, 45 * 8, y, r.fighter.slice(0, 6), style);
+    }
+
+    return { width, height, rgba };
+  }
+
+  public drawRankingPageToCanvas(
+    canvas: HTMLCanvasElement,
+    rows: readonly RomRankingRowData[]
+  ): boolean {
+    const rendered = this.renderRankingPage(rows);
+    if (!rendered) return false;
+    if (canvas.width !== rendered.width || canvas.height !== rendered.height) {
+      canvas.width = rendered.width;
+      canvas.height = rendered.height;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return false;
+    const imgData = ctx.createImageData(rendered.width, rendered.height);
+    imgData.data.set(rendered.rgba);
+    ctx.putImageData(imgData, 0, 0);
+    return true;
   }
 
   public drawRoundTimerToCanvas(canvas: HTMLCanvasElement, sec: number, centis: number): boolean {

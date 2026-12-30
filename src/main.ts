@@ -102,6 +102,7 @@ interface InputHudPos {
 }
 
 interface ArcadeClearRecord {
+  name: string;
   fighter: string;
   timeMs: number;
   stagesCleared: number;
@@ -169,15 +170,26 @@ const CUSTOM_VPAD_COLORS: ReadonlyArray<{ key: CustomVPadColorKey; label: string
   { key: 'indigo', label: 'インディゴ (Indigo)' },
 ];
 
+/** Exact 18 official 1993 SEGA AM2 VF1 ROM default Ranking entries (epr-16080.4+81.5 @ 0xFD24F8, 3 pages x 6 rows!) */
 const DEFAULT_CLEAR_RANKING: ReadonlyArray<ArcadeClearRecord> = [
-  { fighter: 'AKIRA', timeMs: (3 * 60 + 42) * 1000 + 180, stagesCleared: 8 },
-  { fighter: 'SARAH', timeMs: (4 * 60 + 5) * 1000 + 500, stagesCleared: 8 },
-  { fighter: 'JACKY', timeMs: (4 * 60 + 22) * 1000 + 840, stagesCleared: 8 },
-  { fighter: 'PAI', timeMs: (4 * 60 + 48) * 1000 + 100, stagesCleared: 8 },
-  { fighter: 'KAGE', timeMs: (5 * 60 + 11) * 1000 + 330, stagesCleared: 8 },
-  { fighter: 'LAU', timeMs: (5 * 60 + 36) * 1000 + 720, stagesCleared: 8 },
-  { fighter: 'WOLF', timeMs: (6 * 60 + 2) * 1000 + 450, stagesCleared: 8 },
-  { fighter: 'JEFFRY', timeMs: (6 * 60 + 28) * 1000 + 900, stagesCleared: 8 },
+  { name: 'YU.', fighter: 'LAU',    timeMs: (3 * 60 + 0)  * 1000, stagesCleared: 8 },
+  { name: 'ISI', fighter: 'JACKY',  timeMs: (3 * 60 + 15) * 1000, stagesCleared: 8 },
+  { name: 'IKE', fighter: 'KAGE',   timeMs: (3 * 60 + 30) * 1000, stagesCleared: 8 },
+  { name: 'TUK', fighter: 'AKIRA',  timeMs: (3 * 60 + 45) * 1000, stagesCleared: 8 },
+  { name: 'NAK', fighter: 'WOLF',   timeMs: (4 * 60 + 0)  * 1000, stagesCleared: 8 },
+  { name: 'SIN', fighter: 'JEFFRY', timeMs: (4 * 60 + 15) * 1000, stagesCleared: 8 },
+  { name: 'KEN', fighter: 'SARAH',  timeMs: (4 * 60 + 30) * 1000, stagesCleared: 8 },
+  { name: 'MIU', fighter: 'PAI',    timeMs: (4 * 60 + 45) * 1000, stagesCleared: 8 },
+  { name: 'YAM', fighter: 'LAU',    timeMs: (5 * 60 + 0)  * 1000, stagesCleared: 8 },
+  { name: 'OTA', fighter: 'JACKY',  timeMs: (5 * 60 + 15) * 1000, stagesCleared: 8 },
+  { name: 'FYB', fighter: 'KAGE',   timeMs: (5 * 60 + 30) * 1000, stagesCleared: 8 },
+  { name: 'KAK', fighter: 'AKIRA',  timeMs: (5 * 60 + 45) * 1000, stagesCleared: 8 },
+  { name: 'KUN', fighter: 'WOLF',   timeMs: (6 * 60 + 0)  * 1000, stagesCleared: 8 },
+  { name: 'KAT', fighter: 'JEFFRY', timeMs: (6 * 60 + 15) * 1000, stagesCleared: 8 },
+  { name: 'INO', fighter: 'SARAH',  timeMs: (6 * 60 + 30) * 1000, stagesCleared: 8 },
+  { name: 'ASA', fighter: 'PAI',    timeMs: (6 * 60 + 45) * 1000, stagesCleared: 8 },
+  { name: 'AOC', fighter: 'LAU',    timeMs: (7 * 60 + 0)  * 1000, stagesCleared: 8 },
+  { name: 'TOM', fighter: 'JACKY',  timeMs: (7 * 60 + 15) * 1000, stagesCleared: 8 },
 ];
 
 const VF1_ENDING_CREDITS: ReadonlyArray<readonly [string, string]> = [
@@ -411,7 +423,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v165 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v166 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1101,11 +1113,7 @@ class Vf1ViewerApp {
                   <canvas id="title-sega3d-canvas" class="title-sega3d-canvas" width="280" height="104"></canvas>
                 </div>
                 <div id="attract-ranking-overlay" class="attract-ranking-overlay">
-                  <div class="ranking-card">
-                    <div class="ranking-header">BEST CLEAR TIME RANKING</div>
-                    <div class="ranking-sub">VIRTUA FIGHTER — ARCADE MODE</div>
-                    <div id="ranking-rows" class="ranking-rows"></div>
-                  </div>
+                  <canvas id="attract-ranking-canvas" class="rom-font-canvas attract-ranking-canvas" width="496" height="384"></canvas>
                 </div>
                 <div id="attract-profile-box" class="attract-profile-box">
                   <div id="attract-prof-name" class="attract-prof-name">AKIRA YUKI</div>
@@ -2438,22 +2446,9 @@ class Vf1ViewerApp {
           };
         }
 
-        if (af.act === 'ranking') {
-          if (this.bgm.isPlaying()) {
-            this.bgm.stop();
-          }
-          return {
-            p1: this.combat.p1,
-            p2: this.combat.p2,
-            phase: 'fighting',
-            cameraShake: 0,
-            hideP2: true,
-            customCamera: null,
-          };
-        }
-
-        if (af.act === 'demo_bout') {
-          // Authentic 1993 VF1 Arcade Attract Demo Play: SILENT BGM (combat SFX only)!
+        if (af.act === 'ranking' || af.act === 'demo_bout') {
+          // Exact V60 0xFE09BC -> br FE0A44 / 0xFE09FD: Live CPU vs CPU Play Demo runs BOTH behind
+          // the transparent ROM Ranking overlay AND seamlessly into the Play Demo act (SILENT BGM, SFX only)!
           if (this.bgm.isPlaying()) {
             this.bgm.stop();
           }
@@ -2465,7 +2460,9 @@ class Vf1ViewerApp {
           for (const sfx of this.combat.consumeSfx()) {
             this.playCombatSfx(sfx);
           }
-          this.renderArcadeHud(this.combat.getHudSnapshot());
+          if (af.act === 'demo_bout') {
+            this.renderArcadeHud(this.combat.getHudSnapshot());
+          }
           return this.combat.getRenderFrame();
         }
 
@@ -3126,7 +3123,7 @@ class Vf1ViewerApp {
     if (!this.romSet || !this.catalog) return;
     this.isPlayMode = true;
     this.arenaVersus = true;
-    this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo');
+    this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'attract-ranking-bg');
     this.el('viewport-wrap').classList.add('playing');
     this.input.setEnabled(true);
     this.input.setLocal2P(this.cpuDifficulty === 'human');
@@ -3437,7 +3434,7 @@ class Vf1ViewerApp {
     this.el('attract-full-logo').classList.remove('visible');
     this.el('hud-match-end-actions').classList.remove('visible');
     this.matchEndWasVisible = false;
-    this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo');
+    this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'attract-ranking-bg');
     this.el('viewport-wrap').classList.add('playing', 'char-select-mode');
     this.el('char-select-overlay').classList.add('visible');
     this.input.setEnabled(false);
@@ -3614,12 +3611,28 @@ class Vf1ViewerApp {
     try {
       const raw = window.localStorage.getItem(CLEAR_RANKING_STORAGE_KEY);
       if (raw) {
-        const parsed = JSON.parse(raw) as ArcadeClearRecord[];
+        const parsed = JSON.parse(raw) as Partial<ArcadeClearRecord>[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed
+          const valid = parsed
             .filter((r) => typeof r.fighter === 'string' && typeof r.timeMs === 'number' && Number.isFinite(r.timeMs))
+            .map((r, i) => ({
+              name: typeof r.name === 'string' && r.name.trim() ? r.name.trim().toUpperCase().slice(0, 3) : (r.isPlayer ? 'YOU' : DEFAULT_CLEAR_RANKING[i % 18].name),
+              fighter: r.fighter!.toUpperCase(),
+              timeMs: r.timeMs!,
+              stagesCleared: typeof r.stagesCleared === 'number' ? r.stagesCleared : 8,
+              isPlayer: !!r.isPlayer,
+            }));
+          // Backfill up to full 18 official 1993 VF1 entries (3 pages x 6 rows) if older 8-entry save existed
+          const merged: ArcadeClearRecord[] = [...valid];
+          for (const def of DEFAULT_CLEAR_RANKING) {
+            if (merged.length >= 18) break;
+            if (!merged.some((m) => m.name === def.name && m.fighter === def.fighter && m.timeMs === def.timeMs)) {
+              merged.push({ ...def });
+            }
+          }
+          return merged
             .sort((a, b) => (b.stagesCleared - a.stagesCleared) || (a.timeMs - b.timeMs))
-            .slice(0, 8);
+            .slice(0, 18);
         }
       }
     } catch {
@@ -3631,35 +3644,31 @@ class Vf1ViewerApp {
   private recordClearTime(fighter: string, timeMs: number, stagesCleared: number): void {
     const cleanMs = Math.max(1000, Math.round(timeMs));
     const list = this.clearRanking.map((r) => ({ ...r, isPlayer: false }));
-    list.push({ fighter, timeMs: cleanMs, stagesCleared, isPlayer: true });
+    list.push({ name: 'YOU', fighter: fighter.toUpperCase(), timeMs: cleanMs, stagesCleared, isPlayer: true });
     list.sort((a, b) => (b.stagesCleared - a.stagesCleared) || (a.timeMs - b.timeMs));
-    this.clearRanking = list.slice(0, 8);
+    this.clearRanking = list.slice(0, 18);
     try {
       window.localStorage.setItem(CLEAR_RANKING_STORAGE_KEY, JSON.stringify(this.clearRanking));
     } catch {
       // ignore
     }
-    this.renderRankingTable();
+    this.renderRankingTable(0);
   }
 
-  private renderRankingTable(): void {
-    const box = document.getElementById('ranking-rows');
-    if (!box) return;
-    const rows = this.clearRanking.length > 0 ? this.clearRanking : DEFAULT_CLEAR_RANKING;
-    const ordinals = ['1ST', '2ND', '3RD', '4TH', '5TH', '6TH', '7TH', '8TH'];
-    box.innerHTML = rows
-      .slice(0, 8)
-      .map((r, i) => {
-        const stageTag = r.stagesCleared >= 9 ? 'ALL+D' : 'ALL';
-        const cls = `ranking-row${i === 0 ? ' top1' : ''}${r.isPlayer ? ' is-player' : ''}`;
-        return `<div class="${cls}">
-          <span class="rk-pos">${ordinals[i] ?? `${i + 1}TH`}</span>
-          <span class="rk-fighter">${r.fighter}</span>
-          <span class="rk-stage">${stageTag}</span>
-          <span class="rk-time">${formatClearTime(r.timeMs)}</span>
-        </div>`;
-      })
-      .join('');
+  private renderRankingTable(pageIdx = 0): void {
+    const canvas = document.getElementById('attract-ranking-canvas') as HTMLCanvasElement | null;
+    if (!canvas || !this.romFont) return;
+    const all = this.clearRanking.length >= 18 ? this.clearRanking : DEFAULT_CLEAR_RANKING;
+    const p = Math.max(0, Math.min(2, pageIdx));
+    const startIdx = p * 6;
+    const pageRows = all.slice(startIdx, startIdx + 6).map((r, i) => ({
+      rank: startIdx + i + 1,
+      name: r.name || 'YOU',
+      timeStr: formatClearTime(r.timeMs),
+      fighter: r.fighter,
+      highlight: !!r.isPlayer,
+    }));
+    this.romFont.drawRankingPageToCanvas(canvas, pageRows);
   }
 
   private startArcadeEnding(): void {
@@ -3837,7 +3846,7 @@ class Vf1ViewerApp {
     this.viewer.setCharSelectView(false);
     this.combat.p1.directRomMotion = undefined;
     this.combat.p2.directRomMotion = undefined;
-    this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'char-select-mode', 'ending-mode');
+    this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'attract-ranking-bg', 'char-select-mode', 'ending-mode');
     this.el('attract-overlay').classList.remove('visible');
     this.el('attract-full-logo').classList.remove('visible');
     this.el('attract-ranking-overlay').classList.remove('visible');
@@ -3900,6 +3909,7 @@ class Vf1ViewerApp {
     showFullTitleLogo: boolean;
     showOpeningSegaLogo: boolean;
     showRankingScreen: boolean;
+    rankingPageIdx: number;
     showAm2Logo: boolean;
     profileName: string;
     profileStyle: string;
@@ -3911,6 +3921,7 @@ class Vf1ViewerApp {
       ui.showFullTitleLogo ? 1 : 0,
       ui.showOpeningSegaLogo ? 1 : 0,
       ui.showRankingScreen ? 1 : 0,
+      ui.rankingPageIdx,
       ui.showAm2Logo ? 1 : 0,
       ui.profileName,
       ui.showDemoBadge ? 1 : 0,
@@ -3920,8 +3931,9 @@ class Vf1ViewerApp {
     this.el('attract-title-box').classList.toggle('visible', ui.showTitle && !ui.showFullTitleLogo);
     this.el('attract-full-logo').classList.toggle('visible', ui.showFullTitleLogo);
     this.el('attract-ranking-overlay').classList.toggle('visible', ui.showRankingScreen);
+    this.el('viewport-wrap').classList.toggle('attract-ranking-bg', ui.showRankingScreen);
     if (ui.showRankingScreen) {
-      this.renderRankingTable();
+      this.renderRankingTable(ui.rankingPageIdx);
     }
     this.el('attract-sega-logo').classList.toggle(
       'visible',
@@ -3949,7 +3961,7 @@ class Vf1ViewerApp {
       this.arcadeModeActive = false;
       this.endingActive = false;
       this.viewer.setCharSelectView(false);
-      this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'char-select-mode', 'ending-mode');
+      this.el('viewport-wrap').classList.remove('attract-mode', 'attract-solo', 'attract-ranking-bg', 'char-select-mode', 'ending-mode');
       this.el('attract-overlay').classList.remove('visible');
       this.el('attract-full-logo').classList.remove('visible');
       this.el('attract-ranking-overlay').classList.remove('visible');
