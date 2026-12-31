@@ -51,23 +51,25 @@ export function createModel1ShaderMaterial(): THREE.ShaderMaterial {
         float ndotl = max(dot(n, l), 0.0);
         vec3 backLight = normalize(vec3(-l.x, 0.28, -l.z));
 
-        // Model 1 Metallic Chrome path (hardware bit 18 / attr 0x105 — Dural!)
+        // Authentic 1993 Sega Model 1 Metallic Chrome (hardware bit 18 / attr 0x105 — Dural!):
+        // Real Model 1 Dural polygons use base color #ffffff with deep, high-contrast dark-gunmetal
+        // shadows and crisp bright specular highlights (avoid washed-out pale white/grey!).
         if (flags.y > 0.5) {
           vec3 ref = reflect(-v, n);
           float h = clamp(ref.y, -1.0, 1.0);
-          vec3 skyCol = vec3(0.76, 0.86, 0.98);
-          vec3 horizonCol = vec3(0.24, 0.29, 0.38);
-          vec3 groundCol = vec3(0.56, 0.52, 0.48);
+          vec3 skyCol = vec3(0.46, 0.56, 0.70);
+          vec3 horizonCol = vec3(0.08, 0.11, 0.17);
+          vec3 groundCol = vec3(0.24, 0.27, 0.34);
           vec3 envCol = h >= 0.0
-            ? mix(horizonCol, skyCol, pow(h, 0.55))
-            : mix(horizonCol, groundCol, pow(-h, 0.65));
+            ? mix(horizonCol, skyCol, pow(h, 0.75))
+            : mix(horizonCol, groundCol, pow(-h, 0.85));
 
-          float keyDiff = 0.30 + ndotl * 0.42 + max(dot(n, backLight), 0.0) * 0.20;
+          float keyDiff = 0.09 + ndotl * 0.44 + max(dot(n, backLight), 0.0) * 0.10;
           vec3 halfVec = normalize(l + v);
-          float spec = pow(max(dot(n, halfVec), 0.0), 28.0) * 0.52;
-          float fresnel = pow(1.0 - max(dot(n, v), 0.0), 2.5) * 0.22;
+          float spec = pow(max(dot(n, halfVec), 0.0), 32.0) * 0.68;
+          float rim = pow(1.0 - max(dot(n, v), 0.0), 3.2) * 0.14;
 
-          vec3 chromeRgb = clamp(baseCol * (envCol * 0.72 + vec3(keyDiff * 0.38)) + vec3(spec + fresnel), 0.0, 0.98);
+          vec3 chromeRgb = clamp(baseCol * (envCol * 0.66 + vec3(keyDiff * 0.42)) + vec3(spec + rim), 0.0, 0.96);
           if (uMode == 0) {
             chromeRgb = floor(chromeRgb * 31.0 + 0.5) / 31.0;
           }

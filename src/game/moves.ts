@@ -28,6 +28,7 @@ export type MoveId =
   | 'bk'
   | 'ck'
   | 'dfK'
+  | 'jackknife'
   | 'mirage2'
   | 'mirage3'
   | 'dashK'
@@ -263,7 +264,7 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
   },
   mirage2: {
     id: 'mirage2',
-    label: 'ミラージュキック 2段目 (↘+K, K)',
+    label: 'ミラージュキック 2段目 (↘長押し+K, K)',
     startup: 8,
     active: 5,
     recovery: 37,
@@ -281,6 +282,26 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     lungeSpeed: 1.4,
     chainWindowStart: 4,
     nextChainK: 'mirage3',
+  },
+  jackknife: {
+    id: 'jackknife',
+    label: 'ジャックナイフキック Jackknife Kick (↘+K)',
+    startup: 10,
+    active: 6,
+    recovery: 34,
+    damage: 30,
+    hitLevel: 'mid',
+    knockback: 3.1,
+    blockPush: 2.0,
+    launchY: 2.8,
+    hitstun: 26,
+    blockstun: 14,
+    hitstop: 7,
+    activeLimb: 'ankleL',
+    reachOffset: 0.17,
+    hitRadius: 0.19,
+    lungeSpeed: 2.0,
+    sfxHeavy: true,
   },
   mirage3: {
     id: 'mirage3',
@@ -1062,7 +1083,7 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     bp: 'スピンバックナックル Backfist (←+P)',
     bk: 'スピンハイキック Spin High Kick (←+K)',
     dfP: 'アッパーカット Uppercut (↘+P)',
-    dfK: 'ミラージュキック始動 Mirage Kick (↘+K, K, K)',
+    dfK: 'サイドキック / ミラージュキック始動 (↘長押し+K, K, K)',
     dashP: 'ライジングエルボー Rising Elbow (→+P / →→+P)',
     dashK: 'ダッシュニー Lunging Knee (→→+K)',
     sigPK: 'ステップジャンプキック Step Jump Kick (P+K)',
@@ -1334,7 +1355,7 @@ const FIGHTER_COMBO_SUMMARY: Record<string, string> = {
   pai: 'P-P-P-K · P-P-P-↓+K · P-P-K · P-K',
   lau: 'P-P-P-K · P-P-P-↓+K · P-P-K · P-K',
   jacky: 'P-P-P · P-P-K · P-P-←+P-K · P-K · K-K',
-  sarah: '↘+K-K-K (ミラージュキック) · P-P-P-K · P-P-P-←+K (コンボサマー) · P-P-P-↓+K · P-P-K · P-K · K-P · →+P-K',
+  sarah: '↘長押し+K-K-K (ミラージュキック) · P-P-P-K · P-P-P-←+K (コンボサマー) · P-P-P-↓+K · P-P-K · P-K · K-P · →+P-K',
   kage: 'P-P-P-K · P-P-K · P-K',
   wolf: 'P-P-P (3連打) · P-K',
   jeffry: 'P-P-P (3連打) · P-K',
@@ -1388,9 +1409,12 @@ export function getFighterCommandList(fighterId: string): Array<[string, string]
   const rows: Array<[string, string]> = [
     ['Move / Jump', 'A D W S (or ← → ↑ ↓) · Double-tap Dash'],
     ['ROM Combos', combos],
-    ...(key === 'sarah' ? [['→ + P', 'ライジングエルボー Rising Elbow (中・K派生でダブルジョイントバット)'] as [string, string]] : []),
+    ...(key === 'sarah' ? [
+      ['→ + P', 'ライジングエルボー Rising Elbow (中・K派生でダブルジョイントバット)'] as [string, string],
+      ['↘ + K (同時)', 'ジャックナイフキック Jackknife Kick (中・V60 Cmd[37] B2#625)'] as [string, string],
+    ] : []),
     ['↘ + P', fl.dfP],
-    ['↘ + K', fl.dfK],
+    [key === 'sarah' ? '↘(長押し)+K,K,K' : '↘ + K', fl.dfK],
     ['← + P', fl.bp],
     ...(key !== 'wolf' && key !== 'jeffry' ? [['← + K', fl.bk] as [string, string]] : []),
     ['→→ + P', fl.dashP],
@@ -1490,7 +1514,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     fk: [24, 7, 10, 0],
     lowDown: [25, 9, 13, 0],
     pounce: [41, 19, 21, 0],   // B2#246 V60 ROM (dur30=41, hit=19..21)
-    somersault: [30, 4, 12, 0],
+    somersault: [30, 10, 11, 0], // B2#528 V60 0x250[R17] v770 Pai unique Backflip Somersault!
   },
   lau: {
     p1: [16, 4, 6, 6],
@@ -1546,6 +1570,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     bk: [28, 6, 9, 0],       // B2#39 k=24 スピンハイキック (yaw=172->0°, AR y=1.28m, HIGH, dmg=36)
     dfP: [24, 6, 10, 0],     // B2#317 Cmd[0] アッパーカット (hit30=6..8, MID, dmg=20)
     dfK: [27, 7, 8, 9],      // B2#371 0x1A0[R17] ミラージュキック1段目 (hit30=7..8, chain@f9 -> mirage2!)
+    jackknife: [25, 6, 8, 0],// B2#625 Cmd[37] ジャックナイフキック (hit30=6..8, MID, dmg=30!)
     mirage2: [25, 5, 6, 6],  // B2#392 v634 ミラージュキック2段目 (hit30=5..6, chain@f6 -> mirage3!)
     mirage3: [29, 9, 10, 0], // B2#427 v669 ミラージュキック3段目 (hit30=9..10, high, dmg=30!)
     lowKG: [30, 9, 12, 0],   // B2#272 Cmd[18] レッグスライサー (hit30=9..10, LOW, dmg=26)
@@ -1642,7 +1667,7 @@ export function getFighterMoveTiming(fighterId: string, moveId: MoveId): Fighter
   const base = fighterId.replace(/-2p$/, '');
   const key = base.startsWith('akira') ? 'akira' : base;
   const romData = getV60RomMoveData(key, moveId);
-  const combo = V60_COMBO_TIMINGS_30[key]?.[moveId];
+  const combo = (V60_COMBO_TIMINGS_30[key] ?? V60_COMBO_TIMINGS_30.akira)?.[moveId];
   // Single source of truth: ALWAYS derive dur30 & hitA30..hitB30 directly from V60_ROM_MOVE_DATA
   // so active windows NEVER drift out of sync with the actual ROM animation clip!
   // V60 0xFEE071 b[10]=hitA30..b[11]=hitB30 are 1-based V60 frames AND TGP #24000000 sweeps

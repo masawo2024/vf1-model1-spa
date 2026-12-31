@@ -83,7 +83,7 @@ export const V60_ROM_MOVE_DATA: Record<string, Partial<Record<MoveId, V60RomMove
     dashK: { vid: 765, bank: 2, id: 523, dur30: 35, hitA30: 12, hitB30: 14, hitLevel: 'high', romDamage: 40, endsGrounded: false, romReachM: 1.10, limb: 10, kbIdx: 0, kdE: true, reactIdx: 10 },
     sigPK: { vid: 9, bank: 1, id: 8, dur30: 33, hitA30: 9, hitB30: 11, hitLevel: 'high', romDamage: 40, endsGrounded: false, romReachM: 1.10, limb: 10, kbIdx: 0, kdE: true, reactIdx: 10 },
     sigKG: { vid: 194, bank: 1, id: 193, dur30: 30, hitA30: 8, hitB30: 9, hitLevel: 'mid', romDamage: 40, endsGrounded: false, romReachM: 1.50, limb: 10, kbIdx: 0, kdE: true, reactIdx: 0 },
-    somersault: { vid: 780, bank: 2, id: 538, dur30: 30, hitA30: 5, hitB30: 7, hitLevel: 'mid', romDamage: 50, endsGrounded: false, romReachM: 1.10, limb: 9, kbIdx: 0, kdE: false, reactIdx: 21 },
+    somersault: { vid: 770, bank: 2, id: 528, dur30: 30, hitA30: 10, hitB30: 11, hitLevel: 'mid', romDamage: 40, endsGrounded: false, romReachM: 1.10, limb: 9, kbIdx: 0, kdE: false, reactIdx: 0 },
     pppk: { vid: 767, bank: 2, id: 525, dur30: 37, hitA30: 9, hitB30: 12, hitLevel: 'high', romDamage: 50, endsGrounded: false, romReachM: 0.90, limb: 10, kbIdx: 0, kdE: true, reactIdx: 10 },
     pppkLow: { vid: 373, bank: 2, id: 131, dur30: 38, hitA30: 8, hitB30: 11, hitLevel: 'low', romDamage: 40, endsGrounded: false, romReachM: 0.90, limb: 10, kbIdx: 0, kdE: true, reactIdx: 0 },
     kk: { vid: 618, bank: 2, id: 376, dur30: 27, hitA30: 7, hitB30: 8, hitLevel: 'mid', romDamage: 20, endsGrounded: false, romReachM: 0.90, limb: 9, kbIdx: 0, kdE: false, reactIdx: 5 },
@@ -226,6 +226,7 @@ export const V60_ROM_MOVE_DATA: Record<string, Partial<Record<MoveId, V60RomMove
     bk: { vid: 281, bank: 2, id: 39, dur30: 28, hitA30: 6, hitB30: 7, hitLevel: 'high', romDamage: 36, endsGrounded: false, romReachM: 1.20, limb: 9, kbIdx: 0, kdE: false, reactIdx: 3 },
     dfP: { vid: 559, bank: 2, id: 317, dur30: 24, hitA30: 6, hitB30: 8, hitLevel: 'mid', romDamage: 20, endsGrounded: false, romReachM: 1.00, limb: 5, kbIdx: 1, kdE: false, reactIdx: 7 },
     dfK: { vid: 613, bank: 2, id: 371, dur30: 27, hitA30: 7, hitB30: 8, hitLevel: 'mid', romDamage: 10, endsGrounded: false, romReachM: 0.60, limb: 9, kbIdx: 0, kdE: false, reactIdx: 5 },
+    jackknife: { vid: 867, bank: 2, id: 625, dur30: 25, hitA30: 6, hitB30: 8, hitLevel: 'mid', romDamage: 30, endsGrounded: false, romReachM: 1.10, limb: 10, kbIdx: 0, kdE: false, reactIdx: 6 },
     mirage2: { vid: 634, bank: 2, id: 392, dur30: 25, hitA30: 5, hitB30: 6, hitLevel: 'high', romDamage: 20, endsGrounded: false, romReachM: 0.90, limb: 9, kbIdx: 0, kdE: false, reactIdx: 3 },
     mirage3: { vid: 669, bank: 2, id: 427, dur30: 29, hitA30: 9, hitB30: 10, hitLevel: 'high', romDamage: 30, endsGrounded: false, romReachM: 0.90, limb: 9, kbIdx: 0, kdE: false, reactIdx: 3 },
     lowKG: { vid: 514, bank: 2, id: 272, dur30: 30, hitA30: 9, hitB30: 10, hitLevel: 'low', romDamage: 26, endsGrounded: false, romReachM: 1.10, limb: 9, kbIdx: 0, kdE: false, reactIdx: 1 },
@@ -310,5 +311,6 @@ export const V60_ROM_MOVE_DATA: Record<string, Partial<Record<MoveId, V60RomMove
 export function getV60RomMoveData(fighterId: string, moveId: MoveId): V60RomMoveEntry | undefined {
   const base = fighterId.replace(/-2p$/, '');
   const key = base.startsWith('akira') ? 'akira' : base;
-  return V60_ROM_MOVE_DATA[key]?.[moveId];
+  const tbl = V60_ROM_MOVE_DATA[key] ?? V60_ROM_MOVE_DATA.akira;
+  return tbl?.[moveId];
 }

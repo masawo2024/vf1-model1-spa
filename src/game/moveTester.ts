@@ -283,12 +283,24 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
         ],
       },
       {
+        id: 'jackknife',
+        name: 'ジャックナイフキック Jackknife Kick (↘+K)',
+        command: '↘+K (同時押し)',
+        expectedSeq: ['jackknife'],
+        setup: 'mid',
+        buildSteps: () => [
+          { frames: 2, dir: 'DF', k: true, kTap: true },
+          { frames: 42, dir: 'N' },
+        ],
+      },
+      {
         id: 'mirage',
-        name: 'ミラージュキック (↘+K, K, K)',
-        command: '↘+K → K → K',
+        name: 'ミラージュキック (↘長押し+K, K, K)',
+        command: '↘(長押し)+K → K → K',
         expectedSeq: ['dfK', 'mirage2', 'mirage3'],
         setup: 'close',
         buildSteps: () => [
+          { frames: 8, dir: 'DF' },
           { frames: 1, dir: 'DF', k: true, kTap: true },
           { frames: Math.max(6, t('dfK') - 3), dir: 'N' },
           { frames: 1, dir: 'N', k: true, kTap: true },
@@ -530,13 +542,20 @@ export function getFighterMoveTestCases(fighterId: string): MoveTestCase[] {
       {
         id: 'dfK',
         name: lbl('dfK'),
-        command: '↘ + K',
+        command: key === 'sarah' ? '↘(長押し) + K' : '↘ + K',
         expectedSeq: ['dfK'],
         setup: 'mid',
-        buildSteps: () => [
-          { frames: 2, dir: 'DF', k: true, kTap: true },
-          { frames: 42, dir: 'N' },
-        ],
+        buildSteps: () =>
+          key === 'sarah'
+            ? [
+                { frames: 8, dir: 'DF' },
+                { frames: 2, dir: 'DF', k: true, kTap: true },
+                { frames: 42, dir: 'N' },
+              ]
+            : [
+                { frames: 2, dir: 'DF', k: true, kTap: true },
+                { frames: 42, dir: 'N' },
+              ],
       },
       {
         id: 'bp',

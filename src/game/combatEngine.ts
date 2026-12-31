@@ -2811,7 +2811,15 @@ export class Vf1CombatEngine {
           effInp.back && getV60JumpKickSpec(f.fighterId).hasShortBack ? 'shortBack' : 'short';
         this.startAttack(f, 'jk');
       }
-      else if (effInp.down && effInp.forward) this.startAttack(f, 'dfK');
+      else if (effInp.down && effInp.forward) {
+        // Exact V60 0xFE8F6A..0xFE8FBE (Cmd[37] #25): Sarah simultaneous/tap ↘+K (<= 6f @ 60Hz) fires Jackknife Kick (B2#625)!
+        // Held ↘ (> 6f @ 60Hz / crouching) + K fires V60 0x1A0[R17] Side Kick / Mirage Kick (B2#371 -> B2#392 -> B2#427)!
+        if (fKey0 === 'sarah' && this.crouchHoldFrames[sIdx] <= 6) {
+          this.startAttack(f, 'jackknife');
+        } else {
+          this.startAttack(f, 'dfK');
+        }
+      }
       else if (effInp.down) this.startAttack(f, 'ck');
       else if (effInp.forward) this.startAttack(f, 'fk');
       else if (effInp.back && fKey0 !== 'wolf' && fKey0 !== 'jeffry') this.startAttack(f, 'bk');
@@ -3537,7 +3545,9 @@ export class Vf1CombatEngine {
   private getPounceTbl(fighterId: string) {
     const base = fighterId.replace(/-2p$/, '');
     const key = base.startsWith('akira') ? 'akira' : base;
-    return Vf1CombatEngine.V60_POUNCE_208_278[key];
+    // Prototype / unused ROM fighters (siba-unused, beta-b1-278, beta-b1-294) fall back to Akira's complete V60 pounce table
+    // matching combatPose.ts V60_FIGHTER_MOTIONS.akira so high/short pounce physics & clip length never desync or stall!
+    return Vf1CombatEngine.V60_POUNCE_208_278[key] ?? Vf1CombatEngine.V60_POUNCE_208_278.akira;
   }
 
   private getPounceEndFrame60(f: FighterState, fallbackTotal60: number): number {
@@ -3589,6 +3599,7 @@ export class Vf1CombatEngine {
       f.pounceStepZ = dz / flightFrames60;
     } else {
       // Grounded short-hop pounce (V60 208[R17] -> FEE054): drive vertical arc from ROM Bank 2 rY curve.
+      f.pounceIsHigh = false;
       // CRITICAL: Arrive ON the exact ROM Bank 2 ground-impact frame `timing.startup60` (hitA30*2),
       // NOT the limb index stored in shortHit30 (which made Sarah/Jacky/Wolf arrive AFTER activeEnd expired!).
       const hitFrame60 = Math.max(12, timing.startup60);

@@ -685,6 +685,15 @@ export class Model1Viewer {
     this.gridHelper.position.y = stageRingIds ? -0.508 : -0.004;
     this.gridHelper.visible = this.options.showGrid && stageThemeId === 'none';
 
+    // Reset play camera tracking whenever a fresh arena/match loads so stale yaw from a previous
+    // match/demo/replay can NEVER flip Round 1 to the -Z back side!
+    this.camTrackInitialized = false;
+    this.wasIntroCam = false;
+    this.wasReplay = false;
+    this.wasVictoryCam = false;
+    this.camCurrentYaw = 0;
+    this.camYawLockSec = 0;
+
     // Build 1P Fighter Rig
     const usePlanarShadows = this.options.showShadow && !this.isLowGpuPreset();
     this.p1Rig = buildFighterRig(
@@ -1339,7 +1348,7 @@ export class Model1Viewer {
     const rawCoords = [p1x, p1z, p2x, p2z];
     const snapTracker =
       !this.camTrackInitialized ||
-      (phase === 'intro' && introProgress < 0.05) ||
+      (phase === 'intro' && !this.wasIntroCam) ||
       (phase === 'replay' && !this.wasReplay) ||
       (phase !== 'replay' && this.wasReplay);
     if (snapTracker) {
@@ -1408,7 +1417,9 @@ export class Model1Viewer {
       p1.state === 'juggle' ||
       p2.state === 'juggle';
     let targetYaw = this.camCurrentYaw;
-    if (snapTracker) {
+    if (snapTracker || phase === 'intro') {
+      // Always anchor Round Intro & fresh match snap on the +Z front broadcast side (P1 Left, P2 Right)
+      // so a slow stage-load frame hitch (>50ms) or stale prior match yaw can NEVER flip P1/P2 left-right!
       let perpX0 = 0;
       let perpZ0 = 1;
       if (dist > 0.12) {

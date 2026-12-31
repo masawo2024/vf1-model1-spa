@@ -169,6 +169,8 @@ export interface FighterV60MotionTable {
   dfP: MotionRef;
   /** Authentic 1993 VF1 ↘+K (Down-Forward + K: Pai 旋裁腿, Lau 地掃腿, Kage 影すくい, Sarah ミラージュキック1段目, etc.) */
   dfK: MotionRef;
+  /** Exact V60 ROM Sarah Cmd[37] (0xFE8F6A..0xFE8FBE, simultaneous ↘+K) Jackknife Kick (B2#625, v867)! */
+  jackknife?: MotionRef;
   /** Exact V60 ROM Sarah Mirage Kick 2nd & 3rd hits (0x1A0[R17] B2#371 -> B2#392 -> B2#427)! */
   mirage2?: MotionRef;
   mirage3?: MotionRef;
@@ -307,7 +309,7 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     dashK: { bank: 2, id: 523 },     // Cmd[2]  (35f) 旋風脚 Senpukyaku High Spin Kick (→→+K)!
     sigPK: { bank: 1, id: 8 },       // k=134   (33f) 燕青連脚 Ensei Spin Kick (P+K)!
     sigKG: { bank: 1, id: 193 },     // k=94    (30f) 燕青脚 Ensei Rising Kick (K+G)!
-    somersault: { bank: 2, id: 538 }, // ↖+K   (30f) バック宙蹴り True Backflip Somersault (footY=2.44m)!
+    somersault: { bank: 2, id: 528 }, // Exact V60 0x250[R17] k=148 v770 (30f, Y=0.79..1.16, Z=-0.75..0, hit=10..11, dmg=40) Pai unique Backflip Somersault!
     pppk: { bank: 2, id: 525 },      // V60 chain @0xFC5428 slot[0xB] (37f) Pai P-P-P-K High 360° Spin Kick Finisher!
     pppkLow: { bank: 2, id: 131 },   // V60 chain @0xFC5428 slot[0xE] (38f, v373) Exact ROM Pai P-P-P-↓+K Low Sweep Finisher!
     kk: { bank: 2, id: 376 },        // k=104   (27f) Pai Mid Kick (replaces air-landing k=44 B2#449)!
@@ -559,9 +561,10 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     bp: { bank: 2, id: 226 },        // (24f)   スピンバックナックル Spin Backfist (yaw=0->-133->0°)!
     bk: { bank: 2, id: 39 },         // k=24    (28f) スピンハイキック Spin High Kick (yaw=172->0°, AR y=1.28m, HIGH, dmg=36)!
     dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) アッパーカット Uppercut (↘+P, MID, dmg=20)!
-    dfK: { bank: 2, id: 371 },       // 0x1A0[R17] v613 (27f, dZ=+0.85m, MID, dmg=10) ミラージュキック1段目 (↘+K)!
-    mirage2: { bank: 2, id: 392 },   // V60 chain v613->v634 (25f, HIGH, dmg=20) ミラージュキック2段目 (↘+K, K)!
-    mirage3: { bank: 2, id: 427 },   // V60 chain v634->v669 (29f, HIGH, dmg=30) ミラージュキック3段目 (↘+K, K, K)!
+    dfK: { bank: 2, id: 371 },       // 0x1A0[R17] v613 (27f, dZ=+0.85m, MID, dmg=10) サイドキック / ミラージュキック1段目 (↘長押し+K)!
+    jackknife: { bank: 2, id: 625 }, // Cmd[37] @0xFE8FB7 v867 (25f, hit=6..8, MID, dmg=30, yaw=-76..0°) ジャックナイフキック Jackknife Kick (↘+K同時押し)!
+    mirage2: { bank: 2, id: 392 },   // V60 chain v613->v634 (25f, HIGH, dmg=20) ミラージュキック2段目 (↘長押し+K, K)!
+    mirage3: { bank: 2, id: 427 },   // V60 chain v634->v669 (29f, HIGH, dmg=30) ミラージュキック3段目 (↘長押し+K, K, K)!
     lowKG: { bank: 2, id: 272 },     // Cmd[18] (30f) レッグスライサー Leg Slicer (↓+K+G, pelY=0.73..0.77, AR y=0.79m, LOW, dmg=26)!
     dashP: { bank: 1, id: 56 },      // 234[R17] vid=57 (20f, limb=3, MID, dmg=12) ライジングエルボー Rising Elbow (was mistakenly B2#309 straight punch!)
     dashK: { bank: 2, id: 463 },     // Cmd[31] (34f) ダッシュニー / フライングキック Flying Kick (→→+K, dZ:+1.96m, MID, dmg=30)!
@@ -695,7 +698,10 @@ function getMotion(catalog: RomMotionCatalog, ref: MotionRef): DecodedRomMotion 
 export function normalizeFighterBaseId(fighterId?: string): string {
   if (!fighterId) return 'akira';
   const stripped = fighterId.replace(/-2p$/, '');
-  return stripped.startsWith('akira') ? 'akira' : stripped;
+  if (stripped.startsWith('akira')) return 'akira';
+  // Prototype / unused ROM fighters (siba-unused, beta-b1-278, beta-b1-294) share Akira's complete V60 move/pounce tables
+  // so pounce physics, timing, and motion clips stay 100% synchronized with zero mid-motion freezes!
+  return stripped in V60_FIGHTER_MOTIONS ? stripped : 'akira';
 }
 
 export function getFighterMotionTable(fighterId?: string): FighterV60MotionTable {
@@ -743,6 +749,7 @@ export function resolveAttackRomClip(
   if (moveId === 'bk') return getMotion(catalog, tbl.bk);
   if (moveId === 'dfP') return getMotion(catalog, tbl.dfP);
   if (moveId === 'dfK') return getMotion(catalog, tbl.dfK);
+  if (moveId === 'jackknife') return getMotion(catalog, tbl.jackknife ?? tbl.dfK);
   if (moveId === 'mirage2') return getMotion(catalog, tbl.mirage2 ?? tbl.k);
   if (moveId === 'mirage3') return getMotion(catalog, tbl.mirage3 ?? tbl.k);
   if (moveId === 'dashP') return getMotion(catalog, tbl.dashP);
@@ -993,6 +1000,7 @@ export function selectRomClip(
           if (baseId === 'sarah') clip = catalog.bank2.get(612);
           else if (baseId === 'jacky') clip = catalog.bank2.get(614);
           else if (baseId === 'kage') clip = catalog.bank2.get(617);
+          else if (baseId === 'pai' || baseId === 'lau') clip = catalog.bank2.get(528);
           else clip = b1.get(51);
         } else if (f.jumpAttackKind === 'highFwd') {
           if (baseId === 'akira' || baseId === 'lau' || baseId === 'jacky' || baseId === 'kage') clip = catalog.bank2.get(599);
