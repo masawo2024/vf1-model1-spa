@@ -509,6 +509,7 @@ export class Model1Viewer {
     mat.uniforms.uAmbient.value = palette.ambient;
     mat.uniforms.uDiffuse.value = palette.diffuse;
     mat.uniforms.uSpecularBoost.value = palette.specularBoost;
+    mat.uniforms.uChromeBright.value = palette.id === 'dural-2p-chrome' ? 1.0 : 0.0;
   }
 
   public setPoses(p1: FighterPoseMode, p2: FighterPoseMode): void {

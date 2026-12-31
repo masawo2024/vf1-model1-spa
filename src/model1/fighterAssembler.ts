@@ -676,6 +676,16 @@ export const VF1_FIGHTER_BLOCKS: FighterBlockDef[] = [
     stanceHandOpen: [0.35, 0.35],
   },
   {
+    id: 'dural-2p',
+    name: 'Dural 2P (デュラル 2P)',
+    bankIndex: 0,
+    baseObjectIndex: 222,
+    defaultPaletteId: 'dural-2p-chrome',
+    description: 'Bank 0 #222–#237 — 2P ライトクローム金属シェーディング（同キャラ対戦用）',
+    handMorphBank1: { rightStart: 598, leftStart: 614, frameCount: 16, forceChrome: true },
+    stanceHandOpen: [0.85, 0.85],
+  },
+  {
     id: 'siba-unused',
     name: '[未実装] Siba (シバ・アラビア拳法)',
     bankIndex: 0,
@@ -843,6 +853,7 @@ const V60_CHAR_SLOT_BY_ID: Record<string, number> = {
   'jacky-2p': 13,
   'kage-2p': 14,
   'wolf-2p': 16,
+  'dural-2p': 5,
   'sarah-2p': 17,
   'pai-2p': 18,
   'jeffry-2p': 19,
@@ -2309,6 +2320,7 @@ export function applyFighterPose(
       sarah: [1, 212],
       jacky: [1, 212],
       dural: [1, 18],
+      'dural-2p': [1, 18],
     };
     let clip: DecodedRomMotion | undefined;
     if (pose === 'stance') {

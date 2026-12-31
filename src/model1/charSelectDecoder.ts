@@ -20,7 +20,7 @@ import type { Model1RomSet } from './romLoader';
 export const CHAR_SELECT_WIDTH = 496;
 export const CHAR_SELECT_HEIGHT = 384;
 
-/** Exact 1993 VF1 Character Select 8-fighter order (0xFD2A73[0..7] bottom row left-to-right). */
+/** Exact 1993 VF1 Character Select 8-fighter order (0xFD2A73[0..7] bottom row left-to-right) + slot 8 secret '?' DURAL above Jacky. */
 export const VF1_CHAR_SELECT_IDS = [
   'akira',
   'pai',
@@ -30,9 +30,20 @@ export const VF1_CHAR_SELECT_IDS = [
   'kage',
   'sarah',
   'jacky',
+  'dural',
 ] as const;
 
 export type Vf1SelectableFighterId = (typeof VF1_CHAR_SELECT_IDS)[number];
+
+/** Secret '?' Dural portrait box positioned cleanly in the empty margin directly above Jacky (col 52..58, row 29..36). */
+export const DURAL_PORTRAIT_RECT = {
+  col: 52,
+  row: 29,
+  x: 416,
+  y: 232,
+  w: 56,
+  h: 60,
+} as const;
 
 /** Exact V60 0xFD2A73[0..7] Portrait Tilemap Pointers (7x8 tiles = 56x64px at row=37, col=3+i*7) */
 const V60_PORTRAIT_MAPS = [
@@ -70,6 +81,7 @@ export const V60_CHAR_SELECT_HEAD_POSE: ReadonlyArray<{
   { x:  0.00, y: -0.10, z: 0.92, yawOffset:  0.20 }, // 5: Kage
   { x:  0.00, y: -0.10, z: 0.86, yawOffset:  0.20 }, // 6: Sarah
   { x:  0.00, y: -0.10, z: 0.82, yawOffset:  0.22 }, // 7: Jacky
+  { x:  0.00, y: -0.10, z: 0.86, yawOffset:  0.20 }, // 8: Dural ('?' slot above Jacky)
 ];
 
 /** Exact 1P 3D portrait cutout window in 496x384 ROM coordinates: col 3..26, row 6..29 */
@@ -80,11 +92,20 @@ export const V60_1P_WINDOW_RECT = {
   h: 200,
 } as const;
 
-/** Exact 8 bottom portrait hit rectangles in 496x384 ROM coordinates: row=37..44, col=3+i*7..9+i*7 */
+/** Exact 8 bottom portrait hit rectangles (0..7) + '?' Dural box directly above Jacky (8) in 496x384 ROM coordinates. */
 export function hitTestCharSelectPortrait(normX: number, normY: number): number {
   const px = normX * CHAR_SELECT_WIDTH;
   const py = normY * CHAR_SELECT_HEIGHT;
-  if (py < 37 * 8 - 8 || py > 45 * 8 + 8) return -1;
+  // Slot 8: '?' Dural box directly above Jacky (x=414..474, y=226..292)
+  if (
+    px >= DURAL_PORTRAIT_RECT.x - 2 &&
+    px <= DURAL_PORTRAIT_RECT.x + DURAL_PORTRAIT_RECT.w + 2 &&
+    py >= DURAL_PORTRAIT_RECT.y - 6 &&
+    py < 292
+  ) {
+    return 8;
+  }
+  if (py < 292 || py > 45 * 8 + 8) return -1;
   for (let i = 0; i < 8; i++) {
     const x0 = (3 + i * 7) * 8;
     const x1 = x0 + 7 * 8;
@@ -366,16 +387,253 @@ export class Vf1RomCharSelectRenderer {
     }
   }
 
+  private fillRect(
+    out: Uint8ClampedArray,
+    x0: number,
+    y0: number,
+    w: number,
+    h: number,
+    r: number,
+    g: number,
+    b: number,
+    a = 255
+  ): void {
+    const W = CHAR_SELECT_WIDTH;
+    const H = CHAR_SELECT_HEIGHT;
+    const xStart = Math.max(0, x0 | 0);
+    const yStart = Math.max(0, y0 | 0);
+    const xEnd = Math.min(W, (x0 + w) | 0);
+    const yEnd = Math.min(H, (y0 + h) | 0);
+    for (let y = yStart; y < yEnd; y++) {
+      for (let x = xStart; x < xEnd; x++) {
+        const o = (y * W + x) * 4;
+        if (a >= 255) {
+          out[o] = r;
+          out[o + 1] = g;
+          out[o + 2] = b;
+          out[o + 3] = 255;
+        } else {
+          const inv = 255 - a;
+          out[o] = (out[o] * inv + r * a) >> 8;
+          out[o + 1] = (out[o + 1] * inv + g * a) >> 8;
+          out[o + 2] = (out[o + 2] * inv + b * a) >> 8;
+          out[o + 3] = Math.min(255, out[o + 3] + a);
+        }
+      }
+    }
+  }
+
+  /** Crisp 5x7 italic-slanted pixel font renderer for Dural nameplate, Dural profile, and 2P badge. */
+  private drawSlantedText(
+    out: Uint8ClampedArray,
+    text: string,
+    startX: number,
+    startY: number,
+    scaleX: number,
+    scaleY: number,
+    r: number,
+    g: number,
+    b: number,
+    italicSlant = 0.22,
+    shadow = false
+  ): void {
+    const GLYPHS: Record<string, readonly string[]> = {
+      A: ['01110', '10001', '10001', '11111', '10001', '10001', '10001'],
+      B: ['11110', '10001', '10001', '11110', '10001', '10001', '11110'],
+      C: ['01110', '10001', '10000', '10000', '10000', '10001', '01110'],
+      D: ['11110', '10001', '10001', '10001', '10001', '10001', '11110'],
+      E: ['11111', '10000', '10000', '11110', '10000', '10000', '11111'],
+      F: ['11111', '10000', '10000', '11110', '10000', '10000', '10000'],
+      G: ['01110', '10001', '10000', '10111', '10001', '10001', '01111'],
+      H: ['10001', '10001', '10001', '11111', '10001', '10001', '10001'],
+      I: ['01110', '00100', '00100', '00100', '00100', '00100', '01110'],
+      K: ['10001', '10010', '10100', '11000', '10100', '10010', '10001'],
+      L: ['10000', '10000', '10000', '10000', '10000', '10000', '11111'],
+      M: ['10001', '11011', '10101', '10101', '10001', '10001', '10001'],
+      N: ['10001', '11001', '10101', '10011', '10001', '10001', '10001'],
+      O: ['01110', '10001', '10001', '10001', '10001', '10001', '01110'],
+      P: ['11110', '10001', '10001', '11110', '10000', '10000', '10000'],
+      R: ['11110', '10001', '10001', '11110', '10100', '10010', '10001'],
+      S: ['01111', '10000', '10000', '01110', '00001', '00001', '11110'],
+      T: ['11111', '00100', '00100', '00100', '00100', '00100', '00100'],
+      U: ['10001', '10001', '10001', '10001', '10001', '10001', '01110'],
+      W: ['10001', '10001', '10001', '10101', '10101', '11011', '10001'],
+      Y: ['10001', '10001', '01010', '00100', '00100', '00100', '00100'],
+      '2': ['01110', '10001', '00001', '00110', '01000', '10000', '11111'],
+      '?': ['01110', '10001', '00001', '00110', '00100', '00000', '00100'],
+      a: ['00000', '00000', '01110', '00001', '01111', '10001', '01111'],
+      b: ['10000', '10000', '11110', '10001', '10001', '10001', '11110'],
+      e: ['00000', '00000', '01110', '10001', '11111', '10000', '01110'],
+      g: ['00000', '00000', '01111', '10001', '01111', '00001', '01110'],
+      k: ['10000', '10000', '10010', '10100', '11000', '10100', '10010'],
+      l: ['01100', '00100', '00100', '00100', '00100', '00100', '01110'],
+      m: ['00000', '00000', '11010', '10101', '10101', '10001', '10001'],
+      n: ['00000', '00000', '11110', '10001', '10001', '10001', '10001'],
+      o: ['00000', '00000', '01110', '10001', '10001', '10001', '01110'],
+      r: ['00000', '00000', '10110', '11001', '10000', '10000', '10000'],
+      u: ['00000', '00000', '10001', '10001', '10001', '10001', '01111'],
+      w: ['00000', '00000', '10001', '10001', '10101', '10101', '01010'],
+      y: ['00000', '00000', '10001', '10001', '01111', '00001', '01110'],
+      ' ': ['00000', '00000', '00000', '00000', '00000', '00000', '00000'],
+    };
+    const glyphW = Math.round(5 * scaleX);
+    const glyphH = Math.round(7 * scaleY);
+    const advX = Math.round(6 * scaleX);
+    const W = CHAR_SELECT_WIDTH;
+    const H = CHAR_SELECT_HEIGHT;
+
+    const drawPass = (ox: number, oy: number, pr: number, pg: number, pb: number, pa: number) => {
+      let cx = startX + ox;
+      for (let ci = 0; ci < text.length; ci++) {
+        const rows = GLYPHS[text[ci]] ?? GLYPHS[text[ci].toUpperCase()];
+        if (rows) {
+          for (let py = 0; py < glyphH; py++) {
+            const ry = Math.min(6, Math.floor((py / glyphH) * 7));
+            const shear = Math.round((glyphH - 1 - py) * italicSlant);
+            const y = startY + oy + py;
+            if (y < 0 || y >= H) continue;
+            const rowStr = rows[ry];
+            for (let px = 0; px < glyphW; px++) {
+              const rx = Math.min(4, Math.floor((px / glyphW) * 5));
+              if (rowStr[rx] !== '1') continue;
+              const x = cx + px + shear;
+              if (x < 0 || x >= W) continue;
+              const o = (y * W + x) * 4;
+              if (pa >= 255) {
+                out[o] = pr;
+                out[o + 1] = pg;
+                out[o + 2] = pb;
+                out[o + 3] = 255;
+              } else {
+                const inv = 255 - pa;
+                out[o] = (out[o] * inv + pr * pa) >> 8;
+                out[o + 1] = (out[o + 1] * inv + pg * pa) >> 8;
+                out[o + 2] = (out[o + 2] * inv + pb * pa) >> 8;
+                out[o + 3] = 255;
+              }
+            }
+          }
+        }
+        cx += text[ci] === ' ' ? Math.round(advX * 0.65) : advX;
+      }
+    };
+
+    if (shadow) {
+      drawPass(1, 1, 20, 16, 8, 170);
+    }
+    drawPass(0, 0, r, g, b, 255);
+  }
+
+  /** Blit only a rectangular tile region of a tile layer onto `out` (used to overlay exact ROM 1P cursor over '?'). */
+  private blitLayerRect(
+    layer: Uint16Array,
+    out: Uint8ClampedArray,
+    col0: number,
+    row0: number,
+    cols: number,
+    rows: number
+  ): void {
+    const W = CHAR_SELECT_WIDTH;
+    for (let r = row0; r < row0 + rows && r < 48; r++) {
+      for (let c = col0; c < col0 + cols && c < 62; c++) {
+        const val = layer[r * 64 + c];
+        if (val === 0) continue;
+        const tidx = val & 0x3fff;
+        const pbase = ((val >> 7) & 0x7f) * 16;
+        const toff = tidx * 32;
+        for (let py = 0; py < 8; py++) {
+          const outRow = ((r * 8 + py) * W + c * 8) * 4;
+          for (let px = 0; px < 4; px++) {
+            const b = this.vramTiles[toff + py * 4 + (px ^ 1)];
+            const hi = (b >> 4) & 0xf;
+            const lo = b & 0xf;
+            if (hi !== 0) {
+              const o0 = outRow + px * 8;
+              out[o0] = this.palR[pbase + hi];
+              out[o0 + 1] = this.palG[pbase + hi];
+              out[o0 + 2] = this.palB[pbase + hi];
+              out[o0 + 3] = 255;
+            }
+            if (lo !== 0) {
+              const o1 = outRow + px * 8 + 4;
+              out[o1] = this.palR[pbase + lo];
+              out[o1 + 1] = this.palG[pbase + lo];
+              out[o1 + 2] = this.palB[pbase + lo];
+              out[o1 + 3] = 255;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /** Draw the framed '?' secret Dural portrait directly above Jacky (matching the 8 ROM portrait boxes). */
+  private drawDuralQuestionPortrait(out: Uint8ClampedArray): void {
+    // Outer warm cream/white mat (seamlessly matching the bottom 8-portrait frame!)
+    this.fillRect(out, 414, 228, 60, 64, 240, 232, 198, 255);
+    this.fillRect(out, 415, 229, 58, 63, 250, 246, 224, 255);
+    // Exact 2px black portrait frame (x=418..469, y=232..291 — 52x60px, identical to Jacky's 296..355!)
+    this.fillRect(out, 418, 232, 52, 60, 0, 0, 0, 255);
+    // Authentic royal blue portrait interior with subtle liquid-chrome sheen (x=420..467, y=234..289 — 48x56px!)
+    for (let y = 234; y < 290; y++) {
+      const t = (y - 234) / 56;
+      const bVal = Math.round(224 - t * 58);
+      const rVal = Math.round(8 + Math.sin(t * Math.PI) * 16);
+      const gVal = Math.round(16 + Math.sin(t * Math.PI) * 24);
+      this.fillRect(out, 420, y, 48, 1, rVal, gVal, bVal, 255);
+    }
+    // Crisp, bold metallic-silver '?' centered inside the 48x56 interior (with dark drop shadow)
+    const Q_BMP = [
+      '001111100',
+      '011111110',
+      '111000111',
+      '110000011',
+      '000000111',
+      '000001110',
+      '000011100',
+      '000011000',
+      '000011000',
+      '000000000',
+      '000011000',
+      '000011000',
+    ];
+    const scale = 3; // 27x36px crisp '?'
+    const qx0 = 420 + Math.floor((48 - 9 * scale) / 2);
+    const qy0 = 234 + Math.floor((56 - 12 * scale) / 2) - 1;
+    // Drop shadow (+2, +2)
+    for (let ry = 0; ry < Q_BMP.length; ry++) {
+      for (let rx = 0; rx < 9; rx++) {
+        if (Q_BMP[ry][rx] === '1') {
+          this.fillRect(out, qx0 + rx * scale + 2, qy0 + ry * scale + 2, scale, scale, 0, 0, 48, 220);
+        }
+      }
+    }
+    // Metallic silver-chrome shaded '?'
+    for (let ry = 0; ry < Q_BMP.length; ry++) {
+      const shade = ry <= 2 ? 250 : ry <= 5 ? 215 : ry <= 8 ? 175 : 235;
+      const blueTint = Math.min(255, shade + 12);
+      for (let rx = 0; rx < 9; rx++) {
+        if (Q_BMP[ry][rx] === '1') {
+          this.fillRect(out, qx0 + rx * scale, qy0 + ry * scale, scale, scale, shade - 8, shade, blueTint, 255);
+        }
+      }
+    }
+  }
+
   /**
    * Render the exact 496x384 1993 VF1 Character Select foreground (Layer B + Layer A)
-   * with transparent 1P 3D portrait cutout for `selectedIdx` (0..7) and `timerSec` (0..20).
+   * with transparent 1P 3D portrait cutout for `selectedIdx` (0..7 standard, 8 = '?' DURAL),
+   * `timerSec` (0..20), `confirmed`, and optional `use2PColor` indicator when holding Up!
    */
   public renderForeground(
     selectedIdx: number,
     timerSec: number,
-    confirmed = false
+    confirmed = false,
+    use2PColor = false
   ): Uint8ClampedArray {
-    const idx = ((selectedIdx % 8) + 8) % 8;
+    const count = VF1_CHAR_SELECT_IDS.length;
+    const idx = ((selectedIdx % count) + count) % count;
+    const isDural = idx === 8;
     this.layerA.fill(0);
     this.layerB.fill(0);
 
@@ -386,25 +644,29 @@ export class Vf1RomCharSelectRenderer {
       this.drawMap(this.layerB, 0x704000, 0x704000 + (0x25 * 64 + 3 + i * 7) * 2, V60_PORTRAIT_MAPS[i]);
     }
 
-    // 1P 3D head window frame (row 6, col 3) + 1P cursor (row 37, col 3+idx*7)
+    // 1P 3D head window frame (row 6, col 3)
     this.drawMap(this.layerA, 0x700000, 0x700306, 0x1c8123);
-    this.drawMap(
-      this.layerA,
-      0x700000,
-      0x700000 + (0x25 * 64 + 3 + idx * 7) * 2,
-      confirmed ? 0x1cb3bb : 0x1cb1cb
-    );
 
-    // 1P Fighter Nameplate (row 31, col 3)
-    this.drawMap(this.layerA, 0x700000, 0x700000 + (0x1f * 64 + 3) * 2, V60_NAME1P_MAPS[idx]);
-
-    // Right-side Fighter PROFILE panel (0xFCED68..0xFCEDCB)
+    // 1P Fighter Nameplate (row 31, col 3) + Right-side Fighter PROFILE panel (0xFCED68..0xFCEDCB)
     this.drawMap(this.layerB, 0x704000, 0x704336, 0x1ca3b3);
-    this.drawMap(this.layerA, 0x700000, 0x700336, V60_BIO1_MAPS[idx]);
-    if (V60_BIO2_MAPS[idx]) {
-      this.drawMap(this.layerA, 0x700000, 0x7006d2, V60_BIO2_MAPS[idx]);
+    if (!isDural) {
+      this.drawMap(
+        this.layerA,
+        0x700000,
+        0x700000 + (0x25 * 64 + 3 + idx * 7) * 2,
+        confirmed ? 0x1cb3bb : 0x1cb1cb
+      );
+      this.drawMap(this.layerA, 0x700000, 0x700000 + (0x1f * 64 + 3) * 2, V60_NAME1P_MAPS[idx]);
+      this.drawMap(this.layerA, 0x700000, 0x700336, V60_BIO1_MAPS[idx]);
+      if (V60_BIO2_MAPS[idx]) {
+        this.drawMap(this.layerA, 0x700000, 0x7006d2, V60_BIO2_MAPS[idx]);
+      }
+      this.drawMap(this.layerA, 0x700000, 0x700c50, V60_BIO3_MAPS[idx]);
+    } else {
+      // Reuse Akira's ROM nameplate backing (gold brushed metal) + PROFILE left-column labels verbatim!
+      this.drawMap(this.layerA, 0x700000, 0x700000 + (0x1f * 64 + 3) * 2, V60_NAME1P_MAPS[0]);
+      this.drawMap(this.layerA, 0x700000, 0x700336, V60_BIO1_MAPS[0]);
     }
-    this.drawMap(this.layerA, 0x700000, 0x700c50, V60_BIO3_MAPS[idx]);
 
     // Exact V60 0xFCE8E5..0xFCE940 2-digit countdown timer (0x1D1C7F)
     const clampedSec = Math.max(0, Math.min(99, Math.floor(timerSec)));
@@ -413,8 +675,78 @@ export class Vf1RomCharSelectRenderer {
 
     // Clear RGBA (alpha=0 so the 1P portrait cutout shows the live 3D head + scrolling sky behind!)
     this.fgRgba.fill(0);
+    // 1. Blit Layer B + Layer A (gold brushed plate, 8 portraits, PROFILE labels, timer)
     this.blitLayer(this.layerB, this.fgRgba);
     this.blitLayer(this.layerA, this.fgRgba);
+
+    // 2. For Dural (slot 8), cleanly restore brushed-gold metal over Akira's nameplate & right bio values,
+    //    then render matching bold italic 'DURAL' + Dural's PROFILE values!
+    if (isDural) {
+      const W = CHAR_SELECT_WIDTH;
+      // Clean brushed-gold fill over nameplate text area (x=24..216, y=248..276) by mirroring adjacent clean gold rows
+      for (let y = 248; y < 276; y++) {
+        const srcY = 276 + ((y - 248) % 10);
+        for (let x = 24; x < 216; x++) {
+          const dstO = (y * W + x) * 4;
+          const srcO = (srcY * W + x) * 4;
+          this.fgRgba[dstO] = this.fgRgba[srcO];
+          this.fgRgba[dstO + 1] = this.fgRgba[srcO + 1];
+          this.fgRgba[dstO + 2] = this.fgRgba[srcO + 2];
+          this.fgRgba[dstO + 3] = 255;
+        }
+      }
+      // Clean brushed-gold fill over right-column PROFILE values (x=324..476, y=104..226) using Layer B gold backing!
+      this.blitLayerRect(this.layerB, this.fgRgba, 40, 13, 20, 16);
+
+      // Bold italic 'DURAL' nameplate (2-pass +1px bold stroke matching ROM 'AKIRA' weight!)
+      this.drawSlantedText(this.fgRgba, 'DURAL', 76, 251, 2.8, 2.9, 10, 10, 14, 0.24, false);
+      this.drawSlantedText(this.fgRgba, 'DURAL', 77, 251, 2.8, 2.9, 10, 10, 14, 0.24, false);
+
+      const profileValues: ReadonlyArray<[number, string]> = [
+        [109, 'Dural'],
+        [126, 'Unknown'],
+        [144, '???'],
+        [160, 'Female'],
+        [177, 'Cyborg'],
+        [194, '???'],
+        [211, '???'],
+      ];
+      for (const [py, val] of profileValues) {
+        this.drawSlantedText(this.fgRgba, val, 330, py, 1.45, 1.55, 10, 10, 14, 0.22, false);
+        this.drawSlantedText(this.fgRgba, val, 331, py, 1.45, 1.55, 10, 10, 14, 0.22, false);
+      }
+    }
+
+    // 3. Draw '?' secret Dural portrait directly above Jacky ON TOP of Layer A gold plate so it is NEVER clipped!
+    this.drawDuralQuestionPortrait(this.fgRgba);
+
+    // 4. When Dural is highlighted, overlay the EXACT ROM 1P yellow cursor (0x1cb1cb / 0x1cb3bb) directly onto the '?' box!
+    if (isDural) {
+      // Clear 7x8 tile block in layerA then draw ONLY the ROM 1P cursor tiles so nothing else overwrites '?'!
+      for (let r = DURAL_PORTRAIT_RECT.row; r < DURAL_PORTRAIT_RECT.row + 8; r++) {
+        for (let c = DURAL_PORTRAIT_RECT.col; c < DURAL_PORTRAIT_RECT.col + 7; c++) {
+          this.layerA[r * 64 + c] = 0;
+        }
+      }
+      this.drawMap(
+        this.layerA,
+        0x700000,
+        0x700000 + (DURAL_PORTRAIT_RECT.row * 64 + DURAL_PORTRAIT_RECT.col) * 2,
+        confirmed ? 0x1cb3bb : 0x1cb1cb
+      );
+      this.blitLayerRect(this.layerA, this.fgRgba, DURAL_PORTRAIT_RECT.col, DURAL_PORTRAIT_RECT.row, 7, 8);
+    }
+
+    // 5. Subtle authentic-style '2P COLOR' indicator inside bottom-right of 1P window border when holding Up!
+    if (use2PColor) {
+      this.fillRect(this.fgRgba, 142, 224, 68, 18, 12, 22, 62, 220);
+      this.fillRect(this.fgRgba, 142, 224, 68, 2, 255, 224, 64, 255);
+      this.fillRect(this.fgRgba, 142, 240, 68, 2, 255, 224, 64, 255);
+      this.fillRect(this.fgRgba, 142, 224, 2, 18, 255, 224, 64, 255);
+      this.fillRect(this.fgRgba, 208, 224, 2, 18, 255, 224, 64, 255);
+      this.drawSlantedText(this.fgRgba, '2P COLOR', 147, 229, 1.25, 1.35, 255, 234, 92, 0.12, true);
+    }
+
     return this.fgRgba;
   }
 }

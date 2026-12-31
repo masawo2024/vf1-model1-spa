@@ -305,6 +305,9 @@ class Vf1ViewerApp {
   private charSelectTimerFrames = 20 * 60;
   private charSelectConfirmed = false;
   private charSelectConfirmFrames = 0;
+  private charSelectUse2PColor = false;
+  private charSelectConfirmed2P = false;
+  private charSelectUpKeyHeld = false;
   private charSelectLastDrawnKey = '';
   private charSelectPadCooldown = 0;
   private readonly tmpHeadPos = new THREE.Vector3();
@@ -427,7 +430,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v168 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v169 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1680,17 +1683,31 @@ class Vf1ViewerApp {
         return;
       }
       if (this.charSelectActive && !this.charSelectConfirmed && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
+        if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+          e.preventDefault();
+          this.charSelectUpKeyHeld = true;
+        } else if ((e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') && this.charSelectIdx === 8) {
+          e.preventDefault();
+          this.selectCharCursor(7);
+        } else if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') {
           e.preventDefault();
           this.selectCharCursor((this.charSelectIdx + 1) % VF1_CHAR_SELECT_IDS.length);
         } else if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') {
           e.preventDefault();
           this.selectCharCursor((this.charSelectIdx + VF1_CHAR_SELECT_IDS.length - 1) % VF1_CHAR_SELECT_IDS.length);
-        } else if (e.key === 'Enter' || e.key === ' ' || e.key === 'j' || e.key === 'J' || e.key === 'k' || e.key === 'K') {
+        } else if (e.key === 'Enter' || e.key === ' ' || e.key === 'j' || e.key === 'J' || e.key === 'k' || e.key === 'K' || e.key === 'l' || e.key === 'L') {
           e.preventDefault();
           this.confirmCharSelect();
         }
       }
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') {
+        this.charSelectUpKeyHeld = false;
+      }
+    });
+    window.addEventListener('blur', () => {
+      this.charSelectUpKeyHeld = false;
     });
     // Startup TAP TO PLAY overlay: unlocks Web Audio AND starts the Opening Demo from frame 0!
     this.el('tap-to-play-overlay').addEventListener('pointerdown', (e) => {
@@ -2452,15 +2469,27 @@ class Vf1ViewerApp {
       if (this.charSelectActive) {
         if (!this.charSelectConfirmed) {
           this.pollCharSelectGamepad();
-          // Also allow virtual stick Left/Right to navigate Character Select when not editing pad layout!
+          // Sample virtual stick + gamepad + keyboard Up for live 2P color preview & navigation!
+          const vpIn = this.input.sampleP1(true);
+          const upHeldNow =
+            this.charSelectUpKeyHeld ||
+            (!this.vpadEditMode && vpIn.up) ||
+            this.isAnyGamepadUpHeld();
+          if (upHeldNow !== this.charSelectUse2PColor) {
+            this.charSelectUse2PColor = upHeldNow;
+            this.selectCharCursor(this.charSelectIdx, false);
+          }
+          // Also allow virtual stick Left/Right (and Down from '?' to Jacky) when not editing pad layout!
           if (!this.vpadEditMode && this.charSelectPadCooldown === 0) {
-            const vpIn = this.input.sampleP1(true);
             if (vpIn.forward) {
               this.charSelectPadCooldown = 14;
               this.selectCharCursor((this.charSelectIdx + 1) % VF1_CHAR_SELECT_IDS.length);
             } else if (vpIn.back) {
               this.charSelectPadCooldown = 14;
               this.selectCharCursor((this.charSelectIdx + VF1_CHAR_SELECT_IDS.length - 1) % VF1_CHAR_SELECT_IDS.length);
+            } else if (vpIn.down && this.charSelectIdx === 8) {
+              this.charSelectPadCooldown = 14;
+              this.selectCharCursor(7);
             }
           }
           if (this.charSelectTimerFrames > 0) {
@@ -3529,6 +3558,9 @@ class Vf1ViewerApp {
     if (this.isPaused) this.togglePauseState();
     this.charSelectActive = false;
     this.charSelectConfirmed = false;
+    this.charSelectUse2PColor = false;
+    this.charSelectConfirmed2P = false;
+    this.charSelectUpKeyHeld = false;
     this.arcadeModeActive = false;
     this.endingActive = false;
     this.nameEntry.stop();
@@ -3582,6 +3614,9 @@ class Vf1ViewerApp {
     this.charSelectActive = true;
     this.charSelectConfirmed = false;
     this.charSelectConfirmFrames = 0;
+    this.charSelectUse2PColor = false;
+    this.charSelectConfirmed2P = false;
+    this.charSelectUpKeyHeld = false;
     this.charSelectTimerFrames = 20 * 60;
     this.charSelectLastDrawnKey = '';
     this.arcadeModeActive = false;
@@ -3613,9 +3648,28 @@ class Vf1ViewerApp {
     requestAnimationFrame(() => this.syncCharSelectHeadWindowOffset());
   }
 
+  private getActiveCharSelectFighterId(baseId: string, use2P: boolean): string {
+    if (!use2P) return baseId;
+    const altId = `${baseId}-2p`;
+    return VF1_FIGHTER_BLOCKS.some((f) => f.id === altId) ? altId : baseId;
+  }
+
+  private isAnyGamepadUpHeld(): boolean {
+    if (typeof navigator === 'undefined' || !navigator.getGamepads) return false;
+    const pads = navigator.getGamepads();
+    const gpMap = this.input.getGamepadMap();
+    for (let i = 0; i < pads.length; i++) {
+      const gp = pads[i];
+      if (!gp || !gp.connected) continue;
+      if (readGamepadState(gp, gpMap).up) return true;
+    }
+    return false;
+  }
+
   private drawCharSelectRomCanvas(timerSec: number): void {
     if (!this.charSelectRenderer) return;
-    const key = `${this.charSelectIdx}|${timerSec}|${this.charSelectConfirmed ? 1 : 0}`;
+    const use2P = this.charSelectConfirmed ? this.charSelectConfirmed2P : this.charSelectUse2PColor;
+    const key = `${this.charSelectIdx}|${timerSec}|${this.charSelectConfirmed ? 1 : 0}|${use2P ? 1 : 0}`;
     if (key === this.charSelectLastDrawnKey) return;
     this.charSelectLastDrawnKey = key;
     const canvas = document.getElementById('cs-fg-canvas') as HTMLCanvasElement | null;
@@ -3624,7 +3678,8 @@ class Vf1ViewerApp {
     const rgba = this.charSelectRenderer.renderForeground(
       this.charSelectIdx,
       timerSec,
-      this.charSelectConfirmed
+      this.charSelectConfirmed,
+      use2P
     );
     ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba), CHAR_SELECT_WIDTH, CHAR_SELECT_HEIGHT), 0, 0);
   }
@@ -3655,14 +3710,16 @@ class Vf1ViewerApp {
   private selectCharCursor(idx: number, playTick = true): void {
     const n = VF1_CHAR_SELECT_IDS.length;
     this.charSelectIdx = ((idx % n) + n) % n;
-    const fid = VF1_CHAR_SELECT_IDS[this.charSelectIdx];
+    const baseId = VF1_CHAR_SELECT_IDS[this.charSelectIdx];
+    const use2P = this.charSelectConfirmed ? this.charSelectConfirmed2P : this.charSelectUse2PColor;
+    const previewId = this.getActiveCharSelectFighterId(baseId, use2P);
     this.charSelectLastDrawnKey = '';
     if (playTick) {
-      this.playCombatSfx({ kind: 'whoosh', fighterId: fid, whooshTier: 'light' });
+      this.playCombatSfx({ kind: 'whoosh', fighterId: previewId, whooshTier: 'light' });
     }
-    // Live 3D ROM Head preview inside the exact 1P window cutout (zero stage overhead!)
+    // Live 3D ROM Head preview inside the exact 1P window cutout (shows 2P color live while holding Up!)
     if (this.romSet && this.catalog) {
-      const p1Def = VF1_FIGHTER_BLOCKS.find((f) => f.id === fid) ?? VF1_FIGHTER_BLOCKS[0];
+      const p1Def = VF1_FIGHTER_BLOCKS.find((f) => f.id === previewId) ?? VF1_FIGHTER_BLOCKS[0];
       this.viewer.displayFighterArena(
         this.romSet,
         this.catalog,
@@ -3714,27 +3771,47 @@ class Vf1ViewerApp {
         this.selectCharCursor(this.charSelectIdx - 1);
         return;
       }
+      if (s.down && this.charSelectIdx === 8) {
+        this.charSelectPadCooldown = 12;
+        this.selectCharCursor(7);
+        return;
+      }
     }
   }
 
   private confirmCharSelect(): void {
     if (this.charSelectConfirmed) return;
+    const upNow =
+      this.charSelectUse2PColor ||
+      this.charSelectUpKeyHeld ||
+      this.isAnyGamepadUpHeld() ||
+      (!this.vpadEditMode && this.input.sampleP1(true).up);
+    this.charSelectConfirmed2P = upNow;
+    if (upNow !== this.charSelectUse2PColor) {
+      this.charSelectUse2PColor = upNow;
+      this.selectCharCursor(this.charSelectIdx, false);
+    }
     this.charSelectConfirmed = true;
     this.charSelectConfirmFrames = 0;
     this.charSelectLastDrawnKey = '';
-    const fid = VF1_CHAR_SELECT_IDS[this.charSelectIdx];
-    this.playCombatSfx({ kind: 'roundGo', fighterId: fid });
+    const baseId = VF1_CHAR_SELECT_IDS[this.charSelectIdx];
+    const chosenId = this.getActiveCharSelectFighterId(baseId, this.charSelectConfirmed2P);
+    this.playCombatSfx({ kind: 'roundGo', fighterId: chosenId });
     this.drawCharSelectRomCanvas(Math.ceil(this.charSelectTimerFrames / 60));
   }
 
   private finishCharSelectIntoArcade(): void {
-    const fid = VF1_CHAR_SELECT_IDS[this.charSelectIdx];
+    const baseId = VF1_CHAR_SELECT_IDS[this.charSelectIdx];
+    const chosenId = this.getActiveCharSelectFighterId(baseId, this.charSelectConfirmed2P);
     this.charSelectActive = false;
     this.charSelectConfirmed = false;
+    this.charSelectUse2PColor = false;
+    this.charSelectConfirmed2P = false;
+    this.charSelectUpKeyHeld = false;
     this.viewer.setCharSelectView(false);
     this.el('char-select-overlay').classList.remove('visible');
     this.el('viewport-wrap').classList.remove('char-select-mode');
-    this.startArcadeMode(fid);
+    this.startArcadeMode(chosenId);
   }
 
   private startArcadeMode(playerFighterId: string): void {
@@ -4097,6 +4174,9 @@ class Vf1ViewerApp {
     this.attractDemo.stop();
     this.charSelectActive = false;
     this.charSelectConfirmed = false;
+    this.charSelectUse2PColor = false;
+    this.charSelectConfirmed2P = false;
+    this.charSelectUpKeyHeld = false;
     this.arcadeModeActive = false;
     this.endingActive = false;
     this.nameEntry.stop();
@@ -5134,7 +5214,7 @@ class Vf1ViewerApp {
         break;
       case 'throwSlam':
         // V60 FF0CB6..FF0D19: Dural (id=5) -> metallic #29 (0x9e1d7f); otherwise ring slam (#29 + #30 @ native 24kHz)
-        if (ev.fighterId === 'dural') {
+        if (ev.fighterId?.startsWith('dural')) {
           triggerChip1(29, RATE_REG3_00, 1.0, 0);
         } else {
           triggerChip1(29, RATE_REG3_00, 0.98, 0);
@@ -5145,7 +5225,7 @@ class Vf1ViewerApp {
         // Exact V60 FF0CB6..FF0D19 -> 68k 0x0582C: outer floor (#9E067F) = Chip 1 #7, Dural (#9E1D7F) = #29, ring mat = #30
         if (ev.isOutside) {
           triggerChip1(7, RATE_REG3_00, 0.65, 0);
-        } else if (ev.fighterId === 'dural') {
+        } else if (ev.fighterId?.startsWith('dural')) {
           triggerChip1(29, RATE_REG3_00, 0.55, 0);
         } else {
           triggerChip1(30, RATE_REG3_00, 0.42, 0);
