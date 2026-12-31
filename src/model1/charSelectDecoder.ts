@@ -629,7 +629,7 @@ export class Vf1RomCharSelectRenderer {
     selectedIdx: number,
     timerSec: number,
     confirmed = false,
-    use2PColor = false
+    _use2PColor = false
   ): Uint8ClampedArray {
     const count = VF1_CHAR_SELECT_IDS.length;
     const idx = ((selectedIdx % count) + count) % count;
@@ -735,16 +735,6 @@ export class Vf1RomCharSelectRenderer {
         confirmed ? 0x1cb3bb : 0x1cb1cb
       );
       this.blitLayerRect(this.layerA, this.fgRgba, DURAL_PORTRAIT_RECT.col, DURAL_PORTRAIT_RECT.row, 7, 8);
-    }
-
-    // 5. Subtle authentic-style '2P COLOR' indicator inside bottom-right of 1P window border when holding Up!
-    if (use2PColor) {
-      this.fillRect(this.fgRgba, 142, 224, 68, 18, 12, 22, 62, 220);
-      this.fillRect(this.fgRgba, 142, 224, 68, 2, 255, 224, 64, 255);
-      this.fillRect(this.fgRgba, 142, 240, 68, 2, 255, 224, 64, 255);
-      this.fillRect(this.fgRgba, 142, 224, 2, 18, 255, 224, 64, 255);
-      this.fillRect(this.fgRgba, 208, 224, 2, 18, 255, 224, 64, 255);
-      this.drawSlantedText(this.fgRgba, '2P COLOR', 147, 229, 1.25, 1.35, 255, 234, 92, 0.12, true);
     }
 
     return this.fgRgba;

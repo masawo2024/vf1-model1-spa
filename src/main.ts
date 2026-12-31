@@ -430,7 +430,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v169 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v170 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1168,6 +1168,9 @@ class Vf1ViewerApp {
               <div id="char-select-overlay" class="char-select-overlay">
                 <div id="cs-rom-stage" class="cs-rom-stage">
                   <canvas id="cs-fg-canvas" class="cs-fg-canvas" width="496" height="384"></canvas>
+                  <div id="cs-2p-badge" class="cs-2p-badge" aria-hidden="true">
+                    <span class="cs-2p-badge-text">2P COLOR</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -3669,6 +3672,8 @@ class Vf1ViewerApp {
   private drawCharSelectRomCanvas(timerSec: number): void {
     if (!this.charSelectRenderer) return;
     const use2P = this.charSelectConfirmed ? this.charSelectConfirmed2P : this.charSelectUse2PColor;
+    const badgeEl = document.getElementById('cs-2p-badge');
+    if (badgeEl) badgeEl.classList.toggle('visible', use2P);
     const key = `${this.charSelectIdx}|${timerSec}|${this.charSelectConfirmed ? 1 : 0}|${use2P ? 1 : 0}`;
     if (key === this.charSelectLastDrawnKey) return;
     this.charSelectLastDrawnKey = key;
@@ -3679,7 +3684,7 @@ class Vf1ViewerApp {
       this.charSelectIdx,
       timerSec,
       this.charSelectConfirmed,
-      use2P
+      false
     );
     ctx.putImageData(new ImageData(new Uint8ClampedArray(rgba), CHAR_SELECT_WIDTH, CHAR_SELECT_HEIGHT), 0, 0);
   }
