@@ -78,7 +78,9 @@ import {
   type NetCtrlMessage,
   type NetFramePacket,
   type NetMatchConfig,
+  type NetQueueEntry,
   type NetRole,
+  type NetSpectatorEntry,
   type NetStatusSnapshot,
 } from './net/versusNet';
 import { Vf1RomFontRenderer, type Vf1CalloutKind } from './model1/romFontRenderer';
@@ -395,6 +397,8 @@ class Vf1ViewerApp {
   private vsSetupOpen = false;
   private vsWinsP1 = 0;
   private vsWinsP2 = 0;
+  private vsStreakP1 = 0;
+  private vsStreakP2 = 0;
   private vsMatchCounted = false;
   private localPlayerName = '';
   private p1PlayerName = '';
@@ -413,9 +417,6 @@ class Vf1ViewerApp {
     pingMs: null,
     errorText: '',
   };
-  private netGuestInputMask = 0;
-  private netGuestEdgeAccum = 0;
-  private netGuestInputBuf: FighterInput = createEmptyInput();
   private netGuestInputSeq = 0;
   private netLastP1FacingRight = true;
   private netLatestFrame: NetFramePacket | null = null;
@@ -436,13 +437,44 @@ class Vf1ViewerApp {
   private spectatorWatchActive = false;
   private spectatorWatchRoom = DEFAULT_NET_ROOM_CODE;
   private spectatorReconnectTimer: number | null = null;
+  // Compute-Host vs 1P/2P Player-Slot Separation, Waiting Queue, Per-Pair Records, Streaks & Wake Lock
+  private activeP1PeerId = 'host';
+  private activeP2PeerId = '';
+  private hostPeerInputs = new Map<string, { mask: number; edgeAccum: number; buf: FighterInput }>();
+  private hostPeerProfiles = new Map<
+    string,
+    { peerId: string; name: string; fighterId: string; wantsQueue: boolean; anonIdx: number }
+  >();
+  private hostNextAnonIdx = 1;
+  private hostWaitQueue: string[] = [];
+  private hostPendingTurnPeerId = '';
+  private hostPendingTurnSlot: 1 | 2 = 2;
+  private hostAutoRotateTimer: number | null = null;
+  private hostMatchRevision = 0;
+  private hostPairRecords = new Map<string, { aKey: string; aWins: number; bWins: number }>();
+  private hostStreakPeerId = '';
+  private hostStreakCount = 0;
+  private netWantsQueue = false;
+  private netHelloSentPeerId = '';
+  private netQueueList: NetQueueEntry[] = [];
+  private netSpectatorList: NetSpectatorEntry[] = [];
+  private netPendingTurnPeerId = '';
+  private netPendingTurnSlot: 1 | 2 = 2;
+  private netLastMatchRevision = -1;
+  private turnModalOpen = false;
+  private turnModalMode: 'turn' | 'rematch_char' = 'turn';
+  private lastSpectatorOverlayKey = '';
+  private wakeLockSentinel: { release: () => Promise<void> } | null = null;
+  private wakeLockWanted = false;
   private lastHudTimerKey = '';
-  private matchEndFocusIdx: 0 | 1 = 0;
+  private matchEndFocusIdx = 0;
   private matchEndWasVisible = false;
   private uiNavCooldownFrames = 0;
   private gamepadCaptureAction: GamepadActionKey | null = null;
   private gamepadMacroCaptureTarget: 'new' | string | null = null;
   private triggerHudRematchFn: (() => void) | null = null;
+  private triggerHudRematchCharFn: (() => void) | null = null;
+  private triggerHudYieldQueueFn: (() => void) | null = null;
   private triggerHudExitDemoFn: (() => void) | null = null;
   private safeInsetProbeEl: HTMLDivElement | null = null;
 
@@ -498,7 +530,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v187 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v188 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1235,10 +1267,11 @@ class Vf1ViewerApp {
                 <canvas id="hud-arcade-stage-canvas" class="rom-font-canvas rom-font-arc-stage"></canvas>
                 <canvas id="hud-arcade-time-canvas" class="rom-font-canvas rom-font-arc-time"></canvas>
               </div>
-              <!-- 2P Versus / Online / Spectator Bottom-Center Win Tally (NO Round or Elapsed Time during 2P Versus!) -->
+              <!-- 2P Versus / Online / Spectator Bottom-Center Win Tally + Streak (NO Round or Elapsed Time during 2P Versus!) -->
               <div id="hud-vs-score" class="vf-vs-score" aria-live="polite">
                 <div id="hud-vs-net-tag" class="vf-vs-net-tag"></div>
                 <div class="vf-vs-score-bar">
+                  <span id="hud-vs-p1-streak" class="vf-vs-streak p1" style="display:none;"></span>
                   <span id="hud-vs-p1-name" class="vf-vs-name p1">AKIRA</span>
                   <span class="vf-vs-star p1">★</span>
                   <span id="hud-vs-p1-wins" class="vf-vs-num p1">0</span>
@@ -1246,8 +1279,11 @@ class Vf1ViewerApp {
                   <span id="hud-vs-p2-wins" class="vf-vs-num p2">0</span>
                   <span class="vf-vs-star p2">★</span>
                   <span id="hud-vs-p2-name" class="vf-vs-name p2">JACKY</span>
+                  <span id="hud-vs-p2-streak" class="vf-vs-streak p2" style="display:none;"></span>
                 </div>
               </div>
+              <!-- Online Bottom-Right Spectator Badge ("観戦中" for watchers / Spectator Name List for active players!) -->
+              <div id="hud-spectator-box" class="vf-spectator-box" aria-live="polite"></div>
               <!-- 1993 VF1 Opening Attract Demo & Runtime ROM Title Logo / Ranking / ROM Logos Overlay -->
               <div id="attract-overlay" class="attract-overlay">
                 <div id="attract-title-box" class="attract-title-box">
@@ -1435,9 +1471,32 @@ class Vf1ViewerApp {
             </div>
           </div>
 
+          <!-- Queued Challenger Turn-Ready & Character-Change Rematch Modal -->
+          <div id="vs-turn-overlay" class="vs-turn-overlay">
+            <div class="net-notice-card vs-turn-card">
+              <div id="vs-turn-badge" class="spec-wait-badge">🪙 YOUR TURN</div>
+              <h3 id="vs-turn-title">あなたの順番です！</h3>
+              <p id="vs-turn-sub">プレイヤー名と使用キャラを選んで対戦を開始してください。</p>
+              <label id="vs-turn-name-wrap" class="field" style="text-align:left;margin:0;">
+                プレイヤー名（任意）
+                <input id="vs-turn-name-input" type="text" class="text-input" maxlength="16" placeholder="プレイヤー名を入力" />
+              </label>
+              <label class="field" style="text-align:left;margin:0;">
+                使用キャラ (FIGHTER)
+                <select id="vs-turn-fighter-select" class="vs-select"></select>
+              </label>
+              <div class="vs-setup-actions" style="margin-top:4px;">
+                <button type="button" id="btn-vs-turn-confirm" class="btn amber" style="flex:1;">▶ 対戦開始！</button>
+                <button type="button" id="btn-vs-turn-cancel" class="btn secondary">キャンセル</button>
+              </div>
+            </div>
+          </div>
+
           <!-- Top-level Match End / Game Over Actions (above virtual pad & outside 4:3 overflow clipping!) -->
           <div id="hud-match-end-actions" class="vf-match-end-actions">
             <button type="button" id="btn-hud-rematch" class="vf-rematch-btn">▶ REMATCH</button>
+            <button type="button" id="btn-hud-rematch-char" class="vf-exit-demo-btn vf-char-rematch-btn">👤 キャラ変更再戦</button>
+            <button type="button" id="btn-hud-yield-queue" class="vf-exit-demo-btn vf-yield-btn" style="display:none;">👁 対戦待ち観戦</button>
             <button type="button" id="btn-hud-exit-demo" class="vf-exit-demo-btn">⏹ 終了してデモへ</button>
           </div>
 
@@ -1571,8 +1630,9 @@ class Vf1ViewerApp {
     const vsP1Sel = this.el<HTMLSelectElement>('vs-p1-select');
     const vsP2Sel = this.el<HTMLSelectElement>('vs-p2-select');
     const vsJoinP2Sel = this.el<HTMLSelectElement>('vs-join-p2-select');
+    const vsTurnSel = this.el<HTMLSelectElement>('vs-turn-fighter-select');
     for (const f of VF1_FIGHTER_BLOCKS) {
-      for (const sel of [p1Sel, p2Sel, playP1Sel, playP2Sel, vsP1Sel, vsP2Sel, vsJoinP2Sel]) {
+      for (const sel of [p1Sel, p2Sel, playP1Sel, playP2Sel, vsP1Sel, vsP2Sel, vsJoinP2Sel, vsTurnSel]) {
         const opt = document.createElement('option');
         opt.value = f.id;
         opt.textContent = f.name;
@@ -1586,6 +1646,7 @@ class Vf1ViewerApp {
     vsP1Sel.value = this.p1FighterId;
     vsP2Sel.value = this.p2FighterId;
     vsJoinP2Sel.value = this.p2FighterId;
+    vsTurnSel.value = this.p1FighterId;
 
     // Populate stage ring selectors
     const ringSel = this.el<HTMLSelectElement>('stage-ring-select');
@@ -1732,8 +1793,9 @@ class Vf1ViewerApp {
       const now = performance.now();
       if (now - lastMatchEndActionAt < 300) return;
       lastMatchEndActionAt = now;
-      if (this.netRole === 'spectator') return;
-      if (this.netRole === 'guest') {
+      const mySlot = this.getMyActivePlayerSlot();
+      if (this.netRole !== 'offline' && mySlot === 0) return;
+      if (this.netRole !== 'offline' && this.netRole !== 'host') {
         this.net.sendCtrl({ kind: 'rematch_req' });
         this.el('hud-match-end-actions').classList.remove('visible');
         this.matchEndWasVisible = false;
@@ -1748,10 +1810,38 @@ class Vf1ViewerApp {
       });
       this.lastHudKey = '';
       this.vsMatchCounted = false;
-      this.combat.resetMatch();
       if (this.netRole === 'host') {
+        this.clearHostAutoRotateTimer();
+        this.hostMatchRevision++;
+        this.combat.resetMatch();
         this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(true) });
+      } else {
+        this.combat.resetMatch();
       }
+    };
+    const triggerHudRematchChar = () => {
+      const now = performance.now();
+      if (now - lastMatchEndActionAt < 300) return;
+      lastMatchEndActionAt = now;
+      const mySlot = this.getMyActivePlayerSlot();
+      if (this.netRole !== 'offline' && mySlot === 0) return;
+      this.el('hud-match-end-actions').classList.remove('visible');
+      this.matchEndWasVisible = false;
+      if (this.netRole === 'offline' && this.localVersusActive) {
+        this.openVersusSetupModal('local');
+        return;
+      }
+      this.openTurnOrRematchModal('rematch_char');
+    };
+    const triggerHudYieldQueue = () => {
+      const now = performance.now();
+      if (now - lastMatchEndActionAt < 300) return;
+      lastMatchEndActionAt = now;
+      if (this.netRole === 'offline' || this.netRole === 'host') return;
+      if (this.getMyActivePlayerSlot() === 0 || this.netQueueList.length === 0) return;
+      this.el('hud-match-end-actions').classList.remove('visible');
+      this.matchEndWasVisible = false;
+      this.net.sendCtrl({ kind: 'yield_to_queue' });
     };
     const triggerHudExitDemo = () => {
       const now = performance.now();
@@ -1770,29 +1860,25 @@ class Vf1ViewerApp {
       this.startAttractDemo(false);
     };
     this.triggerHudRematchFn = triggerHudRematch;
+    this.triggerHudRematchCharFn = triggerHudRematchChar;
+    this.triggerHudYieldQueueFn = triggerHudYieldQueue;
     this.triggerHudExitDemoFn = triggerHudExitDemo;
-    this.el('btn-hud-rematch').addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      this.matchEndFocusIdx = 0;
-      this.syncMatchEndFocusUi();
-      triggerHudRematch();
-    });
-    this.el('btn-hud-rematch').addEventListener('click', (e) => {
-      e.stopPropagation();
-      triggerHudRematch();
-    });
-    this.el('btn-hud-exit-demo').addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      this.matchEndFocusIdx = 1;
-      this.syncMatchEndFocusUi();
-      triggerHudExitDemo();
-    });
-    this.el('btn-hud-exit-demo').addEventListener('click', (e) => {
-      e.stopPropagation();
-      triggerHudExitDemo();
-    });
+    const wireMatchEndBtn = (id: string, fn: () => void) => {
+      const btn = this.el(id);
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        fn();
+      });
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        fn();
+      });
+    };
+    wireMatchEndBtn('btn-hud-rematch', triggerHudRematch);
+    wireMatchEndBtn('btn-hud-rematch-char', triggerHudRematchChar);
+    wireMatchEndBtn('btn-hud-yield-queue', triggerHudYieldQueue);
+    wireMatchEndBtn('btn-hud-exit-demo', triggerHudExitDemo);
     this.el('btn-play-fullscreen').addEventListener('click', () => {
       void this.audio.unlock().then((ok) => {
         if (ok) this.startPlayBgmIfReady();
@@ -1970,17 +2056,20 @@ class Vf1ViewerApp {
         this.beginOpeningDemoAfterInitialTap();
         return;
       }
-      if (this.matchEndWasVisible && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'a' || e.key === 'd') {
+      if (this.matchEndWasVisible && !this.turnModalOpen && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === 'ArrowLeft' || e.key === 'ArrowUp' || e.key === 'a') {
           e.preventDefault();
-          this.matchEndFocusIdx = this.matchEndFocusIdx === 0 ? 1 : 0;
-          this.syncMatchEndFocusUi();
+          this.stepMatchEndFocus(-1);
+          return;
+        }
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'd') {
+          e.preventDefault();
+          this.stepMatchEndFocus(1);
           return;
         }
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
-          if (this.matchEndFocusIdx === 0) this.triggerHudRematchFn?.();
-          else this.triggerHudExitDemoFn?.();
+          this.activateFocusedMatchEndButton();
           return;
         }
       }
@@ -2648,29 +2737,17 @@ class Vf1ViewerApp {
         }
       }
 
-      // Physical & virtual controller D-pad / Stick navigation & selection on REMATCH / 終了してデモへ!
-      if (this.matchEndWasVisible && this.gamepadCaptureAction === null && this.gamepadMacroCaptureTarget === null) {
-        const navMove =
-          gpSys.leftPressed ||
-          gpSys.rightPressed ||
-          gpSys.upPressed ||
-          gpSys.downPressed ||
-          vpNav.leftPressed ||
-          vpNav.rightPressed ||
-          vpNav.upPressed ||
-          vpNav.downPressed;
+      // Physical & virtual controller D-pad / Stick navigation & selection on REMATCH / キャラ変更 / 対戦待ち観戦 / 終了してデモへ!
+      if (this.matchEndWasVisible && !this.turnModalOpen && this.gamepadCaptureAction === null && this.gamepadMacroCaptureTarget === null) {
+        const navPrev = gpSys.leftPressed || gpSys.upPressed || vpNav.leftPressed || vpNav.upPressed;
+        const navNext = gpSys.rightPressed || gpSys.downPressed || vpNav.rightPressed || vpNav.downPressed;
         const navConfirm = gpSys.confirmPressed || gpSys.startPressed || vpNav.confirmPressed;
-        if (navMove) {
-          this.matchEndFocusIdx = this.matchEndFocusIdx === 0 ? 1 : 0;
-          this.syncMatchEndFocusUi();
+        if (navPrev || navNext) {
+          this.stepMatchEndFocus(navNext ? 1 : -1);
           this.playCombatSfx({ kind: 'whoosh', fighterId: this.p1FighterId, whooshTier: 'light' });
         } else if (this.uiNavCooldownFrames === 0 && navConfirm) {
           this.uiNavCooldownFrames = 20;
-          if (this.matchEndFocusIdx === 0) {
-            this.triggerHudRematchFn?.();
-          } else {
-            this.triggerHudExitDemoFn?.();
-          }
+          this.activateFocusedMatchEndButton();
         }
       }
 
@@ -3092,19 +3169,23 @@ class Vf1ViewerApp {
         return null;
       }
 
-      // === ONLINE GUEST (2P) & SPECTATOR AUTHORITATIVE REMOTE FRAME STREAM ===
+      // === ONLINE REMOTE CLIENT (ACTIVE PLAYER 1P/2P OR SPECTATOR/QUEUED WATCHER) ===
       if (this.netRole === 'guest' || this.netRole === 'spectator') {
-        if (this.netRole === 'guest' && !this.vsSetupOpen) {
-          const guestIn = this.input.sampleP1(!this.netLastP1FacingRight);
-          const mask = packFighterInputMask(guestIn);
-          this.net.sendGuestInput(mask, ++this.netGuestInputSeq);
-          this.renderInputMonitorHud(guestIn, !this.netLastP1FacingRight);
+        const mySlot = this.getMyActivePlayerSlot();
+        if (mySlot !== 0 && !this.vsSetupOpen && !this.turnModalOpen) {
+          const facingRight = mySlot === 1 ? this.netLastP1FacingRight : !this.netLastP1FacingRight;
+          const localIn = this.input.sampleP1(facingRight);
+          const mask = packFighterInputMask(localIn);
+          this.net.sendPlayerInput(mask, ++this.netGuestInputSeq);
+          this.renderInputMonitorHud(localIn, facingRight);
         }
         const pkt = this.netLatestFrame;
         if (pkt) {
           this.netLastP1FacingRight = pkt.f1r === 1;
           this.vsWinsP1 = pkt.w1;
           this.vsWinsP2 = pkt.w2;
+          if (pkt.s1 !== undefined) this.vsStreakP1 = pkt.s1;
+          if (pkt.s2 !== undefined) this.vsStreakP2 = pkt.s2;
           applyNetFighter(this.combat.p1, pkt.p1);
           applyNetFighter(this.combat.p2, pkt.p2);
           if (pkt.hud) {
@@ -3142,16 +3223,35 @@ class Vf1ViewerApp {
         isFighting && !isOnlineHost && !autoIn && (this.p1CpuEnabled || this.spectateMode)
           ? this.combat.computeAttractP1Input()
           : null;
-      const manualIn = autoIn || cpuP1In ? null : this.input.sampleP1(p1FacingRight);
-      const p1In = autoIn ?? cpuP1In ?? manualIn!;
 
+      let manualIn: FighterInput | null = null;
+      let p1In: FighterInput;
       let p2In: FighterInput | null = null;
-      if (isFighting && isOnlineHost) {
-        const combinedMask = this.netGuestInputMask | this.netGuestEdgeAccum;
-        this.netGuestEdgeAccum = 0;
-        p2In = unpackFighterInputMask(combinedMask, this.netGuestInputBuf);
-      } else if (isFighting && this.cpuDifficulty === 'human' && !autoIn) {
-        p2In = this.input.sampleP2(!p1FacingRight);
+
+      if (isOnlineHost) {
+        // Compute-Host separated from 1P/2P player slots:
+        // Host device ALWAYS runs 60Hz authoritative sim, even when Host lost and is spectating in queue!
+        const hostCanDrive = isFighting && !this.turnModalOpen && !this.vsSetupOpen && !this.hostPendingTurnPeerId;
+        if (this.activeP1PeerId === 'host') {
+          manualIn = hostCanDrive ? this.input.sampleP1(p1FacingRight) : createEmptyInput();
+          p1In = manualIn;
+        } else {
+          p1In = isFighting ? this.consumeHostPeerInput(this.activeP1PeerId) : createEmptyInput();
+        }
+        if (this.activeP2PeerId === 'host') {
+          manualIn = hostCanDrive ? this.input.sampleP1(!p1FacingRight) : createEmptyInput();
+          p2In = manualIn;
+        } else if (this.activeP2PeerId) {
+          p2In = isFighting ? this.consumeHostPeerInput(this.activeP2PeerId) : createEmptyInput();
+        } else {
+          p2In = createEmptyInput();
+        }
+      } else {
+        manualIn = autoIn || cpuP1In ? null : this.input.sampleP1(p1FacingRight);
+        p1In = autoIn ?? cpuP1In ?? manualIn!;
+        if (isFighting && this.cpuDifficulty === 'human' && !autoIn) {
+          p2In = this.input.sampleP2(!p1FacingRight);
+        }
       }
 
       if (autoIn || cpuP1In) {
@@ -3170,7 +3270,9 @@ class Vf1ViewerApp {
             this.combat.getHudSnapshot(),
             p1FacingRight,
             this.vsWinsP1,
-            this.vsWinsP2
+            this.vsWinsP2,
+            this.vsStreakP1,
+            this.vsStreakP2
           );
         }
         return pausedFrame;
@@ -3179,15 +3281,23 @@ class Vf1ViewerApp {
       this.combat.step(p1In, p2In, rigs.p1, rigs.p2);
       this.moveTester.observeAfterStep(this.combat.p1, manualIn, this.combat.p2);
 
-      // Accumulate 2P Versus cumulative match win stars exactly once per match_end!
+      // Accumulate 2P Versus cumulative pair win stars & win streaks exactly once per match_end!
       if (this.isVersusSessionActive()) {
         if (this.combat.phase === 'match_end') {
           if (!this.vsMatchCounted) {
             this.vsMatchCounted = true;
-            if (this.combat.p1.wins > this.combat.p2.wins) {
-              this.vsWinsP1++;
-            } else if (this.combat.p2.wins > this.combat.p1.wins) {
-              this.vsWinsP2++;
+            if (isOnlineHost) {
+              this.handleHostMatchEnd();
+            } else {
+              if (this.combat.p1.wins > this.combat.p2.wins) {
+                this.vsWinsP1++;
+                this.vsStreakP1++;
+                this.vsStreakP2 = 0;
+              } else if (this.combat.p2.wins > this.combat.p1.wins) {
+                this.vsWinsP2++;
+                this.vsStreakP2++;
+                this.vsStreakP1 = 0;
+              }
             }
           }
         } else {
@@ -3207,11 +3317,23 @@ class Vf1ViewerApp {
 
       const hudSnap = this.combat.getHudSnapshot();
       this.renderArcadeHud(hudSnap);
-      this.renderInputMonitorHud(p1In, p1FacingRight);
+      if (!isOnlineHost || this.activeP1PeerId === 'host') {
+        this.renderInputMonitorHud(p1In, p1FacingRight);
+      } else if (this.activeP2PeerId === 'host' && p2In) {
+        this.renderInputMonitorHud(p2In, !p1FacingRight);
+      }
 
       const renderFrame = this.combat.getRenderFrame();
       if (isOnlineHost) {
-        this.net.broadcastFrame(renderFrame, hudSnap, p1FacingRight, this.vsWinsP1, this.vsWinsP2);
+        this.net.broadcastFrame(
+          renderFrame,
+          hudSnap,
+          p1FacingRight,
+          this.vsWinsP1,
+          this.vsWinsP2,
+          this.vsStreakP1,
+          this.vsStreakP2
+        );
       }
       return renderFrame;
     });
@@ -4807,13 +4929,41 @@ class Vf1ViewerApp {
         : 'Move: A/D/W/S · P: J · K: K · G: L · 投げ: P+G (J+L / U) · ↖+K: サマーソルト · ダウン攻撃: ↑+P / ↓+P';
   }
 
+  private getVisibleMatchEndButtons(): HTMLButtonElement[] {
+    const ids = ['btn-hud-rematch', 'btn-hud-rematch-char', 'btn-hud-yield-queue', 'btn-hud-exit-demo'];
+    const out: HTMLButtonElement[] = [];
+    for (const id of ids) {
+      const btn = document.getElementById(id) as HTMLButtonElement | null;
+      if (btn && btn.style.display !== 'none') out.push(btn);
+    }
+    return out;
+  }
+
+  private stepMatchEndFocus(delta: number): void {
+    const btns = this.getVisibleMatchEndButtons();
+    if (btns.length === 0) return;
+    this.matchEndFocusIdx = (this.matchEndFocusIdx + delta + btns.length) % btns.length;
+    this.syncMatchEndFocusUi();
+  }
+
+  private activateFocusedMatchEndButton(): void {
+    const btns = this.getVisibleMatchEndButtons();
+    const target = btns[this.matchEndFocusIdx] ?? btns[0];
+    if (!target) return;
+    if (target.id === 'btn-hud-rematch') this.triggerHudRematchFn?.();
+    else if (target.id === 'btn-hud-rematch-char') this.triggerHudRematchCharFn?.();
+    else if (target.id === 'btn-hud-yield-queue') this.triggerHudYieldQueueFn?.();
+    else if (target.id === 'btn-hud-exit-demo') this.triggerHudExitDemoFn?.();
+  }
+
   private syncMatchEndFocusUi(): void {
-    document
-      .getElementById('btn-hud-rematch')
-      ?.classList.toggle('gp-focused', this.matchEndFocusIdx === 0);
-    document
-      .getElementById('btn-hud-exit-demo')
-      ?.classList.toggle('gp-focused', this.matchEndFocusIdx === 1);
+    const btns = this.getVisibleMatchEndButtons();
+    if (this.matchEndFocusIdx >= btns.length) this.matchEndFocusIdx = 0;
+    const allIds = ['btn-hud-rematch', 'btn-hud-rematch-char', 'btn-hud-yield-queue', 'btn-hud-exit-demo'];
+    const focusedId = btns[this.matchEndFocusIdx]?.id ?? '';
+    for (const id of allIds) {
+      document.getElementById(id)?.classList.toggle('gp-focused', id === focusedId);
+    }
   }
 
   private updateGamepadStatusUi(): void {
@@ -5263,14 +5413,26 @@ class Vf1ViewerApp {
       this.arcadeModeActive &&
       snap.phase === 'match_end' &&
       (snap.p1.wins >= snap.p2.wins || this.arcadeStageIdx >= ARCADE_STAGE_LADDER.length - 1);
-    // Always keep top-level REMATCH / 終了してデモへ overlay synchronized outside the HUD cache key!
+    // Always keep top-level REMATCH / キャラ変更 / 対戦待ち観戦 / 終了してデモへ overlay synchronized outside the HUD cache key!
     const isVsSession = this.isVersusSessionActive();
+    const myOnlineSlot = this.getMyActivePlayerSlot();
+    const hostLoserAutoRotating =
+      this.netRole === 'host' &&
+      myOnlineSlot !== 0 &&
+      this.hostWaitQueue.length > 0 &&
+      snap.phase === 'match_end' &&
+      ((myOnlineSlot === 1 && snap.p1.wins < snap.p2.wins) ||
+        (myOnlineSlot === 2 && snap.p2.wins < snap.p1.wins));
+    const pendingTurnActive = !!(this.netRole === 'host' ? this.hostPendingTurnPeerId : this.netPendingTurnPeerId);
     const showEndChoices =
       snap.phase === 'match_end' &&
       !isArcadeAutoAdvancing &&
       !this.endingActive &&
       !this.spectateMode &&
-      this.netRole !== 'spectator' &&
+      !this.turnModalOpen &&
+      !pendingTurnActive &&
+      !hostLoserAutoRotating &&
+      (this.netRole === 'offline' || myOnlineSlot !== 0) &&
       !this.attractDemo.active &&
       !this.charSelectActive;
 
@@ -5304,7 +5466,7 @@ class Vf1ViewerApp {
       }
     }
 
-    // Fast-path 2P Versus / Online / Spectator Bottom-Center Win Tally (NO Round or Elapsed Time!)
+    // Fast-path 2P Versus / Online / Spectator Bottom-Center Win Tally + Streak (NO Round or Elapsed Time!)
     const showVsScore =
       isVsSession &&
       !this.endingActive &&
@@ -5314,22 +5476,46 @@ class Vf1ViewerApp {
       this.netRole !== 'offline'
         ? this.formatOnlineHudTag()
         : '';
+    const p1ScoreLabel = this.p1PlayerName.trim() || snap.p1.name;
+    const p2ScoreLabel = this.p2PlayerName.trim() || snap.p2.name;
     const vsScoreKey = showVsScore
-      ? `${snap.p1.name}|${snap.p2.name}|${this.vsWinsP1}|${this.vsWinsP2}|${netTagText}`
+      ? `${p1ScoreLabel}|${p2ScoreLabel}|${this.vsWinsP1}|${this.vsWinsP2}|${this.vsStreakP1}|${this.vsStreakP2}|${netTagText}`
       : 'OFF';
     if (vsScoreKey !== this.lastVsScoreKey) {
       this.lastVsScoreKey = vsScoreKey;
       const vsEl = this.el('hud-vs-score');
       vsEl.classList.toggle('visible', showVsScore);
       if (showVsScore) {
-        this.el('hud-vs-p1-name').textContent = snap.p1.name;
-        this.el('hud-vs-p2-name').textContent = snap.p2.name;
+        this.el('hud-vs-p1-name').textContent = p1ScoreLabel;
+        this.el('hud-vs-p2-name').textContent = p2ScoreLabel;
         this.el('hud-vs-p1-wins').textContent = String(this.vsWinsP1);
         this.el('hud-vs-p2-wins').textContent = String(this.vsWinsP2);
+        const s1El = this.el('hud-vs-p1-streak');
+        const s2El = this.el('hud-vs-p2-streak');
+        s1El.textContent = this.vsStreakP1 >= 1 ? `🔥${this.vsStreakP1}連勝` : '';
+        s1El.style.display = this.vsStreakP1 >= 1 ? '' : 'none';
+        s2El.textContent = this.vsStreakP2 >= 1 ? `🔥${this.vsStreakP2}連勝` : '';
+        s2El.style.display = this.vsStreakP2 >= 1 ? '' : 'none';
         const tagEl = this.el('hud-vs-net-tag');
         tagEl.textContent = netTagText;
         tagEl.style.display = netTagText ? '' : 'none';
       }
+    }
+
+    // Bottom-Right Online Spectator Overlay:
+    //  - Watching (spectator or queued): shows "👁 観戦中" (+ queue position if waiting!)
+    //  - Active Player (1P or 2P): shows compact list of currently spectating player names!
+    this.renderOnlineSpectatorOverlay();
+
+    if (showEndChoices) {
+      const showYieldBtn =
+        this.netRole !== 'offline' &&
+        this.netRole !== 'host' &&
+        myOnlineSlot !== 0 &&
+        this.netQueueList.length > 0;
+      const showCharRematchBtn = !this.arcadeModeActive;
+      this.el('btn-hud-yield-queue').style.display = showYieldBtn ? '' : 'none';
+      this.el('btn-hud-rematch-char').style.display = showCharRematchBtn ? '' : 'none';
     }
     if (showEndChoices !== this.matchEndWasVisible) {
       if (showEndChoices) {
@@ -6983,8 +7169,21 @@ class Vf1ViewerApp {
 
   private formatOnlineHudTag(): string {
     if (this.netRole === 'offline') return '';
+    const mySlot = this.getMyActivePlayerSlot();
+    const myPeerId = this.getMyOnlinePeerId();
+    const qIdx = this.netQueueList.findIndex((q) => q.peerId === myPeerId);
     const roleLabel =
-      this.netRole === 'host' ? '1P HOST' : this.netRole === 'guest' ? '2P GUEST' : '👁 観戦中';
+      mySlot === 1
+        ? this.netRole === 'host'
+          ? '1P HOST'
+          : '1P PLAYER'
+        : mySlot === 2
+          ? this.netRole === 'host'
+            ? '2P HOST'
+            : '2P PLAYER'
+          : qIdx >= 0
+            ? `👁 観戦・順番待ち #${qIdx + 1}`
+            : '👁 観戦中';
     const trLabel =
       this.netStatus.transport === 'p2p_lan'
         ? 'LAN直通'
@@ -6996,8 +7195,401 @@ class Vf1ViewerApp {
               ? 'WS中継'
               : '接続中';
     const ping = this.netStatus.pingMs !== null ? ` ${this.netStatus.pingMs}ms` : '';
-    const specs = this.netStatus.spectatorCount > 0 ? ` · 👁${this.netStatus.spectatorCount}` : '';
+    const specs = this.netSpectatorList.length > 0 ? ` · 👁${this.netSpectatorList.length}` : '';
     return `${roleLabel} · ${this.netStatus.roomCode} · ${trLabel}${ping}${specs}`;
+  }
+
+  private getMyOnlinePeerId(): string {
+    if (this.netRole === 'host') return 'host';
+    return this.net.getPeerId() || this.netStatus.peerId || '';
+  }
+
+  private getMyActivePlayerSlot(): 1 | 2 | 0 {
+    if (this.netRole === 'offline') return 1;
+    const myId = this.getMyOnlinePeerId();
+    if (!myId) return 0;
+    if (myId === this.activeP1PeerId) return 1;
+    if (myId === this.activeP2PeerId) return 2;
+    return 0;
+  }
+
+  private async syncWakeLock(): Promise<void> {
+    const want = this.netRole !== 'offline' || this.spectatorWatchActive;
+    this.wakeLockWanted = want;
+    const navAny = navigator as unknown as {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void>; addEventListener?: (e: string, cb: () => void) => void }> };
+    };
+    if (!want) {
+      if (this.wakeLockSentinel) {
+        const s = this.wakeLockSentinel;
+        this.wakeLockSentinel = null;
+        try {
+          await s.release();
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+    if (!navAny.wakeLock || document.visibilityState !== 'visible' || this.wakeLockSentinel) return;
+    try {
+      const sentinel = await navAny.wakeLock.request('screen');
+      if (!this.wakeLockWanted) {
+        await sentinel.release().catch(() => {});
+        return;
+      }
+      this.wakeLockSentinel = sentinel;
+      sentinel.addEventListener?.('release', () => {
+        if (this.wakeLockSentinel === sentinel) {
+          this.wakeLockSentinel = null;
+        }
+      });
+    } catch {
+      // Browser may block wake lock on low battery / unsupported platform — continue cleanly
+    }
+  }
+
+  private consumeHostPeerInput(peerId: string): FighterInput {
+    let slot = this.hostPeerInputs.get(peerId);
+    if (!slot) {
+      slot = { mask: 0, edgeAccum: 0, buf: createEmptyInput() };
+      this.hostPeerInputs.set(peerId, slot);
+    }
+    const combined = slot.mask | slot.edgeAccum;
+    slot.edgeAccum = 0;
+    return unpackFighterInputMask(combined, slot.buf);
+  }
+
+  private getHostPeerDisplayName(peerId: string): string {
+    if (peerId === 'host') return this.localPlayerName.trim() || 'HOST';
+    const prof = this.hostPeerProfiles.get(peerId);
+    if (prof?.name.trim()) return prof.name.trim();
+    return prof ? `観戦者${prof.anonIdx}` : peerId;
+  }
+
+  private getHostPeerRawName(peerId: string): string {
+    if (peerId === 'host') return this.localPlayerName.trim();
+    return this.hostPeerProfiles.get(peerId)?.name.trim() || '';
+  }
+
+  private getHostPlayerIdentityKey(peerId: string): string {
+    const raw = this.getHostPeerRawName(peerId).toLowerCase();
+    return raw ? `name:${raw}` : `peer:${peerId}`;
+  }
+
+  private getHostPairRecord(p1PeerId: string, p2PeerId: string): { p1Wins: number; p2Wins: number } {
+    if (!p1PeerId || !p2PeerId) return { p1Wins: 0, p2Wins: 0 };
+    const k1 = this.getHostPlayerIdentityKey(p1PeerId);
+    const k2 = this.getHostPlayerIdentityKey(p2PeerId);
+    const [aKey, bKey] = k1 <= k2 ? [k1, k2] : [k2, k1];
+    const rec = this.hostPairRecords.get(`${aKey}||${bKey}`);
+    if (!rec) return { p1Wins: 0, p2Wins: 0 };
+    return k1 === rec.aKey
+      ? { p1Wins: rec.aWins, p2Wins: rec.bWins }
+      : { p1Wins: rec.bWins, p2Wins: rec.aWins };
+  }
+
+  private incrementHostPairWin(winnerPeerId: string, loserPeerId: string): void {
+    if (!winnerPeerId || !loserPeerId) return;
+    const kw = this.getHostPlayerIdentityKey(winnerPeerId);
+    const kl = this.getHostPlayerIdentityKey(loserPeerId);
+    const [aKey, bKey] = kw <= kl ? [kw, kl] : [kl, kw];
+    const pairKey = `${aKey}||${bKey}`;
+    let rec = this.hostPairRecords.get(pairKey);
+    if (!rec) {
+      rec = { aKey, aWins: 0, bWins: 0 };
+      this.hostPairRecords.set(pairKey, rec);
+    }
+    if (kw === rec.aKey) rec.aWins++;
+    else rec.bWins++;
+
+    if (this.hostStreakPeerId === winnerPeerId) {
+      this.hostStreakCount++;
+    } else {
+      this.hostStreakPeerId = winnerPeerId;
+      this.hostStreakCount = 1;
+    }
+    this.syncHostSlotNamesAndScores();
+  }
+
+  private buildHostQueueList(): NetQueueEntry[] {
+    return this.hostWaitQueue.map((peerId) => ({
+      peerId,
+      name: this.getHostPeerDisplayName(peerId),
+    }));
+  }
+
+  private buildHostSpectatorList(): NetSpectatorEntry[] {
+    const out: NetSpectatorEntry[] = [];
+    const seen = new Set<string>();
+    const addIfWatcher = (peerId: string) => {
+      if (!peerId || peerId === this.activeP1PeerId || peerId === this.activeP2PeerId) return;
+      if (seen.has(peerId)) return;
+      seen.add(peerId);
+      out.push({
+        peerId,
+        name: this.getHostPeerDisplayName(peerId),
+        queued: this.hostWaitQueue.includes(peerId),
+      });
+    };
+    // Queue order first, then pure spectators
+    for (const qid of this.hostWaitQueue) addIfWatcher(qid);
+    if (this.activeP1PeerId !== 'host' && this.activeP2PeerId !== 'host') {
+      addIfWatcher('host');
+    }
+    for (const pid of this.hostPeerProfiles.keys()) {
+      addIfWatcher(pid);
+    }
+    return out;
+  }
+
+  private syncHostSlotNamesAndScores(): void {
+    if (this.netRole !== 'host') return;
+    this.p1PlayerName = this.activeP1PeerId ? this.getHostPeerRawName(this.activeP1PeerId) : '';
+    this.p2PlayerName = this.activeP2PeerId ? this.getHostPeerRawName(this.activeP2PeerId) : '';
+    const rec = this.getHostPairRecord(this.activeP1PeerId, this.activeP2PeerId);
+    this.vsWinsP1 = rec.p1Wins;
+    this.vsWinsP2 = rec.p2Wins;
+    this.vsStreakP1 = this.hostStreakPeerId && this.hostStreakPeerId === this.activeP1PeerId ? this.hostStreakCount : 0;
+    this.vsStreakP2 = this.hostStreakPeerId && this.hostStreakPeerId === this.activeP2PeerId ? this.hostStreakCount : 0;
+    this.netQueueList = this.buildHostQueueList();
+    this.netSpectatorList = this.buildHostSpectatorList();
+    this.netPendingTurnPeerId = this.hostPendingTurnPeerId;
+    this.netPendingTurnSlot = this.hostPendingTurnSlot;
+    this.net.setActivePlayerPeerIds(this.activeP1PeerId, this.activeP2PeerId);
+    this.lastHudKey = '';
+    this.lastVsScoreKey = '';
+    this.lastSpectatorOverlayKey = '';
+  }
+
+  private clearHostAutoRotateTimer(): void {
+    if (this.hostAutoRotateTimer !== null) {
+      window.clearTimeout(this.hostAutoRotateTimer);
+      this.hostAutoRotateTimer = null;
+    }
+  }
+
+  private handleHostMatchEnd(): void {
+    if (this.netRole !== 'host') return;
+    const p1Won = this.combat.p1.wins >= this.combat.p2.wins;
+    const winnerSlot: 1 | 2 = p1Won ? 1 : 2;
+    const loserSlot: 1 | 2 = p1Won ? 2 : 1;
+    const winnerPeerId = winnerSlot === 1 ? this.activeP1PeerId : this.activeP2PeerId;
+    const loserPeerId = loserSlot === 1 ? this.activeP1PeerId : this.activeP2PeerId;
+    if (winnerPeerId && loserPeerId) {
+      this.incrementHostPairWin(winnerPeerId, loserPeerId);
+    }
+    this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(true) });
+
+    // Rule: Room creator (Host player) automatically joins the tail of the waiting queue & spectates when losing if anyone is waiting!
+    if (loserPeerId === 'host' && this.hostWaitQueue.length > 0) {
+      this.clearHostAutoRotateTimer();
+      this.hostAutoRotateTimer = window.setTimeout(() => {
+        this.hostAutoRotateTimer = null;
+        if (
+          this.netRole === 'host' &&
+          this.combat.phase === 'match_end' &&
+          this.hostWaitQueue.length > 0 &&
+          ((loserSlot === 1 && this.activeP1PeerId === 'host') ||
+            (loserSlot === 2 && this.activeP2PeerId === 'host'))
+        ) {
+          this.rotateHostSlotToNextInQueue(loserSlot, 'host', true);
+        }
+      }, 2400);
+    }
+  }
+
+  private rotateHostSlotToNextInQueue(
+    vacatedSlot: 1 | 2,
+    leavingPeerId: string,
+    rejoinTail: boolean
+  ): void {
+    if (this.netRole !== 'host') return;
+    this.clearHostAutoRotateTimer();
+    if (rejoinTail && leavingPeerId && !this.hostWaitQueue.includes(leavingPeerId)) {
+      this.hostWaitQueue.push(leavingPeerId);
+    }
+    // Pull first still-connected peer from queue
+    let nextPeerId = '';
+    while (this.hostWaitQueue.length > 0) {
+      const cand = this.hostWaitQueue.shift()!;
+      if (cand === 'host' || this.hostPeerProfiles.has(cand)) {
+        nextPeerId = cand;
+        break;
+      }
+    }
+    if (!nextPeerId) {
+      this.syncHostSlotNamesAndScores();
+      this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(true) });
+      return;
+    }
+    if (vacatedSlot === 1) this.activeP1PeerId = nextPeerId;
+    else this.activeP2PeerId = nextPeerId;
+    this.hostPeerInputs.delete(nextPeerId);
+    this.hostPendingTurnPeerId = nextPeerId;
+    this.hostPendingTurnSlot = vacatedSlot;
+    this.syncHostSlotNamesAndScores();
+    this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(true) });
+    if (nextPeerId === 'host') {
+      void this.audio.unlock().then(() => this.playCombatSfx({ kind: 'coin' }));
+      this.openTurnOrRematchModal('turn');
+    }
+  }
+
+  private confirmHostTurnSelection(peerId: string, fighterId: string, name: string): void {
+    if (this.netRole !== 'host' || !peerId || peerId !== this.hostPendingTurnPeerId) return;
+    const cleanName = (name || '').trim().slice(0, 16);
+    if (peerId === 'host') {
+      this.localPlayerName = cleanName;
+      try {
+        window.localStorage.setItem(NET_PLAYER_NAME_STORAGE_KEY, cleanName);
+      } catch {
+        // ignore
+      }
+    } else {
+      const prof = this.hostPeerProfiles.get(peerId);
+      if (prof) {
+        prof.name = cleanName;
+        prof.fighterId = fighterId;
+      }
+    }
+    if (this.hostPendingTurnSlot === 1) {
+      this.p1FighterId = fighterId;
+      this.el<HTMLSelectElement>('play-p1-select').value = fighterId;
+      this.el<HTMLSelectElement>('p1-fighter-select').value = fighterId;
+      this.el<HTMLSelectElement>('vs-p1-select').value = fighterId;
+    } else {
+      this.p2FighterId = fighterId;
+      this.el<HTMLSelectElement>('play-p2-select').value = fighterId;
+      this.el<HTMLSelectElement>('p2-fighter-select').value = fighterId;
+      this.el<HTMLSelectElement>('vs-p2-select').value = fighterId;
+    }
+    this.hostPendingTurnPeerId = '';
+    this.syncHostSlotNamesAndScores();
+    this.startOnlineHostMatch();
+  }
+
+  private openTurnOrRematchModal(mode: 'turn' | 'rematch_char'): void {
+    this.turnModalOpen = true;
+    this.turnModalMode = mode;
+    const badgeEl = this.el('vs-turn-badge');
+    const titleEl = this.el('vs-turn-title');
+    const subEl = this.el('vs-turn-sub');
+    const nameWrap = this.el('vs-turn-name-wrap');
+    const nameInput = this.el<HTMLInputElement>('vs-turn-name-input');
+    const fighterSel = this.el<HTMLSelectElement>('vs-turn-fighter-select');
+    const confirmBtn = this.el('btn-vs-turn-confirm');
+    const cancelBtn = this.el('btn-vs-turn-cancel');
+
+    const mySlot = mode === 'turn'
+      ? (this.netRole === 'host' ? this.hostPendingTurnSlot : this.netPendingTurnSlot)
+      : this.getMyActivePlayerSlot();
+    const curFighter = mySlot === 2 ? this.p2FighterId : this.p1FighterId;
+    fighterSel.value = curFighter;
+    nameInput.value = this.localPlayerName;
+
+    if (mode === 'turn') {
+      const oppName = mySlot === 1
+        ? (this.p2PlayerName.trim() || this.shortFighterName(this.p2FighterId))
+        : (this.p1PlayerName.trim() || this.shortFighterName(this.p1FighterId));
+      badgeEl.textContent = `🪙 YOUR TURN (${mySlot}P)`;
+      titleEl.textContent = `あなたの順番です！ (${mySlot}P 枠)`;
+      subEl.textContent = `対戦相手: ${oppName} — プレイヤー名と使用キャラを選んで開始してください`;
+      nameWrap.style.display = '';
+      confirmBtn.textContent = '▶ 対戦開始！ (FIGHT!)';
+      cancelBtn.textContent = '⏹ 退出';
+      cancelBtn.style.display = this.netRole === 'host' ? 'none' : '';
+    } else {
+      badgeEl.textContent = '👤 CHARACTER CHANGE';
+      titleEl.textContent = 'キャラ変更して再戦';
+      subEl.textContent = '新しい使用キャラを選んでください（勝ち星・連勝数は維持されます）';
+      nameWrap.style.display = 'none';
+      confirmBtn.textContent = '▶ このキャラで再戦！';
+      cancelBtn.textContent = 'キャンセル';
+      cancelBtn.style.display = '';
+    }
+    this.el('vs-turn-overlay').classList.add('visible');
+  }
+
+  private closeTurnOrRematchModal(): void {
+    this.turnModalOpen = false;
+    this.el('vs-turn-overlay').classList.remove('visible');
+  }
+
+  private renderOnlineSpectatorOverlay(): void {
+    const box = document.getElementById('hud-spectator-box');
+    if (!box) return;
+    const activeOnline =
+      this.netRole !== 'offline' &&
+      !this.onlineLobbyHidden &&
+      !this.attractDemo.active &&
+      !this.charSelectActive &&
+      !this.endingActive;
+    if (!activeOnline) {
+      if (this.lastSpectatorOverlayKey !== 'OFF') {
+        this.lastSpectatorOverlayKey = 'OFF';
+        box.classList.remove('visible');
+        box.textContent = '';
+      }
+      return;
+    }
+    const mySlot = this.getMyActivePlayerSlot();
+    const myPeerId = this.getMyOnlinePeerId();
+    if (mySlot === 0) {
+      const qIdx = this.netQueueList.findIndex((q) => q.peerId === myPeerId);
+      const key = `WATCH|${qIdx}`;
+      if (key === this.lastSpectatorOverlayKey) return;
+      this.lastSpectatorOverlayKey = key;
+      box.textContent = '';
+      const mainEl = document.createElement('div');
+      mainEl.className = 'vf-spec-badge-main';
+      mainEl.textContent = '👁 観戦中';
+      box.appendChild(mainEl);
+      if (qIdx >= 0) {
+        const subEl = document.createElement('div');
+        subEl.className = 'vf-spec-queue-sub';
+        subEl.textContent = `🪙 順番待ち #${qIdx + 1}`;
+        box.appendChild(subEl);
+      }
+      box.classList.add('visible');
+      return;
+    }
+    // Active 1P / 2P player: display compact list of spectating player names!
+    const list = this.netSpectatorList;
+    if (list.length === 0) {
+      if (this.lastSpectatorOverlayKey !== 'EMPTY') {
+        this.lastSpectatorOverlayKey = 'EMPTY';
+        box.classList.remove('visible');
+        box.textContent = '';
+      }
+      return;
+    }
+    const key = `LIST|${list.map((s) => `${s.peerId}:${s.name}:${s.queued ? 1 : 0}`).join(',')}`;
+    if (key === this.lastSpectatorOverlayKey) return;
+    this.lastSpectatorOverlayKey = key;
+    box.textContent = '';
+    const head = document.createElement('div');
+    head.className = 'vf-spec-list-head';
+    head.textContent = `👁 観戦 (${list.length})`;
+    box.appendChild(head);
+    const namesWrap = document.createElement('div');
+    namesWrap.className = 'vf-spec-list-names';
+    for (const s of list) {
+      const row = document.createElement('div');
+      row.className = 'vf-spec-list-item';
+      const nmSpan = document.createElement('span');
+      nmSpan.textContent = s.name;
+      row.appendChild(nmSpan);
+      if (s.queued) {
+        const qTag = document.createElement('span');
+        qTag.className = 'vf-spec-qtag';
+        qTag.textContent = '待';
+        row.appendChild(qTag);
+      }
+      namesWrap.appendChild(row);
+    }
+    box.appendChild(namesWrap);
+    box.classList.add('visible');
   }
 
   private updateVersusModeBadge(): void {
@@ -7116,6 +7708,56 @@ class Vf1ViewerApp {
 
     this.el('btn-net-notice-ok').addEventListener('click', () => this.confirmNetNoticeModal());
     this.el('btn-spec-wait-leave').addEventListener('click', () => this.stopSpectatorWatchAndLeave());
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') {
+        void this.syncWakeLock();
+      }
+    });
+    this.el('btn-vs-turn-confirm').addEventListener('click', () => {
+      const fid = this.el<HTMLSelectElement>('vs-turn-fighter-select').value;
+      const nm = sanitizePlayerName(this.el<HTMLInputElement>('vs-turn-name-input').value);
+      const mode = this.turnModalMode;
+      this.closeTurnOrRematchModal();
+      if (mode === 'turn') {
+        saveLocalPlayerName(nm);
+        if (this.netRole === 'host') {
+          this.confirmHostTurnSelection('host', fid, nm);
+        } else {
+          this.net.sendCtrl({ kind: 'turn_confirm', fighterId: fid, name: nm });
+        }
+        return;
+      }
+      // mode === 'rematch_char'
+      if (this.netRole === 'host') {
+        const mySlot = this.getMyActivePlayerSlot();
+        if (mySlot === 1) {
+          this.p1FighterId = fid;
+          this.el<HTMLSelectElement>('play-p1-select').value = fid;
+          this.el<HTMLSelectElement>('p1-fighter-select').value = fid;
+          this.el<HTMLSelectElement>('vs-p1-select').value = fid;
+        } else if (mySlot === 2) {
+          this.p2FighterId = fid;
+          this.el<HTMLSelectElement>('play-p2-select').value = fid;
+          this.el<HTMLSelectElement>('p2-fighter-select').value = fid;
+          this.el<HTMLSelectElement>('vs-p2-select').value = fid;
+        }
+        this.startOnlineHostMatch();
+      } else if (this.netRole !== 'offline') {
+        this.net.sendCtrl({ kind: 'rematch_char_req', fighterId: fid, name: this.localPlayerName });
+      } else {
+        this.p1FighterId = fid;
+        this.el<HTMLSelectElement>('play-p1-select').value = fid;
+        this.el<HTMLSelectElement>('p1-fighter-select').value = fid;
+        this.enterPlayMode(true);
+      }
+    });
+    this.el('btn-vs-turn-cancel').addEventListener('click', () => {
+      const wasTurn = this.turnModalMode === 'turn';
+      this.closeTurnOrRematchModal();
+      if (wasTurn && this.netRole !== 'offline' && this.netRole !== 'host') {
+        this.leaveOnlineRoom(false, true);
+      }
+    });
     this.el('btn-vs-join-connect').addEventListener('click', () => {
       const code =
         normalizeRoomCodeInput(this.el<HTMLInputElement>('vs-join-room-input').value) ||
@@ -7145,6 +7787,17 @@ class Vf1ViewerApp {
       onStatus: (st) => {
         this.netStatus = st;
         this.netRole = st.role;
+        void this.syncWakeLock();
+        // Whenever any non-host peer receives `welcome` (has peerId), announce profile + queue intent to Host!
+        if ((st.role === 'guest' || st.role === 'spectator') && st.connected && st.peerId && st.peerId !== this.netHelloSentPeerId) {
+          this.netHelloSentPeerId = st.peerId;
+          this.net.sendCtrl({
+            kind: 'peer_hello',
+            name: this.localPlayerName,
+            fighterId: this.p2FighterId,
+            wantsQueue: this.netWantsQueue,
+          });
+        }
         // Play authentic 1993 VF1 ROM Coin Insert chime on Guest the instant 2P join is accepted (`welcome` -> peerId='guest')!
         if (st.role === 'guest' && st.connected && st.peerId === 'guest' && !this.netGuestAcceptedSfxPlayed) {
           this.netGuestAcceptedSfxPlayed = true;
@@ -7166,8 +7819,10 @@ class Vf1ViewerApp {
             if (this.onlineLobbyHidden) {
               this.updateSpectatorWaitCard(
                 this.spectatorWatchRoom,
-                'ルームを検知しました',
-                '対戦開始を待っています…（試合が始まると自動で観戦を再開します）'
+                this.netWantsQueue ? '対戦待ち観戦に接続しました' : 'ルームを検知しました',
+                this.netWantsQueue
+                  ? '現在2名が対戦中です。観戦しながら順番をお待ちください（順番が来ると通知されます）。'
+                  : '対戦開始を待っています…（試合が始まると自動で観戦を再開します）'
               );
             }
           } else if (st.role === 'offline') {
@@ -7193,15 +7848,38 @@ class Vf1ViewerApp {
           this.syncVersusSetupUi();
         }
       },
-      onRemoteInput: (mask) => {
-        // Preserve 1-frame rising edges across jitter by OR-accumulating edge bits until next 60Hz combat tick!
-        this.netGuestInputMask = mask & ~NET_INPUT_EDGE_MASK;
-        this.netGuestEdgeAccum |= mask & NET_INPUT_EDGE_MASK;
+      onAutoQueuedAsSpectator: () => {
+        // 3rd+ Challenger tried "対戦参加 (2P)" on a busy room -> seamlessly switch to Spectate + Waiting Queue!
+        this.netWantsQueue = true;
+        this.netHelloSentPeerId = '';
+        this.spectatorWatchActive = true;
+        this.spectatorWatchRoom =
+          normalizeRoomCodeInput(roomInput.value) || DEFAULT_NET_ROOM_CODE;
+        this.closeVersusSetupModal();
+        this.showSpectatorWaitOverlay(
+          this.spectatorWatchRoom,
+          '対戦中のため待ち行列へ参加します…',
+          '観戦しながら順番をお待ちください。自分の番が来るとキャラ選択画面が表示されます。'
+        );
+      },
+      onRemoteInput: (fromPeerId, mask) => {
+        // Preserve 1-frame rising edges across jitter per peerId (supports guest AND promoted spec-N!)
+        let slot = this.hostPeerInputs.get(fromPeerId);
+        if (!slot) {
+          slot = { mask: 0, edgeAccum: 0, buf: createEmptyInput() };
+          this.hostPeerInputs.set(fromPeerId, slot);
+        }
+        slot.mask = mask & ~NET_INPUT_EDGE_MASK;
+        slot.edgeAccum |= mask & NET_INPUT_EDGE_MASK;
       },
       onRemoteFrame: (pkt) => {
         this.netLatestFrame = pkt;
-        // If Spectator/Guest is waiting for match start and a live frame arrives, reveal arena immediately!
-        if (this.onlineLobbyHidden && !this.netNoticeOpen && (this.netRole === 'spectator' || (this.netRole === 'guest' && !this.vsSetupOpen))) {
+        // If Spectator/Queued/Guest is waiting for match start and a live frame arrives, reveal arena immediately!
+        if (
+          this.onlineLobbyHidden &&
+          !this.netNoticeOpen &&
+          (this.netRole === 'spectator' || (this.netRole === 'guest' && !this.vsSetupOpen))
+        ) {
           this.showArenaForOnlineMatch();
         }
       },
@@ -7210,10 +7888,27 @@ class Vf1ViewerApp {
       },
       onPeerJoined: (peerId, role) => {
         if (this.netRole !== 'host') return;
+        if (!this.hostPeerProfiles.has(peerId)) {
+          this.hostPeerProfiles.set(peerId, {
+            peerId,
+            name: '',
+            fighterId: this.p2FighterId,
+            wantsQueue: role === 'guest',
+            anonIdx: this.hostNextAnonIdx++,
+          });
+        }
         if (role === 'guest') {
           this.netGuestReady = true;
           const isNewGuestJoin = !this.netGuestJoinedSfxPlayed;
-          const shouldAutoStart = isNewGuestJoin && (this.vsSetupOpen || this.onlineLobbyHidden);
+          const hasVacantP2 = !this.activeP2PeerId || this.activeP2PeerId === peerId;
+          if (hasVacantP2) {
+            this.activeP2PeerId = peerId;
+            if (!this.activeP1PeerId) this.activeP1PeerId = 'host';
+          } else if (!this.hostWaitQueue.includes(peerId)) {
+            this.hostWaitQueue.push(peerId);
+          }
+          this.syncHostSlotNamesAndScores();
+          const shouldAutoStart = isNewGuestJoin && hasVacantP2 && (this.vsSetupOpen || this.onlineLobbyHidden);
           if (isNewGuestJoin) {
             this.netGuestJoinedSfxPlayed = true;
             void this.audio.unlock().then(() => {
@@ -7231,7 +7926,7 @@ class Vf1ViewerApp {
               if (
                 this.netPendingAutoStart &&
                 this.netRole === 'host' &&
-                this.netStatus.hasGuest &&
+                this.activeP2PeerId &&
                 (this.vsSetupOpen || this.onlineLobbyHidden) &&
                 !this.netNoticeOpen
               ) {
@@ -7242,41 +7937,76 @@ class Vf1ViewerApp {
             return;
           }
         }
-        // Immediately sync current match config (fighters, stage, ring size, win stars, live match state)
+        this.syncHostSlotNamesAndScores();
+        // Broadcast updated config (including spectator list) to ALL peers so active players see new spectators right away!
         const inMatch = !this.vsSetupOpen && !this.onlineLobbyHidden && this.isPlayMode && !this.attractDemo.active;
-        this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(inMatch) }, peerId);
+        this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(inMatch) });
         this.syncVersusSetupUi();
       },
-      onPeerLeft: (_peerId, role) => {
+      onPeerLeft: (peerId, role) => {
+        if (this.netRole !== 'host') return;
+        this.hostPeerInputs.delete(peerId);
+        this.hostPeerProfiles.delete(peerId);
+        this.hostWaitQueue = this.hostWaitQueue.filter((id) => id !== peerId);
         if (role === 'guest') {
-          this.netGuestInputMask = 0;
-          this.netGuestEdgeAccum = 0;
           this.netGuestReady = false;
           this.netGuestJoinedSfxPlayed = false;
           this.netPendingAutoStart = false;
           this.clearNetAutoStartTimer();
-          this.p2PlayerName = '';
-          this.lastHudKey = '';
-          const roomCode = this.netStatus.roomCode || DEFAULT_NET_ROOM_CODE;
-          if (this.netRole === 'host') {
-            this.hideArenaForOnlineLobby();
-            this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(false) });
-            this.showNetNoticeModal(
-              '対戦相手が切断されました',
-              `まもなくルーム（${roomCode}）の待受メニュー（2P参加待ち）へ自動で戻ります…`,
-              '今すぐ待受メニューへ',
-              () => {
-                if (this.netRole === 'host') {
-                  this.openVersusSetupModal('host');
-                } else {
-                  // If Host's signaling WS also dropped during disconnect, automatically re-open the same room as Host!
-                  this.connectAsOnlineHost(roomCode);
-                }
-              },
-              2200
-            );
-          }
         }
+
+        // Case 1: The peer who was choosing fighter in Turn Ready modal disconnected
+        if (this.hostPendingTurnPeerId === peerId) {
+          const slot = this.hostPendingTurnSlot;
+          this.hostPendingTurnPeerId = '';
+          if (this.hostWaitQueue.length > 0) {
+            this.rotateHostSlotToNextInQueue(slot, '', false);
+            return;
+          }
+          // Nobody else in queue: clear vacated slot and fall through to waiting room if < 2 active
+          if (slot === 1) this.activeP1PeerId = '';
+          else this.activeP2PeerId = '';
+        }
+
+        const wasP1 = this.activeP1PeerId === peerId;
+        const wasP2 = this.activeP2PeerId === peerId;
+        if (wasP1 || wasP2) {
+          const vacatedSlot: 1 | 2 = wasP1 ? 1 : 2;
+          if (this.hostWaitQueue.length > 0) {
+            // Seamless queue promotion: next waiting challenger takes the vacated seat!
+            this.rotateHostSlotToNextInQueue(vacatedSlot, '', false);
+            return;
+          }
+          // Queue is empty -> return Host to waiting room cleanly!
+          this.clearHostAutoRotateTimer();
+          this.activeP1PeerId = 'host';
+          this.activeP2PeerId = '';
+          this.hostPendingTurnPeerId = '';
+          this.syncHostSlotNamesAndScores();
+          const roomCode = this.netStatus.roomCode || DEFAULT_NET_ROOM_CODE;
+          this.hideArenaForOnlineLobby();
+          this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(false) });
+          this.showNetNoticeModal(
+            '対戦相手が切断されました',
+            `まもなくルーム（${roomCode}）の待受メニュー（2P参加待ち）へ自動で戻ります…`,
+            '今すぐ待受メニューへ',
+            () => {
+              if (this.netRole === 'host') {
+                this.openVersusSetupModal('host');
+              } else {
+                this.connectAsOnlineHost(roomCode);
+              }
+            },
+            2200
+          );
+          this.syncVersusSetupUi();
+          return;
+        }
+
+        // Pure spectator or queued watcher left: broadcast updated spectator/queue list!
+        this.syncHostSlotNamesAndScores();
+        const inMatch = !this.vsSetupOpen && !this.onlineLobbyHidden && this.isPlayMode && !this.attractDemo.active;
+        this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(inMatch) });
         this.syncVersusSetupUi();
       },
       onHostClosed: (_reason) => {
@@ -7285,11 +8015,17 @@ class Vf1ViewerApp {
           this.netStatus.roomCode ||
           normalizeRoomCodeInput(roomInput.value) ||
           DEFAULT_NET_ROOM_CODE;
+        this.closeTurnOrRematchModal();
         this.netLatestFrame = null;
         this.netLastRemoteHud = null;
         this.netLoadedMatchKey = '';
+        this.netPendingTurnPeerId = '';
+        this.netQueueList = [];
+        this.netSpectatorList = [];
         this.hideArenaForOnlineLobby();
-        if (prevRole === 'guest') {
+        if (prevRole === 'guest' || (prevRole === 'spectator' && this.netWantsQueue)) {
+          this.spectatorWatchActive = false;
+          this.stopSpectatorReconnectTimer();
           this.closeVersusSetupModal();
           this.showNetNoticeModal(
             '対戦相手が退出しました',
@@ -7302,7 +8038,7 @@ class Vf1ViewerApp {
             }
           );
         } else if (prevRole === 'spectator' || this.spectatorWatchActive) {
-          // Spectator: hide play screen and automatically watch for room recovery to resume spectating!
+          // Pure spectator: hide play screen and automatically watch for room recovery to resume spectating!
           this.spectatorWatchActive = true;
           this.spectatorWatchRoom = prevRoom;
           this.showSpectatorWaitOverlay(
@@ -7312,6 +8048,7 @@ class Vf1ViewerApp {
           );
           this.ensureSpectatorReconnectTimer();
         }
+        void this.syncWakeLock();
       },
     });
 
@@ -7335,6 +8072,11 @@ class Vf1ViewerApp {
     this.el('btn-vs-reset-score').addEventListener('click', () => {
       this.vsWinsP1 = 0;
       this.vsWinsP2 = 0;
+      this.vsStreakP1 = 0;
+      this.vsStreakP2 = 0;
+      this.hostStreakPeerId = '';
+      this.hostStreakCount = 0;
+      this.hostPairRecords.clear();
       this.lastVsScoreKey = '';
       this.syncVersusSetupUi();
       if (this.netRole === 'host') {
@@ -7484,11 +8226,20 @@ class Vf1ViewerApp {
       roundTimerSec: Number(this.el<HTMLSelectElement>('play-timer-select').value) || 30,
       vsWinsP1: this.vsWinsP1,
       vsWinsP2: this.vsWinsP2,
+      p1Streak: this.vsStreakP1,
+      p2Streak: this.vsStreakP2,
+      activeP1PeerId: this.activeP1PeerId,
+      activeP2PeerId: this.activeP2PeerId,
+      queue: this.buildHostQueueList(),
+      spectators: this.buildHostSpectatorList(),
+      pendingTurnPeerId: this.hostPendingTurnPeerId || undefined,
+      pendingTurnSlot: this.hostPendingTurnPeerId ? this.hostPendingTurnSlot : undefined,
+      matchRevision: this.hostMatchRevision,
       inMatch,
     };
   }
 
-  private handleNetCtrlMessage(msg: NetCtrlMessage, _fromPeerId: string): void {
+  private handleNetCtrlMessage(msg: NetCtrlMessage, fromPeerId: string): void {
     if (msg.kind === 'sfx') {
       for (const ev of msg.events) {
         this.playCombatSfx(ev);
@@ -7501,6 +8252,47 @@ class Vf1ViewerApp {
       }
       return;
     }
+    if (msg.kind === 'peer_hello' && this.netRole === 'host') {
+      let prof = this.hostPeerProfiles.get(fromPeerId);
+      if (!prof) {
+        prof = {
+          peerId: fromPeerId,
+          name: '',
+          fighterId: this.p2FighterId,
+          wantsQueue: msg.wantsQueue,
+          anonIdx: this.hostNextAnonIdx++,
+        };
+        this.hostPeerProfiles.set(fromPeerId, prof);
+      }
+      prof.name = (msg.name || '').trim().slice(0, 16);
+      if (msg.fighterId) prof.fighterId = msg.fighterId;
+      prof.wantsQueue = Boolean(msg.wantsQueue);
+
+      const isActive = fromPeerId === this.activeP1PeerId || fromPeerId === this.activeP2PeerId;
+      if (prof.wantsQueue && !isActive) {
+        if (!this.activeP2PeerId) {
+          // Room was waiting for 2P -> seat directly and start!
+          this.activeP2PeerId = fromPeerId;
+          this.p2FighterId = prof.fighterId || this.p2FighterId;
+          this.el<HTMLSelectElement>('play-p2-select').value = this.p2FighterId;
+          this.el<HTMLSelectElement>('p2-fighter-select').value = this.p2FighterId;
+          this.el<HTMLSelectElement>('vs-p2-select').value = this.p2FighterId;
+          this.syncHostSlotNamesAndScores();
+          void this.audio.unlock().then(() => this.playCombatSfx({ kind: 'coin' }));
+          this.startOnlineHostMatch();
+          return;
+        }
+        // Room already has 2 active fighters -> append to waiting queue!
+        if (!this.hostWaitQueue.includes(fromPeerId)) {
+          this.hostWaitQueue.push(fromPeerId);
+        }
+      }
+      this.syncHostSlotNamesAndScores();
+      const inMatch = !this.vsSetupOpen && !this.onlineLobbyHidden && this.isPlayMode && !this.attractDemo.active;
+      this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(inMatch) });
+      this.syncVersusSetupUi();
+      return;
+    }
     if (msg.kind === 'lobby_req' && this.netRole === 'host') {
       this.netPendingAutoStart = false;
       this.clearNetAutoStartTimer();
@@ -7511,16 +8303,26 @@ class Vf1ViewerApp {
       return;
     }
     if (msg.kind === 'guest_pick' && this.netRole === 'host') {
-      this.p2FighterId = msg.p2Id;
-      this.netGuestReady = msg.ready;
-      if (typeof msg.p2PlayerName === 'string') {
-        this.p2PlayerName = msg.p2PlayerName.trim().slice(0, 16);
-        this.lastHudKey = '';
+      const prof = this.hostPeerProfiles.get(fromPeerId);
+      if (prof) {
+        prof.fighterId = msg.p2Id;
+        if (typeof msg.p2PlayerName === 'string') {
+          prof.name = msg.p2PlayerName.trim().slice(0, 16);
+        }
       }
-      this.el<HTMLSelectElement>('play-p2-select').value = this.p2FighterId;
-      this.el<HTMLSelectElement>('p2-fighter-select').value = this.p2FighterId;
-      this.el<HTMLSelectElement>('vs-p2-select').value = this.p2FighterId;
-      this.el<HTMLInputElement>('vs-p2-player-input').value = this.p2PlayerName;
+      if (fromPeerId === this.activeP2PeerId || !this.activeP2PeerId) {
+        this.p2FighterId = msg.p2Id;
+        this.netGuestReady = msg.ready;
+        if (typeof msg.p2PlayerName === 'string') {
+          this.p2PlayerName = msg.p2PlayerName.trim().slice(0, 16);
+          this.lastHudKey = '';
+        }
+        this.el<HTMLSelectElement>('play-p2-select').value = this.p2FighterId;
+        this.el<HTMLSelectElement>('p2-fighter-select').value = this.p2FighterId;
+        this.el<HTMLSelectElement>('vs-p2-select').value = this.p2FighterId;
+        this.el<HTMLInputElement>('vs-p2-player-input').value = this.p2PlayerName;
+      }
+      this.syncHostSlotNamesAndScores();
       this.net.sendCtrl({
         kind: 'match_config',
         config: this.buildHostMatchConfig(!this.vsSetupOpen && !this.onlineLobbyHidden),
@@ -7534,7 +8336,7 @@ class Vf1ViewerApp {
           if (
             this.netPendingAutoStart &&
             this.netRole === 'host' &&
-            this.netStatus.hasGuest &&
+            this.activeP2PeerId &&
             (this.vsSetupOpen || this.onlineLobbyHidden) &&
             !this.netNoticeOpen
           ) {
@@ -7546,7 +8348,52 @@ class Vf1ViewerApp {
       return;
     }
     if (msg.kind === 'rematch_req' && this.netRole === 'host') {
-      this.triggerHudRematchFn?.();
+      if (fromPeerId === this.activeP1PeerId || fromPeerId === this.activeP2PeerId) {
+        this.clearHostAutoRotateTimer();
+        this.el('hud-match-end-actions').classList.remove('visible');
+        this.matchEndWasVisible = false;
+        if (this.isPaused) this.togglePauseState();
+        this.lastHudKey = '';
+        this.vsMatchCounted = false;
+        this.hostMatchRevision++;
+        this.combat.resetMatch();
+        this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(true) });
+      }
+      return;
+    }
+    if (msg.kind === 'rematch_char_req' && this.netRole === 'host') {
+      const slot = fromPeerId === this.activeP1PeerId ? 1 : fromPeerId === this.activeP2PeerId ? 2 : 0;
+      if (slot !== 0) {
+        const prof = this.hostPeerProfiles.get(fromPeerId);
+        if (prof) {
+          prof.fighterId = msg.fighterId;
+          if (typeof msg.name === 'string') prof.name = msg.name.trim().slice(0, 16);
+        }
+        if (slot === 1) {
+          this.p1FighterId = msg.fighterId;
+          this.el<HTMLSelectElement>('play-p1-select').value = msg.fighterId;
+          this.el<HTMLSelectElement>('p1-fighter-select').value = msg.fighterId;
+          this.el<HTMLSelectElement>('vs-p1-select').value = msg.fighterId;
+        } else {
+          this.p2FighterId = msg.fighterId;
+          this.el<HTMLSelectElement>('play-p2-select').value = msg.fighterId;
+          this.el<HTMLSelectElement>('p2-fighter-select').value = msg.fighterId;
+          this.el<HTMLSelectElement>('vs-p2-select').value = msg.fighterId;
+        }
+        this.syncHostSlotNamesAndScores();
+        this.startOnlineHostMatch();
+      }
+      return;
+    }
+    if (msg.kind === 'yield_to_queue' && this.netRole === 'host') {
+      const slot = fromPeerId === this.activeP1PeerId ? 1 : fromPeerId === this.activeP2PeerId ? 2 : 0;
+      if (slot !== 0 && fromPeerId !== 'host' && this.hostWaitQueue.length > 0) {
+        this.rotateHostSlotToNextInQueue(slot, fromPeerId, true);
+      }
+      return;
+    }
+    if (msg.kind === 'turn_confirm' && this.netRole === 'host') {
+      this.confirmHostTurnSelection(fromPeerId, msg.fighterId, msg.name);
       return;
     }
     if (msg.kind === 'match_config' && this.netRole !== 'host') {
@@ -7555,22 +8402,26 @@ class Vf1ViewerApp {
   }
 
   private applyRemoteMatchConfig(cfg: NetMatchConfig): void {
+    const prevPendingTurn = this.netPendingTurnPeerId;
     this.p1FighterId = cfg.p1Id;
     this.p2FighterId = cfg.p2Id;
-    if (typeof cfg.p1PlayerName === 'string') {
-      this.p1PlayerName = cfg.p1PlayerName.trim().slice(0, 16);
-    }
-    if (typeof cfg.p2PlayerName === 'string' && this.netRole !== 'guest') {
-      this.p2PlayerName = cfg.p2PlayerName.trim().slice(0, 16);
-    } else if (typeof cfg.p2PlayerName === 'string' && cfg.p2PlayerName.trim()) {
-      this.p2PlayerName = cfg.p2PlayerName.trim().slice(0, 16);
-    }
+    if (typeof cfg.activeP1PeerId === 'string') this.activeP1PeerId = cfg.activeP1PeerId;
+    if (typeof cfg.activeP2PeerId === 'string') this.activeP2PeerId = cfg.activeP2PeerId;
+    this.netQueueList = Array.isArray(cfg.queue) ? cfg.queue : [];
+    this.netSpectatorList = Array.isArray(cfg.spectators) ? cfg.spectators : [];
+    this.netPendingTurnPeerId = cfg.pendingTurnPeerId || '';
+    this.netPendingTurnSlot = cfg.pendingTurnSlot || 2;
+    this.p1PlayerName = (cfg.p1PlayerName || '').trim().slice(0, 16);
+    this.p2PlayerName = (cfg.p2PlayerName || '').trim().slice(0, 16);
     this.lastHudKey = '';
+    this.lastSpectatorOverlayKey = '';
     this.stageRingId = cfg.stageRingId;
     this.ringSizeMode = (cfg.ringSize as RingSizeMode) || '12';
     this.roundsToWin = cfg.roundsToWin || 2;
     this.vsWinsP1 = cfg.vsWinsP1;
     this.vsWinsP2 = cfg.vsWinsP2;
+    this.vsStreakP1 = cfg.p1Streak ?? 0;
+    this.vsStreakP2 = cfg.p2Streak ?? 0;
     this.lastVsScoreKey = '';
 
     this.el<HTMLSelectElement>('vs-p1-select').value = this.p1FighterId;
@@ -7581,6 +8432,19 @@ class Vf1ViewerApp {
     this.el<HTMLSelectElement>('play-ring-select').value = this.stageRingId;
     this.syncVersusSetupUi();
 
+    const myPeerId = this.getMyOnlinePeerId();
+    const mySlot = this.getMyActivePlayerSlot();
+
+    // Queued challenger's turn arrived! Play ROM coin chime & open Fighter + Name selector modal!
+    if (this.netPendingTurnPeerId && this.netPendingTurnPeerId === myPeerId) {
+      if (prevPendingTurn !== myPeerId || !this.turnModalOpen) {
+        void this.audio.unlock().then(() => this.playCombatSfx({ kind: 'coin' }));
+        this.openTurnOrRematchModal('turn');
+      }
+    } else if (this.turnModalOpen && this.turnModalMode === 'turn') {
+      this.closeTurnOrRematchModal();
+    }
+
     if (!cfg.inMatch) {
       // Match not started yet (or opponent left and host returned to waiting room):
       // Keep the play screen strictly HIDDEN until the match actually begins!
@@ -7590,7 +8454,7 @@ class Vf1ViewerApp {
       } else if (this.netRole === 'spectator' && !this.netNoticeOpen) {
         this.showSpectatorWaitOverlay(
           this.spectatorWatchRoom || this.netStatus.roomCode || DEFAULT_NET_ROOM_CODE,
-          '観戦待機中',
+          this.netWantsQueue ? '対戦待ち観戦中' : '観戦待機中',
           'ホストが対戦を開始するのを待っています…（試合が始まると自動で観戦を再開します）'
         );
       }
@@ -7621,17 +8485,20 @@ class Vf1ViewerApp {
       'name-entry-mode'
     );
 
-    const loadKey = `${cfg.p1Id}|${cfg.p2Id}|${cfg.stageRingId}|${cfg.ringSize}`;
-    if (loadKey !== this.netLoadedMatchKey || !this.isPlayMode) {
+    const rev = cfg.matchRevision ?? 0;
+    const loadKey = `${cfg.p1Id}|${cfg.p2Id}|${cfg.stageRingId}|${cfg.ringSize}|${rev}`;
+    if (loadKey !== this.netLoadedMatchKey || !this.isPlayMode || rev !== this.netLastMatchRevision) {
       this.netLoadedMatchKey = loadKey;
+      this.netLastMatchRevision = rev;
       this.enterPlayMode(false);
-      // For Guest, normal 1P controls (keyboard/gamepad/virtual pad) drive remote P2!
+      // Active remote player (slot 1 OR 2, guest OR promoted spec-N!) uses normal 1P controls!
       this.input.setLocal2P(false);
-      this.input.setEnabled(this.netRole === 'guest');
+      this.input.setEnabled(mySlot !== 0);
     } else {
       this.el('viewport-wrap').classList.add('playing');
-      this.input.setEnabled(this.netRole === 'guest');
+      this.input.setEnabled(mySlot !== 0);
     }
+    this.renderOnlineSpectatorOverlay();
     void this.audio.unlock().then((ok) => {
       if (ok) this.startPlayBgmIfReady();
       this.updateAudioPillUi();
@@ -7655,6 +8522,8 @@ class Vf1ViewerApp {
     const srv = this.resolveCurrentNetServerUrl();
     void this.audio.unlock();
     this.stopSpectatorReconnectTimer();
+    this.clearHostAutoRotateTimer();
+    this.closeTurnOrRematchModal();
     if (this.netNoticeAutoTimer !== null) {
       window.clearTimeout(this.netNoticeAutoTimer);
       this.netNoticeAutoTimer = null;
@@ -7666,17 +8535,32 @@ class Vf1ViewerApp {
     this.hideSpectatorWaitOverlay();
     this.vsWinsP1 = 0;
     this.vsWinsP2 = 0;
+    this.vsStreakP1 = 0;
+    this.vsStreakP2 = 0;
     this.vsMatchCounted = false;
+    this.activeP1PeerId = 'host';
+    this.activeP2PeerId = '';
+    this.hostPeerInputs.clear();
+    this.hostPeerProfiles.clear();
+    this.hostNextAnonIdx = 1;
+    this.hostWaitQueue = [];
+    this.hostPendingTurnPeerId = '';
+    this.hostPairRecords.clear();
+    this.hostStreakPeerId = '';
+    this.hostStreakCount = 0;
+    this.hostMatchRevision = 0;
+    this.netQueueList = [];
+    this.netSpectatorList = [];
     this.netGuestReady = false;
     this.netGuestJoinedSfxPlayed = false;
     this.p1PlayerName = this.localPlayerName;
     this.p2PlayerName = '';
     this.lastHudKey = '';
-    this.netGuestInputMask = 0;
-    this.netGuestEdgeAccum = 0;
+    this.lastSpectatorOverlayKey = '';
     this.el('net-error-msg').textContent = '';
     this.hideArenaForOnlineLobby();
     void this.net.connect({ serverUrl: srv, roomCode, role: 'host' });
+    void this.syncWakeLock();
     this.openVersusSetupModal('host');
   }
 
@@ -7684,6 +8568,7 @@ class Vf1ViewerApp {
     const srv = this.resolveCurrentNetServerUrl();
     void this.audio.unlock();
     this.stopSpectatorReconnectTimer();
+    this.closeTurnOrRematchModal();
     if (this.netNoticeAutoTimer !== null) {
       window.clearTimeout(this.netNoticeAutoTimer);
       this.netNoticeAutoTimer = null;
@@ -7693,27 +8578,43 @@ class Vf1ViewerApp {
     this.el('net-notice-overlay').classList.remove('visible');
     this.spectatorWatchActive = false;
     this.hideSpectatorWaitOverlay();
+    this.netWantsQueue = true;
+    this.netHelloSentPeerId = '';
     this.netLatestFrame = null;
     this.netLastRemoteHud = null;
     this.netLoadedMatchKey = '';
+    this.netLastMatchRevision = -1;
+    this.netQueueList = [];
+    this.netSpectatorList = [];
+    this.netPendingTurnPeerId = '';
     this.netGuestReady = false;
     this.netGuestAcceptedSfxPlayed = false;
     this.p2PlayerName = this.localPlayerName;
     this.lastHudKey = '';
+    this.lastSpectatorOverlayKey = '';
     this.el('net-error-msg').textContent = '';
     this.hideArenaForOnlineLobby();
-    void this.net.connect({ serverUrl: srv, roomCode, role: 'guest' });
+    void this.net.connect({ serverUrl: srv, roomCode, role: 'guest', autoQueueOnFull: true });
+    void this.syncWakeLock();
     this.openVersusSetupModal('guest');
   }
 
   private connectAsOnlineSpectator(roomCode: string): void {
     const srv = this.resolveCurrentNetServerUrl();
     this.stopSpectatorReconnectTimer();
+    this.closeTurnOrRematchModal();
+    this.netWantsQueue = false; // Pure spectator ONLY — never joins the challenger queue!
+    this.netHelloSentPeerId = '';
     this.spectatorWatchActive = true;
     this.spectatorWatchRoom = roomCode;
     this.netLatestFrame = null;
     this.netLastRemoteHud = null;
     this.netLoadedMatchKey = '';
+    this.netLastMatchRevision = -1;
+    this.netQueueList = [];
+    this.netSpectatorList = [];
+    this.netPendingTurnPeerId = '';
+    this.lastSpectatorOverlayKey = '';
     this.el('net-error-msg').textContent = '';
     this.closeVersusSetupModal();
     this.setSidebarOpen(false);
@@ -7724,6 +8625,7 @@ class Vf1ViewerApp {
       'ルームへ接続しています。対戦が始まると自動で観戦画面を表示します。'
     );
     void this.net.connect({ serverUrl: srv, roomCode, role: 'spectator' });
+    void this.syncWakeLock();
   }
 
   /** Hide 3D arena, HUD, virtual pad, and attract demo cleanly while inside online lobby / waiting states */
@@ -7744,6 +8646,8 @@ class Vf1ViewerApp {
     this.moveTester.stopAuto();
     this.input.setEnabled(false);
     this.charSelectActive = false;
+    // CRITICAL: clear any leftover Character Select camera viewOffset & sky background (prevents white screen & clipped camera!)
+    this.viewer.setCharSelectView(false);
     this.endingActive = false;
     this.nameEntry.stop();
     this.el('hud-match-end-actions').classList.remove('visible');
@@ -7756,7 +8660,9 @@ class Vf1ViewerApp {
     this.el('name-entry-overlay').classList.remove('visible');
     this.el('hud-arcade-footer').classList.remove('visible');
     this.el('hud-vs-score').classList.remove('visible');
+    this.el('hud-spectator-box').classList.remove('visible');
     this.lastVsScoreKey = '';
+    this.lastSpectatorOverlayKey = '';
     const wrap = this.el('viewport-wrap');
     wrap.classList.remove(
       'playing',
@@ -7775,7 +8681,11 @@ class Vf1ViewerApp {
     this.onlineLobbyHidden = false;
     this.hideSpectatorWaitOverlay();
     this.el('viewport-wrap').classList.remove('online-lobby-mode');
-    this.viewer.triggerResize();
+    // Reset camera yaw/dist/FOV/viewOffset & refresh WebGL viewport on next paint (fixes intermittent white screen & camera clip!)
+    this.viewer.resetPlayCameraAndView();
+    requestAnimationFrame(() => {
+      this.viewer.triggerResize();
+    });
   }
 
   private showSpectatorWaitOverlay(roomCode: string, title: string, body: string): void {
@@ -8126,6 +9036,9 @@ class Vf1ViewerApp {
     if (!this.romSet || !this.catalog || this.netRole !== 'host') return;
     this.netPendingAutoStart = false;
     this.clearNetAutoStartTimer();
+    this.clearHostAutoRotateTimer();
+    this.hostMatchRevision++;
+    this.syncHostSlotNamesAndScores();
     this.showArenaForOnlineMatch();
     this.closeVersusSetupModal();
     this.setSidebarOpen(false);
@@ -8135,8 +9048,10 @@ class Vf1ViewerApp {
     this.p1CpuEnabled = false;
     this.cpuDifficulty = 'human';
     this.vsMatchCounted = false;
-    this.netGuestInputMask = 0;
-    this.netGuestEdgeAccum = 0;
+    for (const inp of this.hostPeerInputs.values()) {
+      inp.mask = 0;
+      inp.edgeAccum = 0;
+    }
     this.el<HTMLSelectElement>('play-diff-select').value = 'human';
     this.el<HTMLSelectElement>('play-p1-mode-select').value = 'human';
     this.el<HTMLInputElement>('chk-spectate-mode').checked = false;
@@ -8163,9 +9078,11 @@ class Vf1ViewerApp {
       this.updateAudioPillUi();
     });
     this.enterPlayMode(true);
-    // Online Host uses its OWN 1P controls (keyboard/gamepad/virtual pad), NOT local 2P split!
+    // Online Host uses its OWN 1P controls whenever Host holds slot 1 or 2; disabled if Host is spectating!
     this.input.setLocal2P(false);
+    this.input.setEnabled(this.getMyActivePlayerSlot() !== 0);
     this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(true) });
+    this.renderOnlineSpectatorOverlay();
     this.updateVersusModeBadge();
     this.updateArcadeDebugButtonLabel();
   }
@@ -8180,23 +9097,43 @@ class Vf1ViewerApp {
       window.clearTimeout(this.netNoticeAutoTimer);
       this.netNoticeAutoTimer = null;
     }
+    this.clearHostAutoRotateTimer();
+    this.closeTurnOrRematchModal();
     this.netNoticeOpen = false;
     this.netNoticeAction = null;
     this.el('net-notice-overlay').classList.remove('visible');
     this.spectatorWatchActive = false;
+    this.netWantsQueue = false;
+    this.netHelloSentPeerId = '';
     this.stopSpectatorReconnectTimer();
     this.hideSpectatorWaitOverlay();
     this.net.disconnect(silent);
     this.netRole = 'offline';
+    this.activeP1PeerId = 'host';
+    this.activeP2PeerId = '';
+    this.hostPeerInputs.clear();
+    this.hostPeerProfiles.clear();
+    this.hostWaitQueue = [];
+    this.hostPendingTurnPeerId = '';
+    this.hostPairRecords.clear();
+    this.hostStreakPeerId = '';
+    this.hostStreakCount = 0;
+    this.vsStreakP1 = 0;
+    this.vsStreakP2 = 0;
+    this.netQueueList = [];
+    this.netSpectatorList = [];
+    this.netPendingTurnPeerId = '';
     this.netLatestFrame = null;
     this.netLastRemoteHud = null;
     this.netLoadedMatchKey = '';
-    this.netGuestInputMask = 0;
-    this.netGuestEdgeAccum = 0;
+    this.netLastMatchRevision = -1;
     this.netGuestReady = false;
     this.netPendingAutoStart = false;
     this.clearNetAutoStartTimer();
     this.lastVsScoreKey = '';
+    this.lastSpectatorOverlayKey = '';
+    this.el('hud-spectator-box').classList.remove('visible');
+    void this.syncWakeLock();
     this.updateNetStatusUi();
     this.updateVersusModeBadge();
     if (returnToMenu) {

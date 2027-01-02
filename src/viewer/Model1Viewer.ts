@@ -488,6 +488,26 @@ export class Model1Viewer {
     return { p1: this.p1Rig, p2: this.p2Rig };
   }
 
+  public resetPlayCameraAndView(): void {
+    this.charSelectMode = false;
+    this.charSelectOffsetPx = [0, 0];
+    this.scene.background = null;
+    if (this.stageRingHolder) this.stageRingHolder.visible = true;
+    this.latestPlayFrame = null;
+    this.wasIntroCam = false;
+    this.camCurrentYaw = 0;
+    this.camSmoothedDist = 6.2;
+    this.camCurrentHeight = 1.55;
+    this.camCurrentPos.set(0.25, 1.55, 6.2);
+    this.camDesiredPos.set(0.25, 1.55, 6.2);
+    this.camCurrentLook.set(0, 0.92, 0);
+    this.camDesiredLook.set(0, 0.92, 0);
+    this.camera.fov = 32.209;
+    this.camera.position.copy(this.camCurrentPos);
+    this.camera.lookAt(this.camCurrentLook);
+    this.handleResize();
+  }
+
   public setPlayMode(active: boolean): void {
     if (active) {
       this.sceneMode = 'play';
@@ -496,10 +516,7 @@ export class Model1Viewer {
       this.rotAngle = 0;
       this.modelGroup.rotation.y = 0;
       this.simAccumSec = 0;
-      this.camCurrentPos.set(0.25, 1.34, 4.6);
-      this.camCurrentLook.set(0, 1.03, 0);
-      this.camera.position.copy(this.camCurrentPos);
-      this.camera.lookAt(this.camCurrentLook);
+      this.resetPlayCameraAndView();
     } else {
       this.playPaused = false;
       this.controls.enabled = true;
@@ -1058,8 +1075,12 @@ export class Model1Viewer {
   }
 
   private handleResize = (): void => {
-    const w = Math.max(1, this.container.clientWidth);
-    const h = Math.max(1, this.container.clientHeight);
+    const rawW = this.container.clientWidth;
+    const rawH = this.container.clientHeight;
+    // Never shrink WebGL viewport or corrupt camera aspect to 1x1 while container is temporarily hidden/collapsed!
+    if (rawW <= 2 || rawH <= 2) return;
+    const w = rawW;
+    const h = rawH;
     this.camera.aspect = w / h;
     this.applyCameraViewOffset();
     this.renderer.setSize(w, h);
@@ -1517,6 +1538,20 @@ export class Model1Viewer {
     //   Close-combat minimum distance tuned to 80% of v150's zoom (5.7725m @ fovV=32.209° -> ~51.6% screen height,
     //   matching real 1993 VF1 arcade cabinet close framing cleanly without crowding the screen!).
     const V60_R13 = 3.46354;
+    if (
+      !Number.isFinite(this.camCurrentPos.x) ||
+      !Number.isFinite(this.camCurrentPos.y) ||
+      !Number.isFinite(this.camCurrentPos.z) ||
+      !Number.isFinite(this.camCurrentLook.x) ||
+      !Number.isFinite(this.camCurrentYaw) ||
+      !Number.isFinite(this.camSmoothedDist)
+    ) {
+      this.camCurrentYaw = 0;
+      this.camSmoothedDist = 6.2;
+      this.camCurrentHeight = 1.55;
+      this.camCurrentPos.set(0.25, 1.55, 6.2);
+      this.camCurrentLook.set(0, 0.92, 0);
+    }
     const safeAspect = Math.max(0.35, this.camera.aspect);
     const halfFovVRad = (this.camera.fov * Math.PI) / 360;
     const tanHalfH = Math.tan(halfFovVRad) * safeAspect;

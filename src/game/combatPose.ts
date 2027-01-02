@@ -165,6 +165,9 @@ export interface FighterV60MotionTable {
   ck: MotionRef;
   bp: MotionRef;
   bk: MotionRef;
+  /** Exact V60 ROM 0x174[R17] / 0x170[R17] While-Standing Rising Kick (Pai 腿登裏旋脚 B1#198 close / B2#581 far!) */
+  wsK?: MotionRef;
+  wsKFar?: MotionRef;
   /** Authentic 1993 VF1 ↘+P (Down-Forward + P: Akira 猛虎硬爬山, Lau 虎砲, Wolf/Jeffry Upper, etc.) */
   dfP: MotionRef;
   /** Authentic 1993 VF1 ↘+K (Down-Forward + K: Pai 旋裁腿, Lau 地掃腿, Kage 影すくい, Sarah ミラージュキック1段目, etc.) */
@@ -304,6 +307,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     ck: { bank: 2, id: 374 },        // k=28  (24f) Pai Low Sweep
     bp: { bank: 2, id: 331 },        // k=5     (15f) 燕青裏掌 Ensei Back Palm (replaces turn-around k=23 B1#4)!
     bk: { bank: 1, id: 198 },        // k=97    (30f) 高蹴腿 High Crescent Kick (footY=1.45m)!
+    wsK: { bank: 1, id: 198 },       // 0x174[R17] (30f, vid=199) 腿登裏旋脚 While-Standing Rising Spin Kick (close <=1.50m)!
+    wsKFar: { bank: 2, id: 581 },    // 0x170[R17] (30f, vid=823) 腿登裏旋脚 While-Standing Rising Spin Kick (far >1.50m)!
     dfP: { bank: 2, id: 317 },       // Cmd[0]  (24f) 燕青崩拳 Ensei Upper Palm (↘+P)!
     dfK: { bank: 2, id: 524 },       // Cmd[4]  (34f) 旋裁腿 Deep Crouching 410° Low Spin Sweep (↘+K)!
     lowKG: { bank: 2, id: 524 },     // Cmd[18] (34f) 旋裁腿 Low Spin Sweep (↓+K+G, LOW, dmg=30)!
@@ -360,6 +365,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     ck: { bank: 1, id: 7 },          // k=28  (25f) Lau Low Sweep
     bp: { bank: 2, id: 229 },        // k=100   (25f) 斜上掌 Shajousho!
     bk: { bank: 2, id: 582 },        // Cmd[2]  (36f) 虎燕旋風脚 High Spin Kick!
+    wsK: { bank: 1, id: 198 },       // 0x174[R17] (30f, vid=199) 虎燕立ち上がり蹴り (close <=1.50m)!
+    wsKFar: { bank: 1, id: 193 },    // 0x170[R17] (30f, vid=194) 虎燕立ち上がり蹴り (far >1.50m)!
     dfP: { bank: 2, id: 230 },       // k=101   (25f) 虎砲 Kohou Upper Palm (↘+P)!
     dfK: { bank: 2, id: 180 },       // Cmd[4]  (36f) 地掃腿 Deep Crouching 410° Low Spin Sweep (↘+K)!
     lowKG: { bank: 2, id: 180 },     // Cmd[18] (36f) 地掃腿 Low Spin Sweep (↓+K+G, LOW, dmg=35)!
@@ -752,6 +759,7 @@ export function resolveAttackRomClip(
   if (moveId === 'ck') return getMotion(catalog, tbl.ck);
   if (moveId === 'bp') return getMotion(catalog, tbl.bp);
   if (moveId === 'bk') return getMotion(catalog, tbl.bk);
+  if (moveId === 'wsK') return getMotion(catalog, (p1IsFar && tbl.wsKFar) ? tbl.wsKFar : (tbl.wsK ?? tbl.bk));
   if (moveId === 'dfP') return getMotion(catalog, tbl.dfP);
   if (moveId === 'dfK') return getMotion(catalog, tbl.dfK);
   if (moveId === 'jackknife') return getMotion(catalog, tbl.jackknife ?? tbl.dfK);

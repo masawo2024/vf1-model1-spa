@@ -245,6 +245,19 @@ export interface NetFramePacket {
   f1r: number;
   w1: number;
   w2: number;
+  s1?: number;
+  s2?: number;
+}
+
+export interface NetQueueEntry {
+  peerId: string;
+  name: string;
+}
+
+export interface NetSpectatorEntry {
+  peerId: string;
+  name: string;
+  queued: boolean;
 }
 
 export interface NetMatchConfig {
@@ -258,16 +271,30 @@ export interface NetMatchConfig {
   roundTimerSec: number;
   vsWinsP1: number;
   vsWinsP2: number;
+  p1Streak?: number;
+  p2Streak?: number;
+  activeP1PeerId?: string;
+  activeP2PeerId?: string;
+  queue?: NetQueueEntry[];
+  spectators?: NetSpectatorEntry[];
+  pendingTurnPeerId?: string;
+  pendingTurnSlot?: 1 | 2;
+  matchRevision?: number;
   inMatch: boolean;
 }
 
 export type NetCtrlMessage =
   | { kind: 'match_config'; config: NetMatchConfig }
   | { kind: 'sfx'; events: CombatSfxEvent[] }
+  | { kind: 'peer_hello'; name: string; fighterId: string; wantsQueue: boolean }
   | { kind: 'guest_pick'; p2Id: string; ready: boolean; p2PlayerName?: string }
+  | { kind: 'turn_confirm'; fighterId: string; name: string }
+  | { kind: 'yield_to_queue' }
+  | { kind: 'rematch_char_req'; fighterId: string; name?: string }
   | { kind: 'lobby_req' }
   | { kind: 'rematch_req' }
-  | { kind: 'pause_state'; paused: boolean };
+  | { kind: 'pause_state'; paused: boolean }
+  | { kind: 'input'; m: number; s: number };
 
 export interface NetStatusSnapshot {
   connected: boolean;
@@ -295,12 +322,13 @@ interface PeerLink {
 
 export interface VersusNetCallbacks {
   onStatus: (status: NetStatusSnapshot) => void;
-  onRemoteInput: (mask: number, seq: number) => void;
+  onRemoteInput: (fromPeerId: string, mask: number, seq: number) => void;
   onRemoteFrame: (frame: NetFramePacket) => void;
   onCtrl: (msg: NetCtrlMessage, fromPeerId: string) => void;
   onPeerJoined?: (peerId: string, role: 'guest' | 'spectator') => void;
   onPeerLeft?: (peerId: string, role: 'guest' | 'spectator') => void;
   onHostClosed?: (reason: string) => void;
+  onAutoQueuedAsSpectator?: () => void;
 }
 
 export class VersusNetClient {
@@ -318,12 +346,20 @@ export class VersusNetClient {
     { urls: 'stun:stun.l.google.com:19302' },
   ];
   private peers = new Map<string, PeerLink>();
+  private activePlayerPeerIds = new Set<string>(['guest']);
+  private lastConnectOpts: {
+    serverUrl: string;
+    roomCode: string;
+    role: 'host' | 'guest' | 'spectator';
+    autoQueueOnFull?: boolean;
+  } | null = null;
+  private switchingToAutoQueue = false;
   private pingTimer: number | null = null;
   private pingTickCount = 0;
   private lastCtrlFrameSeq = 0;
   private lastSentHudSig = '';
   private lastFullHudSeq = -999;
-  private lastSentGuestMask = -1;
+  private lastSentPlayerMask = -1;
   private readonly cb: VersusNetCallbacks;
 
   constructor(cb: VersusNetCallbacks) {
@@ -334,8 +370,22 @@ export class VersusNetClient {
     return this.role;
   }
 
+  public getPeerId(): string {
+    return this.peerId;
+  }
+
   public getRoomCode(): string {
     return this.roomCode;
+  }
+
+  /**
+   * Host-only: specify which remote peerId(s) currently hold active 1P / 2P player slots
+   * so they receive full 60Hz frame streaming while spectators/queued waiters stay on 30Hz staggered!
+   */
+  public setActivePlayerPeerIds(p1PeerId: string, p2PeerId: string): void {
+    this.activePlayerPeerIds.clear();
+    if (p1PeerId && p1PeerId !== 'host') this.activePlayerPeerIds.add(p1PeerId);
+    if (p2PeerId && p2PeerId !== 'host') this.activePlayerPeerIds.add(p2PeerId);
   }
 
   public isConnected(): boolean {
@@ -345,9 +395,16 @@ export class VersusNetClient {
   public getStatus(): NetStatusSnapshot {
     let transport: NetTransportKind = 'connecting';
     if (this.role === 'host') {
-      const guest = this.peers.get('guest');
-      if (guest) {
-        transport = guest.transport;
+      let activeLink: PeerLink | undefined;
+      for (const pid of this.activePlayerPeerIds) {
+        const found = this.peers.get(pid);
+        if (found) {
+          activeLink = found;
+          break;
+        }
+      }
+      if (activeLink) {
+        transport = activeLink.transport;
       } else {
         const firstPeer = this.peers.values().next().value as PeerLink | undefined;
         transport = firstPeer ? firstPeer.transport : 'p2p_lan';
@@ -378,6 +435,7 @@ export class VersusNetClient {
     serverUrl: string;
     roomCode: string;
     role: 'host' | 'guest' | 'spectator';
+    autoQueueOnFull?: boolean;
   }): Promise<void> {
     this.disconnect();
     const httpUrl = normalizeServerHttpUrl(opts.serverUrl);
@@ -393,10 +451,13 @@ export class VersusNetClient {
       return;
     }
 
+    this.lastConnectOpts = { ...opts, serverUrl: httpUrl, roomCode: room };
+    this.switchingToAutoQueue = false;
     this.role = opts.role;
     this.roomCode = room;
     this.errorText = '';
     this.pingMs = null;
+    this.lastSentPlayerMask = -1;
     this.hasHost = opts.role === 'host';
     this.hasGuest = opts.role === 'guest';
     this.spectatorCount = 0;
@@ -444,6 +505,7 @@ export class VersusNetClient {
 
       ws.addEventListener('close', () => {
         if (this.ws !== ws) return;
+        if (this.switchingToAutoQueue) return;
         const wasOffline = this.role === 'offline';
         this.cleanupPeers();
         this.stopPingLoop();
@@ -511,13 +573,28 @@ export class VersusNetClient {
           }
         }
       } else if (this.role === 'host') {
-        const guest = this.peers.get('guest');
-        if (guest?.rtDc && guest.rtDc.readyState === 'open') {
+        let pingTarget: PeerLink | undefined;
+        for (const pid of this.activePlayerPeerIds) {
+          const found = this.peers.get(pid);
+          if (found?.rtDc && found.rtDc.readyState === 'open') {
+            pingTarget = found;
+            break;
+          }
+        }
+        if (!pingTarget) {
+          for (const p of this.peers.values()) {
+            if (p.rtDc && p.rtDc.readyState === 'open') {
+              pingTarget = p;
+              break;
+            }
+          }
+        }
+        if (pingTarget?.rtDc && pingTarget.rtDc.readyState === 'open') {
           try {
-            guest.rtDc.send(JSON.stringify({ t: 'ping', ts: now }));
+            pingTarget.rtDc.send(JSON.stringify({ t: 'ping', ts: now }));
             sentViaDc = true;
           } catch {
-            // fall through
+            // fall through to WS ping
           }
         }
       }
@@ -726,7 +803,33 @@ export class VersusNetClient {
     const type = String(msg.type || '');
 
     if (type === 'error') {
-      this.errorText = String(msg.message || '接続エラーが発生しました。');
+      const code = String(msg.code || '');
+      const message = String(msg.message || '接続エラーが発生しました。');
+      const isRoomFull =
+        code === 'room_full' ||
+        code === 'guest_taken' ||
+        message.includes('満員') ||
+        message.includes('参加中') ||
+        message.includes('2P');
+      // 3rd+ Challenger joining an active room: seamlessly reconnect as Spectator + Waiting Queue!
+      if (
+        this.role === 'guest' &&
+        isRoomFull &&
+        this.lastConnectOpts?.autoQueueOnFull &&
+        !this.switchingToAutoQueue
+      ) {
+        this.switchingToAutoQueue = true;
+        const { serverUrl, roomCode } = this.lastConnectOpts;
+        this.cb.onAutoQueuedAsSpectator?.();
+        void this.connect({
+          serverUrl,
+          roomCode,
+          role: 'spectator',
+          autoQueueOnFull: false,
+        });
+        return;
+      }
+      this.errorText = message;
       this.emitStatus();
       return;
     }
@@ -839,9 +942,10 @@ export class VersusNetClient {
     }
 
     if (type === 'relay_input' && this.role === 'host') {
+      const from = String(msg.from || 'guest');
       const p = msg.payload as { m?: number; s?: number } | undefined;
       if (p && typeof p.m === 'number') {
-        this.cb.onRemoteInput(p.m, p.s ?? 0);
+        this.cb.onRemoteInput(from, p.m, p.s ?? 0);
       }
       return;
     }
@@ -857,6 +961,10 @@ export class VersusNetClient {
     if (type === 'relay_ctrl') {
       const from = String(msg.from || '');
       const p = msg.payload as NetCtrlMessage | undefined;
+      if (p && p.kind === 'input' && this.role === 'host') {
+        this.cb.onRemoteInput(from, p.m, p.s);
+        return;
+      }
       if (p && p.kind) {
         this.cb.onCtrl(p, from);
       }
@@ -893,7 +1001,7 @@ export class VersusNetClient {
     if (t === 'i' && this.role === 'host') {
       const m = Number(pkt.m || 0);
       const s = Number(pkt.s || 0);
-      this.cb.onRemoteInput(m, s);
+      this.cb.onRemoteInput(fromPeerId, m, s);
       return;
     }
     if (t === 'f' && this.role !== 'host') {
@@ -905,12 +1013,16 @@ export class VersusNetClient {
     }
   }
 
-  /** Guest -> Host: send 16-bit packed FighterInput mask on every change + 6Hz heartbeat (0ms added lag, ~80% less CPU!) */
-  public sendGuestInput(mask: number, seq: number): void {
-    if (this.role !== 'guest') return;
-    const changed = mask !== this.lastSentGuestMask || (mask & NET_INPUT_EDGE_MASK) !== 0;
+  /**
+   * Active remote player (Guest OR promoted Spectator!) -> Host:
+   * Send 16-bit packed FighterInput mask on every change + 6Hz heartbeat (0ms added lag, ~80% less CPU!).
+   * Uses `rtDc` directly over WebRTC, or `relay_input` (guest) / `relay_ctrl` input (promoted spec-N) on WS fallback!
+   */
+  public sendPlayerInput(mask: number, seq: number): void {
+    if (this.role !== 'guest' && this.role !== 'spectator') return;
+    const changed = mask !== this.lastSentPlayerMask || (mask & NET_INPUT_EDGE_MASK) !== 0;
     if (!changed && seq % 10 !== 0) return;
-    this.lastSentGuestMask = mask;
+    this.lastSentPlayerMask = mask;
     const host = this.peers.get('host');
     if (host?.rtDc && host.rtDc.readyState === 'open') {
       try {
@@ -920,23 +1032,30 @@ export class VersusNetClient {
       }
     } else if (host?.useWsFallback || !host) {
       if (changed || seq % 15 === 0) {
-        this.sendWs({ type: 'relay_input', payload: { m: mask, s: seq } });
+        if (this.role === 'guest') {
+          this.sendWs({ type: 'relay_input', payload: { m: mask, s: seq } });
+        } else {
+          this.sendWs({ type: 'relay_ctrl', payload: { kind: 'input', m: mask, s: seq } });
+        }
       }
     }
   }
 
   /**
-   * Host -> Guest (60Hz) & Spectators (30Hz round-robin staggered):
+   * Host -> Active Players (60Hz) & Spectators/Queued Watchers (30Hz round-robin staggered):
+   * - Dynamically checks `activePlayerPeerIds` so promoted `spec-N` fighters get 60Hz while non-active peers stay 30Hz!
    * - Omits redundant HUD payload on steady frames (~60% smaller JSON & lower CPU/DTLS overhead!)
    * - Sends strictly targeted WS fallback (`to: link.peerId`) so WebRTC peers NEVER get duplicate WS traffic!
-   * - Tight backpressure drop on spectators (8KB) so a slow spectator NEVER degrades Host/Guest FPS!
+   * - Tight backpressure drop on spectators (8KB) so a slow spectator NEVER degrades active player FPS!
    */
   public broadcastFrame(
     frame: CombatRenderFrame,
     hud: MatchHudSnapshot,
     p1FacingRight: boolean,
     vsWinsP1: number,
-    vsWinsP2: number
+    vsWinsP2: number,
+    p1Streak = 0,
+    p2Streak = 0
   ): void {
     if (this.role !== 'host' || this.peers.size === 0) return;
     const seq = ++this.lastCtrlFrameSeq;
@@ -946,10 +1065,11 @@ export class VersusNetClient {
     const wsTargets: PeerLink[] = [];
     let specIdx = 0;
     for (const link of this.peers.values()) {
-      const isSpec = link.role === 'spectator';
+      const isActivePlayer = this.activePlayerPeerIds.has(link.peerId);
+      const isSpec = !isActivePlayer;
       if (isSpec) {
         const mySlot = specIdx++;
-        // Spectators receive 30Hz (native 1993 Model 1 motion rate), staggered round-robin across odd/even ticks!
+        // Spectators & queued watchers receive 30Hz (native 1993 Model 1 motion rate), staggered round-robin!
         if (((seq + mySlot) & 1) !== 0) continue;
       }
       if (link.rtDc && link.rtDc.readyState === 'open') {
@@ -957,7 +1077,7 @@ export class VersusNetClient {
         if (link.rtDc.bufferedAmount > maxBuf) continue;
         dcTargets.push(link);
       } else if (link.useWsFallback) {
-        // WS fallback: 30Hz for Guest, 15Hz for Spectators (protects Host main thread & Free Plan quota!)
+        // WS fallback: 30Hz for Active Players, 15Hz for Spectators (protects Host main thread & Free Plan quota!)
         if (isSpec ? (seq & 3) === 0 : (seq & 1) === 0) {
           wsTargets.push(link);
         }
@@ -987,6 +1107,8 @@ export class VersusNetClient {
       w1: vsWinsP1,
       w2: vsWinsP2,
     };
+    if (p1Streak > 0) pkt.s1 = p1Streak;
+    if (p2Streak > 0) pkt.s2 = p2Streak;
     if (includeHud) pkt.hud = hud;
 
     if (dcTargets.length > 0) {

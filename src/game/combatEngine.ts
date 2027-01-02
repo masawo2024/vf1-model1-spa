@@ -1633,8 +1633,8 @@ export class Vf1CombatEngine {
     if (inp.down) {
       this.recentDownFrames[sIdx] = 20;
       this.crouchHoldFrames[sIdx] = Math.min(60, this.crouchHoldFrames[sIdx] + 1);
-      if (this.crouchHoldFrames[sIdx] >= 8) {
-        this.risingFromCrouchFrames[sIdx] = 18;
+      if (this.crouchHoldFrames[sIdx] >= 5 || f.state === 'crouch' || f.state === 'guard_low') {
+        this.risingFromCrouchFrames[sIdx] = 20;
       }
     } else {
       if (this.recentDownFrames[sIdx] > 0) this.recentDownFrames[sIdx]--;
@@ -2861,6 +2861,17 @@ export class Vf1CombatEngine {
         }
       }
       else if (effInp.down) this.startAttack(f, 'ck');
+      else if (
+        !effInp.forward &&
+        !effInp.back &&
+        this.risingFromCrouchFrames[sIdx] > 0 &&
+        (fKey0 === 'pai' || fKey0 === 'lau')
+      ) {
+        // Exact V60 0xFEA557..0xFEA5FB -> 0x170/0x174[R17] While-Standing Kick (しゃがみ→立ち上がり中にK)!
+        // Pai: B1#199 (<=1.50m) / B2#581 (>1.50m) 腿登裏旋脚; Lau: B1#194 虎燕裏旋脚!
+        this.risingFromCrouchFrames[sIdx] = 0;
+        this.startAttack(f, 'wsK');
+      }
       else if (effInp.forward) this.startAttack(f, 'fk');
       else if (effInp.back && fKey0 !== 'wolf' && fKey0 !== 'jeffry') this.startAttack(f, 'bk');
       else this.startAttack(f, 'k');
@@ -3509,7 +3520,7 @@ export class Vf1CombatEngine {
 
     // V60 0xFEAA08 (#3FC00000 = 1.50m): standing P selects 0x0C[R17] stepping punch when dist > 1.50m!
     const opp = f.slot === 0 ? this.p2 : this.p1;
-    f.p1IsFar = moveId === 'p1' && Math.hypot(opp.x - f.x, opp.z - f.z) > 1.50;
+    f.p1IsFar = (moveId === 'p1' || moveId === 'wsK') && Math.hypot(opp.x - f.x, opp.z - f.z) > 1.50;
 
     // Exact V60 B2#39 (vid=281, Sarah/Jacky 0x60[R17] turnK): b[8]=0x01, clip rYaw starts at +172.2° -> 0.0°,
     // so flip facingYaw by 180° immediately on frame 0 so visual start matches current back-turned stance!

@@ -27,6 +27,7 @@ export type MoveId =
   | 'kk'
   | 'fk'
   | 'bk'
+  | 'wsK'
   | 'ck'
   | 'dfK'
   | 'jackknife'
@@ -691,6 +692,26 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     lungeSpeed: 2.6,
     sfxHeavy: true,
   },
+  wsK: {
+    id: 'wsK',
+    label: '腿登裏旋脚 Rising Spin Kick (しゃがみ→立ち上がりK)',
+    startup: 14,
+    active: 5,
+    recovery: 41,
+    damage: 40,
+    hitLevel: 'mid',
+    knockback: 3.4,
+    blockPush: 2.2,
+    launchY: 4.4,
+    hitstun: 28,
+    blockstun: 15,
+    hitstop: 8,
+    activeLimb: 'ankleR',
+    reachOffset: 0.17,
+    hitRadius: 0.20,
+    lungeSpeed: 2.2,
+    sfxHeavy: true,
+  },
   ck: {
     id: 'ck',
     label: 'Low Sweep (↓+K)',
@@ -1225,10 +1246,12 @@ export function getFighterMoveLabel(fighterId: string, moveId: MoveId, prevMove?
     if (moveId === 'fk') return 'ニーキック Knee (→+K)';
   }
   if (key === 'pai') {
+    if (moveId === 'wsK') return '腿登裏旋脚 Rising Spin Kick (立ち上がり中K)';
     if (moveId === 'pppBackflip') return '燕青拳四連バック宙蹴り (P-P-P-↖+K)';
     if (moveId === 'somersault') return '燕青バック宙蹴り Backflip Kick (↖+K)';
   }
   if (key === 'lau') {
+    if (moveId === 'wsK') return '虎燕立ち上がり蹴り Rising Kick (立ち上がり中K)';
     if (moveId === 'pppBackflip') return '虎燕四連バック宙蹴り (P-P-P-↖+K)';
     if (moveId === 'somersault') return '虎燕バック宙蹴り Backflip Kick (↖+K)';
   }
@@ -1446,6 +1469,12 @@ export function getFighterCommandList(fighterId: string): Array<[string, string]
       ['→ + P', 'ライジングエルボー Rising Elbow (中・K派生でダブルジョイントバット)'] as [string, string],
       ['↘ + K (同時)', 'ジャックナイフキック Jackknife Kick (中・V60 Cmd[37] B2#625)'] as [string, string],
     ] : []),
+    ...(key === 'pai' ? [
+      ['立ち上がり中 K', '腿登裏旋脚 Rising Spin Kick (中・しゃがみ→立ち上がり中にK)'] as [string, string],
+    ] : []),
+    ...(key === 'lau' ? [
+      ['立ち上がり中 K', '虎燕立ち上がり蹴り Rising Kick (中・しゃがみ→立ち上がり中にK)'] as [string, string],
+    ] : []),
     ['↘ + P', fl.dfP],
     [key === 'sarah' ? '↘(長押し)+K,K,K' : '↘ + K', fl.dfK],
     ['← + P', fl.bp],
@@ -1542,6 +1571,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     pppkLow: [38, 8, 12, 0], // B2#131 V60 chain (v373) exact ROM Pai P-P-P-↓+K low sweep (peaks f30=9.0)!
     bp: [20, 4, 9, 0],       // B1#4 燕青裏掌
     bk: [30, 6, 11, 0],      // B1#198 高蹴腿
+    wsK: [30, 8, 9, 0],      // B1#198 / B2#581 V60 0x170/0x174[R17] 腿登裏旋脚 (dur30=30, hit=8..9)
     dfP: [24, 5, 11, 0],     // B2#317 燕青崩拳
     dfK: [34, 9, 14, 0],     // B2#524 旋裁腿
     dashP: [40, 14, 23, 0],  // B2#449 翻身掌 (peaks f18..21!)
@@ -1567,6 +1597,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     pppBackflip: [22, 2, 4, 0],  // B1#65 V60 P3 chain v66 Lau P-P-P-↖+K!
     bp: [25, 6, 11, 0],      // B2#229 斜上掌
     bk: [36, 10, 15, 0],     // B2#582 虎燕旋風脚 (peaks f12!)
+    wsK: [30, 8, 9, 0],      // B1#198 / B1#193 V60 0x170/0x174[R17] 虎燕立ち上がり蹴り (dur30=30, hit=8..9)
     dfP: [25, 5, 10, 0],     // B2#230 虎砲
     dfK: [36, 10, 15, 0],    // B2#180 地掃腿
     dashP: [24, 5, 11, 0],   // B2#601 虎燕突き
