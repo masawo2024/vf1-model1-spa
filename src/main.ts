@@ -437,6 +437,7 @@ class Vf1ViewerApp {
   private netNoticeAction: (() => void) | null = null;
   private netNoticeAutoTimer: number | null = null;
   private netLeaveConfirmOpen = false;
+  private netLeaveConfirmStep: 1 | 2 = 1;
   private netLeaveConfirmAction: (() => void) | null = null;
   private onlineLobbyHidden = false;
   private vsSetupMode: 'local' | 'host' | 'guest' | 'join' | 'host_create' = 'local';
@@ -540,7 +541,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v194 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v195 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -7700,9 +7701,40 @@ class Vf1ViewerApp {
     }
     const mySlot = this.getMyActivePlayerSlot();
     const myPeerId = this.getMyOnlinePeerId();
+    const list = this.netSpectatorList;
+    const queue = this.netQueueList;
+    const qPosMap = new Map<string, number>();
+    for (let i = 0; i < queue.length; i++) {
+      qPosMap.set(queue[i].peerId, i + 1);
+    }
+
+    const renderListInto = (target: HTMLElement) => {
+      if (list.length === 0) return;
+      const namesWrap = document.createElement('div');
+      namesWrap.className = 'vf-spec-list-names';
+      for (const s of list) {
+        const row = document.createElement('div');
+        row.className = 'vf-spec-list-item';
+        if (s.peerId === myPeerId) row.classList.add('is-self');
+        const nmSpan = document.createElement('span');
+        nmSpan.textContent = s.peerId === myPeerId ? `${s.name} (自分)` : s.name;
+        row.appendChild(nmSpan);
+        const qPos = qPosMap.get(s.peerId);
+        if (qPos !== undefined) {
+          const qTag = document.createElement('span');
+          qTag.className = 'vf-spec-qtag';
+          qTag.textContent = `待#${qPos}`;
+          row.appendChild(qTag);
+        }
+        namesWrap.appendChild(row);
+      }
+      target.appendChild(namesWrap);
+    };
+
+    const listSig = list.map((s) => `${s.peerId}:${s.name}:${qPosMap.get(s.peerId) ?? 0}`).join(',');
     if (mySlot === 0) {
-      const qIdx = this.netQueueList.findIndex((q) => q.peerId === myPeerId);
-      const key = `WATCH|${qIdx}`;
+      const myQPos = qPosMap.get(myPeerId) ?? 0;
+      const key = `WATCH|${myQPos}|${queue.length}|${listSig}`;
       if (key === this.lastSpectatorOverlayKey) return;
       this.lastSpectatorOverlayKey = key;
       box.textContent = '';
@@ -7710,17 +7742,22 @@ class Vf1ViewerApp {
       mainEl.className = 'vf-spec-badge-main';
       mainEl.textContent = '👁 観戦中';
       box.appendChild(mainEl);
-      if (qIdx >= 0) {
+      if (myQPos > 0) {
         const subEl = document.createElement('div');
         subEl.className = 'vf-spec-queue-sub';
-        subEl.textContent = `🪙 順番待ち #${qIdx + 1}`;
+        subEl.textContent = `🪙 順番待ち ${myQPos}番目 / 全${queue.length}人`;
+        box.appendChild(subEl);
+      } else if (queue.length > 0) {
+        const subEl = document.createElement('div');
+        subEl.className = 'vf-spec-queue-sub';
+        subEl.textContent = `🪙 対戦待ち: ${queue.length}人`;
         box.appendChild(subEl);
       }
+      renderListInto(box);
       box.classList.add('visible');
       return;
     }
-    // Active 1P / 2P player: display compact list of spectating player names!
-    const list = this.netSpectatorList;
+    // Active 1P / 2P player: display compact list of spectating & waiting player names!
     if (list.length === 0) {
       if (this.lastSpectatorOverlayKey !== 'EMPTY') {
         this.lastSpectatorOverlayKey = 'EMPTY';
@@ -7729,31 +7766,16 @@ class Vf1ViewerApp {
       }
       return;
     }
-    const key = `LIST|${list.map((s) => `${s.peerId}:${s.name}:${s.queued ? 1 : 0}`).join(',')}`;
+    const key = `LIST|${listSig}`;
     if (key === this.lastSpectatorOverlayKey) return;
     this.lastSpectatorOverlayKey = key;
     box.textContent = '';
     const head = document.createElement('div');
     head.className = 'vf-spec-list-head';
-    head.textContent = `👁 観戦 (${list.length})`;
+    head.textContent =
+      queue.length > 0 ? `👁 観戦 (${list.length}) · 待${queue.length}` : `👁 観戦 (${list.length})`;
     box.appendChild(head);
-    const namesWrap = document.createElement('div');
-    namesWrap.className = 'vf-spec-list-names';
-    for (const s of list) {
-      const row = document.createElement('div');
-      row.className = 'vf-spec-list-item';
-      const nmSpan = document.createElement('span');
-      nmSpan.textContent = s.name;
-      row.appendChild(nmSpan);
-      if (s.queued) {
-        const qTag = document.createElement('span');
-        qTag.className = 'vf-spec-qtag';
-        qTag.textContent = '待';
-        row.appendChild(qTag);
-      }
-      namesWrap.appendChild(row);
-    }
-    box.appendChild(namesWrap);
+    renderListInto(box);
     box.classList.add('visible');
   }
 
@@ -7882,6 +7904,17 @@ class Vf1ViewerApp {
     this.el('btn-net-notice-ok').addEventListener('click', () => this.confirmNetNoticeModal());
     this.el('btn-net-leave-cancel').addEventListener('click', () => this.closeLeaveOnlineConfirm());
     this.el('btn-net-leave-confirm').addEventListener('click', () => {
+      // Double confirmation specifically for Room Host so accidental tap never closes everyone's room!
+      if (this.netRole === 'host' && this.netLeaveConfirmStep === 1) {
+        this.netLeaveConfirmStep = 2;
+        this.el('net-leave-confirm-title').textContent = '⚠ 最終確認: 本当にルームを終了しますか？ (2/2)';
+        this.el('net-leave-confirm-body').textContent =
+          'この操作は取り消せません。現在接続中の対戦者・観戦者全員が切断されます。本当に退出してよろしいですか？';
+        const btn = this.el('btn-net-leave-confirm');
+        btn.textContent = '本当にルームを終了する';
+        btn.classList.add('danger-confirm');
+        return;
+      }
       const cb = this.netLeaveConfirmAction;
       this.closeLeaveOnlineConfirm();
       cb?.();
@@ -9010,26 +9043,38 @@ class Vf1ViewerApp {
 
   private requestLeaveOnlineConfirm(onConfirm: () => void): void {
     this.netLeaveConfirmOpen = true;
+    this.netLeaveConfirmStep = 1;
     this.netLeaveConfirmAction = onConfirm;
     const titleEl = this.el('net-leave-confirm-title');
     const bodyEl = this.el('net-leave-confirm-body');
+    const confirmBtn = this.el('btn-net-leave-confirm');
+    confirmBtn.classList.remove('danger-confirm');
     if (this.netRole === 'host') {
-      titleEl.textContent = 'ルームを終了して退出しますか？';
+      titleEl.textContent = 'ルームを終了して退出しますか？ (1/2)';
       bodyEl.textContent =
-        'ルーム開設者が退出するとルームが閉じられ、対戦中・観戦中の全員が切断されます。本当に退出しますか？';
+        'ルーム開設者が退出するとルームが閉じられ、対戦中・観戦中の全員が切断されます。最終確認へ進みますか？';
+      confirmBtn.textContent = '次へ（最終確認）';
     } else if (this.netRole === 'spectator' && !this.netWantsQueue) {
       titleEl.textContent = '観戦を終了しますか？';
       bodyEl.textContent = '観戦を終了してルームから退出します。よろしいですか？';
+      confirmBtn.textContent = '退出する';
     } else {
       titleEl.textContent = 'ルームから退出しますか？';
       bodyEl.textContent = '現在のルームから退出します。本当に退出しますか？';
+      confirmBtn.textContent = '退出する';
     }
     this.el('net-leave-confirm-overlay').classList.add('visible');
   }
 
   private closeLeaveOnlineConfirm(): void {
     this.netLeaveConfirmOpen = false;
+    this.netLeaveConfirmStep = 1;
     this.netLeaveConfirmAction = null;
+    const confirmBtn = document.getElementById('btn-net-leave-confirm');
+    if (confirmBtn) {
+      confirmBtn.classList.remove('danger-confirm');
+      confirmBtn.textContent = '退出する';
+    }
     this.el('net-leave-confirm-overlay').classList.remove('visible');
   }
 

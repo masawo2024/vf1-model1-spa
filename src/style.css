@@ -3622,9 +3622,20 @@ input[type='range'] {
   align-items: center;
   gap: 4px;
   white-space: nowrap;
-  max-width: 140px;
+  max-width: 148px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.vf-spec-list-item.is-self {
+  color: #fef08a;
+  font-weight: 900;
+}
+
+.btn.danger-confirm {
+  background: linear-gradient(180deg, #ef4444, #b91c1c);
+  color: #ffffff;
+  border: 1px solid #fca5a5;
 }
 
 .vf-spec-qtag {
