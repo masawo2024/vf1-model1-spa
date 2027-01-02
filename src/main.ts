@@ -492,7 +492,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v182 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v183 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1348,11 +1348,15 @@ class Vf1ViewerApp {
                 </div>
               </div>
 
-              <!-- Re-Join / Join Menu Box (shown when Guest returns to Join Menu after Host leaves) -->
+              <!-- Join Menu Box (opened from Sidebar "対戦参加 (2P)" or after Host leaves) -->
               <div id="vs-join-form" class="vs-join-form" style="display:none;">
                 <label class="field" style="margin:0;">
                   ルーム番号 (ROOM CODE)
                   <input id="vs-join-room-input" type="text" class="text-input" style="text-transform:uppercase;font-family:var(--font-mono);font-size:15px;font-weight:800;letter-spacing:0.08em;" maxlength="16" value="VF-1234" placeholder="VF-1234" />
+                </label>
+                <label class="field" style="margin:8px 0 0;">
+                  2P FIGHTER（使用キャラ）
+                  <select id="vs-join-p2-select" class="vs-select"></select>
                 </label>
                 <div id="vs-join-error" class="net-error-msg"></div>
               </div>
@@ -1548,8 +1552,9 @@ class Vf1ViewerApp {
     const playP2Sel = this.el<HTMLSelectElement>('play-p2-select');
     const vsP1Sel = this.el<HTMLSelectElement>('vs-p1-select');
     const vsP2Sel = this.el<HTMLSelectElement>('vs-p2-select');
+    const vsJoinP2Sel = this.el<HTMLSelectElement>('vs-join-p2-select');
     for (const f of VF1_FIGHTER_BLOCKS) {
-      for (const sel of [p1Sel, p2Sel, playP1Sel, playP2Sel, vsP1Sel, vsP2Sel]) {
+      for (const sel of [p1Sel, p2Sel, playP1Sel, playP2Sel, vsP1Sel, vsP2Sel, vsJoinP2Sel]) {
         const opt = document.createElement('option');
         opt.value = f.id;
         opt.textContent = f.name;
@@ -1562,6 +1567,7 @@ class Vf1ViewerApp {
     playP2Sel.value = this.p2FighterId;
     vsP1Sel.value = this.p1FighterId;
     vsP2Sel.value = this.p2FighterId;
+    vsJoinP2Sel.value = this.p2FighterId;
 
     // Populate stage ring selectors
     const ringSel = this.el<HTMLSelectElement>('stage-ring-select');
@@ -7157,9 +7163,7 @@ class Vf1ViewerApp {
               `まもなくルーム（${roomCode}）の待受メニュー（2P参加待ち）へ自動で戻ります…`,
               '今すぐ待受メニューへ',
               () => {
-                if (this.netRole === 'host' && this.netStatus.hasGuest) {
-                  this.startOnlineHostMatch();
-                } else {
+                if (this.netRole === 'host') {
                   this.openVersusSetupModal('host');
                 }
               },
@@ -7251,7 +7255,11 @@ class Vf1ViewerApp {
       }
       const code = normalizeRoomCodeInput(roomInput.value) || DEFAULT_NET_ROOM_CODE;
       roomInput.value = code;
-      this.connectAsOnlineGuest(code);
+      this.el<HTMLInputElement>('vs-join-room-input').value = code;
+      this.el<HTMLSelectElement>('vs-join-p2-select').value = this.p2FighterId;
+      this.el('vs-join-error').textContent = '';
+      this.hideArenaForOnlineLobby();
+      this.openVersusSetupModal('join');
     });
 
     this.el('btn-net-spectate').addEventListener('click', () => {
@@ -7295,10 +7303,17 @@ class Vf1ViewerApp {
         this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(false) });
       }
     });
+    this.el<HTMLSelectElement>('vs-join-p2-select').addEventListener('change', (e) => {
+      this.p2FighterId = (e.target as HTMLSelectElement).value;
+      this.el<HTMLSelectElement>('play-p2-select').value = this.p2FighterId;
+      this.el<HTMLSelectElement>('p2-fighter-select').value = this.p2FighterId;
+      this.el<HTMLSelectElement>('vs-p2-select').value = this.p2FighterId;
+    });
     this.el<HTMLSelectElement>('vs-p2-select').addEventListener('change', (e) => {
       this.p2FighterId = (e.target as HTMLSelectElement).value;
       this.el<HTMLSelectElement>('play-p2-select').value = this.p2FighterId;
       this.el<HTMLSelectElement>('p2-fighter-select').value = this.p2FighterId;
+      this.el<HTMLSelectElement>('vs-join-p2-select').value = this.p2FighterId;
       if (this.netRole === 'host') {
         this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(false) });
       } else if (this.netRole === 'guest') {
@@ -7649,6 +7664,7 @@ class Vf1ViewerApp {
     this.setSidebarOpen(false);
     this.el<HTMLSelectElement>('vs-p1-select').value = this.p1FighterId;
     this.el<HTMLSelectElement>('vs-p2-select').value = this.p2FighterId;
+    this.el<HTMLSelectElement>('vs-join-p2-select').value = this.p2FighterId;
     this.el<HTMLSelectElement>('vs-stage-select').value = this.stageRingId;
     this.el('vs-setup-overlay').classList.add('visible');
     this.syncVersusSetupUi(mode);
@@ -7735,12 +7751,12 @@ class Vf1ViewerApp {
 
     if (mode === 'join') {
       titleEl.textContent = '🎮 対戦参加メニュー (2P)';
-      subEl.textContent = 'ルーム番号を入力して対戦に参加、または自分がルームを作成できます';
+      subEl.textContent = 'ルーム番号と 2P キャラを選んで「対戦参加 (2P)」を押すと対戦が始まります';
       roomBar.style.display = 'none';
       startBtn.style.display = 'none';
       readyBtn.style.display = 'none';
       leaveBtn.style.display = 'none';
-      hintEl.textContent = 'ホストがルームを開き直したら「🎮 対戦参加 (2P)」で再入室できます。';
+      hintEl.textContent = '「🎮 対戦参加 (2P)」を押すとコイン投入音が鳴り、確認不要で対戦が始まります。';
     } else if (mode === 'local') {
       titleEl.textContent = '⚔ LOCAL 2P VERSUS';
       const summary = this.input.getConnectedGamepadSummary();
@@ -7824,6 +7840,8 @@ class Vf1ViewerApp {
       sel.dispatchEvent(new Event('change'));
     };
     if (this.vsSetupMode === 'join') {
+      if (gpSys.leftPressed) cycleSelect('vs-join-p2-select', -1);
+      if (gpSys.rightPressed) cycleSelect('vs-join-p2-select', 1);
       if (gpSys.startPressed || gpSys.confirmPressed) {
         this.el('btn-vs-join-connect').click();
       }

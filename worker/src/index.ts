@@ -161,8 +161,8 @@ export class Vf1Room {
     }
   }
 
-  private broadcastRoomInfo(roomCode: string): void {
-    const peers = this.getPeers();
+  private broadcastRoomInfo(roomCode: string, excludeWs?: WebSocket): void {
+    const peers = excludeWs ? this.getPeers().filter((p) => p.ws !== excludeWs) : this.getPeers();
     const hasHost = peers.some((p) => p.meta.role === 'host');
     const hasGuest = peers.some((p) => p.meta.role === 'guest');
     const spectators = peers.filter((p) => p.meta.role === 'spectator').map((p) => p.meta.peerId);
@@ -371,7 +371,7 @@ export class Vf1Room {
           role: departed.role,
         });
       }
-      this.broadcastRoomInfo(roomCode);
+      this.broadcastRoomInfo(roomCode, ws);
     }
   }
 

@@ -357,7 +357,7 @@ export class VersusNetClient {
       roomCode: this.roomCode,
       peerId: this.peerId,
       hasHost: this.hasHost,
-      hasGuest: this.hasGuest,
+      hasGuest: this.role === 'host' ? this.peers.has('guest') : this.hasGuest,
       spectatorCount: this.spectatorCount,
       transport,
       pingMs: this.pingMs,
@@ -726,7 +726,8 @@ export class VersusNetClient {
 
     if (type === 'room_info') {
       this.hasHost = Boolean(msg.hasHost);
-      this.hasGuest = Boolean(msg.hasGuest);
+      // On Host, active peer map is authoritative (prevents stale closing-socket room_info from reporting hasGuest=true!)
+      this.hasGuest = this.role === 'host' ? this.peers.has('guest') : Boolean(msg.hasGuest);
       this.spectatorCount = Number(msg.spectatorCount || 0);
       this.emitStatus();
       return;
@@ -750,6 +751,8 @@ export class VersusNetClient {
       if (pid) {
         this.lastFullHudSeq = -999;
         this.createPeerLink(pid, prole, true);
+        if (prole === 'guest') this.hasGuest = true;
+        this.emitStatus();
         // Send initial match config via WS immediately too so peer gets setup right away
         this.cb.onPeerJoined?.(pid, prole);
       }
@@ -760,8 +763,9 @@ export class VersusNetClient {
       const pid = String(msg.peerId || '');
       const prole = msg.role === 'spectator' ? 'spectator' : 'guest';
       this.removePeer(pid);
-      this.cb.onPeerLeft?.(pid, prole);
+      if (prole === 'guest') this.hasGuest = false;
       this.emitStatus();
+      this.cb.onPeerLeft?.(pid, prole);
       return;
     }
 
