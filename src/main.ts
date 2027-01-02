@@ -451,7 +451,7 @@ class Vf1ViewerApp {
     string,
     { peerId: string; name: string; fighterId: string; wantsQueue: boolean; anonIdx: number }
   >();
-  private hostNextAnonIdx = 1;
+  private hostNextAnonIdx = 2;
   private hostWaitQueue: string[] = [];
   private hostPendingTurnPeerId = '';
   private hostPendingTurnSlot: 1 | 2 = 2;
@@ -468,6 +468,7 @@ class Vf1ViewerApp {
   private netSpectatorList: NetSpectatorEntry[] = [];
   private netPendingTurnPeerId = '';
   private netPendingTurnSlot: 1 | 2 = 2;
+  private netAwaitingTurnStart = false;
   private netRematchReadyPeers: string[] = [];
   private netLastMatchRevision = -1;
   private turnModalOpen = false;
@@ -539,7 +540,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v193 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v194 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -5498,6 +5499,7 @@ class Vf1ViewerApp {
       !this.spectateMode &&
       !this.turnModalOpen &&
       !pendingTurnActive &&
+      !this.netAwaitingTurnStart &&
       (this.netRole === 'offline' || myOnlineSlot !== 0) &&
       !this.attractDemo.active &&
       !this.charSelectActive;
@@ -5542,8 +5544,10 @@ class Vf1ViewerApp {
       this.netRole !== 'offline'
         ? this.formatOnlineHudTag()
         : '';
-    const p1ScoreLabel = this.p1PlayerName.trim() || snap.p1.name;
-    const p2ScoreLabel = this.p2PlayerName.trim() || snap.p2.name;
+    const p1ScoreLabel =
+      this.p1PlayerName.trim() || (this.netRole === 'offline' && isVsSession ? '名無し1' : snap.p1.name);
+    const p2ScoreLabel =
+      this.p2PlayerName.trim() || (this.netRole === 'offline' && isVsSession ? '名無し2' : snap.p2.name);
     const vsScoreKey = showVsScore
       ? `${p1ScoreLabel}|${p2ScoreLabel}|${this.vsWinsP1}|${this.vsWinsP2}|${this.vsStreakP1}|${this.vsStreakP2}|${netTagText}`
       : 'OFF';
@@ -5699,8 +5703,8 @@ class Vf1ViewerApp {
     this.el('hud-p2-name').textContent = snap.p2.name;
     const p1PlEl = this.el('hud-p1-player');
     const p2PlEl = this.el('hud-p2-player');
-    const p1Pl = isVsSession ? this.p1PlayerName.trim() : '';
-    const p2Pl = isVsSession ? this.p2PlayerName.trim() : '';
+    const p1Pl = isVsSession ? (this.p1PlayerName.trim() || '名無し1') : '';
+    const p2Pl = isVsSession ? (this.p2PlayerName.trim() || '名無し2') : '';
     p1PlEl.textContent = p1Pl;
     p1PlEl.style.display = p1Pl ? '' : 'none';
     p2PlEl.textContent = p2Pl;
@@ -7366,10 +7370,10 @@ class Vf1ViewerApp {
   }
 
   private getHostPeerDisplayName(peerId: string): string {
-    if (peerId === 'host') return this.localPlayerName.trim() || 'HOST';
+    if (peerId === 'host') return this.localPlayerName.trim() || '名無し1';
     const prof = this.hostPeerProfiles.get(peerId);
     if (prof?.name.trim()) return prof.name.trim();
-    return prof ? `観戦者${prof.anonIdx}` : peerId;
+    return prof ? `名無し${prof.anonIdx}` : peerId;
   }
 
   private getHostPeerRawName(peerId: string): string {
@@ -7450,8 +7454,8 @@ class Vf1ViewerApp {
 
   private syncHostSlotNamesAndScores(): void {
     if (this.netRole !== 'host') return;
-    this.p1PlayerName = this.activeP1PeerId ? this.getHostPeerRawName(this.activeP1PeerId) : '';
-    this.p2PlayerName = this.activeP2PeerId ? this.getHostPeerRawName(this.activeP2PeerId) : '';
+    this.p1PlayerName = this.activeP1PeerId ? this.getHostPeerDisplayName(this.activeP1PeerId) : '';
+    this.p2PlayerName = this.activeP2PeerId ? this.getHostPeerDisplayName(this.activeP2PeerId) : '';
     const rec = this.getHostPairRecord(this.activeP1PeerId, this.activeP2PeerId);
     this.vsWinsP1 = rec.p1Wins;
     this.vsWinsP2 = rec.p2Wins;
@@ -7811,11 +7815,13 @@ class Vf1ViewerApp {
 
     p1NameInput.addEventListener('input', () => {
       const nm = sanitizePlayerName(p1NameInput.value);
-      this.p1PlayerName = nm;
       if (this.netRole === 'host' || this.vsSetupMode === 'host') {
         saveLocalPlayerName(nm);
         joinNameInput.value = nm;
+        this.p1PlayerName = nm || '名無し1';
         this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(false) });
+      } else {
+        this.p1PlayerName = nm;
       }
       this.lastHudKey = '';
     });
@@ -7896,9 +7902,13 @@ class Vf1ViewerApp {
       this.closeTurnOrRematchModal();
       if (mode === 'turn') {
         saveLocalPlayerName(nm);
+        this.el('hud-match-end-actions').classList.remove('visible');
+        this.matchEndWasVisible = false;
         if (this.netRole === 'host') {
           this.confirmHostTurnSelection('host', fid, nm);
         } else {
+          // Suppress any stale match-end buttons while waiting ~30-80ms for Host's new match_config!
+          this.netAwaitingTurnStart = true;
           this.net.sendCtrl({ kind: 'turn_confirm', fighterId: fid, name: nm });
         }
         return;
@@ -8670,11 +8680,22 @@ class Vf1ViewerApp {
     );
 
     const rev = cfg.matchRevision ?? 0;
+    const isNewMatchRev = rev !== this.netLastMatchRevision;
     const loadKey = `${cfg.p1Id}|${cfg.p2Id}|${cfg.stageRingId}|${cfg.ringSize}|${rev}`;
-    if (loadKey !== this.netLoadedMatchKey || !this.isPlayMode || rev !== this.netLastMatchRevision) {
+    if (loadKey !== this.netLoadedMatchKey || !this.isPlayMode || isNewMatchRev) {
       this.netLoadedMatchKey = loadKey;
       this.netLastMatchRevision = rev;
-      this.enterPlayMode(false);
+      if (isNewMatchRev) {
+        // Clear previous match's HUD & frame queue BEFORE enterPlayMode so match_end NEVER flashes on turn start!
+        this.netAwaitingTurnStart = false;
+        this.netLastRemoteHud = null;
+        this.netLatestFrame = null;
+        this.netFrameQueue = [];
+        this.netMissedFrameStreak = 0;
+        this.el('hud-match-end-actions').classList.remove('visible');
+        this.matchEndWasVisible = false;
+      }
+      this.enterPlayMode(isNewMatchRev);
       // Active remote player (slot 1 OR 2, guest OR promoted spec-N!) uses normal 1P controls!
       this.input.setLocal2P(false);
       this.input.setEnabled(mySlot !== 0);
@@ -8727,12 +8748,13 @@ class Vf1ViewerApp {
     this.activeP2PeerId = '';
     this.hostPeerInputs.clear();
     this.hostPeerProfiles.clear();
-    this.hostNextAnonIdx = 1;
+    this.hostNextAnonIdx = 2;
     this.hostWaitQueue = [];
     this.hostPendingTurnPeerId = '';
     this.hostRematchReadyPeers.clear();
     this.hostPendingRematchFighters.clear();
     this.netRematchReadyPeers = [];
+    this.netAwaitingTurnStart = false;
     this.hostPairRecords.clear();
     this.hostStreakPeerId = '';
     this.hostStreakCount = 0;
@@ -8742,7 +8764,7 @@ class Vf1ViewerApp {
     this.netGuestReady = false;
     this.netGuestJoinedSfxPlayed = false;
     this.p1FighterId = this.localPreferredFighterId;
-    this.p1PlayerName = this.localPlayerName;
+    this.p1PlayerName = this.localPlayerName.trim() || '名無し1';
     this.p2PlayerName = '';
     this.lastHudKey = '';
     this.lastSpectatorOverlayKey = '';
@@ -8779,6 +8801,7 @@ class Vf1ViewerApp {
     this.netQueueList = [];
     this.netSpectatorList = [];
     this.netPendingTurnPeerId = '';
+    this.netAwaitingTurnStart = false;
     this.netGuestReady = false;
     this.netGuestAcceptedSfxPlayed = false;
     this.p2FighterId = this.localPreferredFighterId;
@@ -8810,6 +8833,7 @@ class Vf1ViewerApp {
     this.netQueueList = [];
     this.netSpectatorList = [];
     this.netPendingTurnPeerId = '';
+    this.netAwaitingTurnStart = false;
     this.lastSpectatorOverlayKey = '';
     this.el('net-error-msg').textContent = '';
     this.closeVersusSetupModal();
@@ -9059,8 +9083,12 @@ class Vf1ViewerApp {
     const leaveBtn = this.el<HTMLButtonElement>('btn-vs-setup-leave');
     const hintEl = this.el('vs-setup-hint');
 
-    if (document.activeElement !== p1NameEl) p1NameEl.value = this.p1PlayerName;
-    if (document.activeElement !== p2NameEl) p2NameEl.value = this.p2PlayerName;
+    if (document.activeElement !== p1NameEl) {
+      p1NameEl.value = mode === 'host' ? this.localPlayerName : this.p1PlayerName;
+    }
+    if (document.activeElement !== p2NameEl) {
+      p2NameEl.value = mode === 'guest' ? this.localPlayerName : this.p2PlayerName;
+    }
     if (document.activeElement !== joinNameEl) joinNameEl.value = this.localPlayerName;
     if (document.activeElement !== p1Sel) p1Sel.value = this.p1FighterId;
     if (document.activeElement !== p2Sel) p2Sel.value = this.p2FighterId;
@@ -9357,6 +9385,7 @@ class Vf1ViewerApp {
     this.netQueueList = [];
     this.netSpectatorList = [];
     this.netPendingTurnPeerId = '';
+    this.netAwaitingTurnStart = false;
     this.netLatestFrame = null;
     this.netFrameQueue = [];
     this.netLastReceivedSeq = 0;
