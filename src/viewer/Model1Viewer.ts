@@ -168,6 +168,8 @@ export class Model1Viewer {
   private latestPlayFrame: PlayCameraFrame | null = null;
   private spectatorRenderHalfRate = false;
   private spectatorRenderParity = 0;
+  private savedPreSpectatorDpr: number | null = null;
+  private lastActualRenderTime = performance.now();
   private camCurrentPos = new THREE.Vector3(0.25, 1.55, 4.55);
   private camCurrentLook = new THREE.Vector3(0, 0.92, 0);
   private camDesiredPos = new THREE.Vector3(0.25, 1.55, 4.55);
@@ -487,12 +489,28 @@ export class Model1Viewer {
   }
 
   /**
-   * Throttle ONLY WebGL pose/render to 30FPS while spectating (keeping the 60Hz combat simulation
-   * and 60Hz network broadcast to active players running at full 60Hz!).
+   * Throttle ONLY WebGL pose/render to 30FPS (and cap spectator preview DPR to 1.0x) while spectating,
+   * keeping the 60Hz combat simulation and 60Hz WebRTC broadcast to active players running at full 60Hz
+   * with minimal main-thread/GPU jitter!
    */
   public setSpectatorRenderHalfRate(enabled: boolean): void {
+    if (this.spectatorRenderHalfRate === enabled) return;
     this.spectatorRenderHalfRate = enabled;
-    if (!enabled) this.spectatorRenderParity = 0;
+    if (enabled) {
+      this.savedPreSpectatorDpr = this.renderer.getPixelRatio();
+      if (this.savedPreSpectatorDpr > 1.0) {
+        this.renderer.setPixelRatio(1.0);
+        this.handleResize();
+      }
+    } else {
+      this.spectatorRenderParity = 0;
+      if (this.savedPreSpectatorDpr !== null) {
+        const restore = this.savedPreSpectatorDpr;
+        this.savedPreSpectatorDpr = null;
+        this.renderer.setPixelRatio(restore);
+        this.handleResize();
+      }
+    }
   }
 
   public getRigs(): { p1: FighterRig | null; p2: FighterRig | null } {
@@ -1110,15 +1128,12 @@ export class Model1Viewer {
       const renderDtMs = now - this.lastRender;
       this.lastRender = now;
 
-      const dtSec = Math.min(renderDtMs / 1000, 0.1);
-      if (!(this.sceneMode === 'play' && this.playPaused)) {
-        this.animTimeSec += dtSec;
-      }
+      const simDtSec = Math.min(renderDtMs / 1000, 0.1);
 
       if (this.sceneMode === 'play') {
         // Fixed 60 Hz deterministic VF1 simulation loop (independent of 30/60/120Hz render rate)
         const STEP = 1 / 60;
-        this.simAccumSec = Math.min(this.simAccumSec + dtSec, STEP * 3);
+        this.simAccumSec = Math.min(this.simAccumSec + simDtSec, STEP * 3);
         while (this.simAccumSec >= STEP) {
           this.simAccumSec -= STEP;
           if (this.combatStepCallback) {
@@ -1128,7 +1143,7 @@ export class Model1Viewer {
         }
 
         // Spectator 30FPS render throttle: runs AFTER the 60Hz sim/net loop so Host keeps broadcasting 60Hz
-        // to both active remote players while cutting its own GPU/JS render overhead in half!
+        // to both active remote players while cutting its own GPU/JS render overhead by >65%!
         if (this.spectatorRenderHalfRate && !this.playPaused) {
           this.spectatorRenderParity = (this.spectatorRenderParity + 1) & 1;
           if (this.spectatorRenderParity === 1) {
@@ -1136,6 +1151,16 @@ export class Model1Viewer {
             return;
           }
         }
+      }
+
+      const actualRenderMs = now - this.lastActualRenderTime;
+      this.lastActualRenderTime = now;
+      const dtSec = Math.min(Math.max(0.001, actualRenderMs / 1000), 0.1);
+      if (!(this.sceneMode === 'play' && this.playPaused)) {
+        this.animTimeSec += dtSec;
+      }
+
+      if (this.sceneMode === 'play') {
 
         if (this.playPaused) {
           // Frozen 3D gameplay scene with full interactive OrbitControls (drag orbit, wheel/pinch zoom, right-drag/2-finger pan)

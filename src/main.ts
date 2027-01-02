@@ -530,7 +530,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v189 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v190 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -3197,6 +3197,9 @@ class Vf1ViewerApp {
           applyNetFighter(this.combat.p2, pkt.p2);
           if (pkt.hud) {
             this.netLastRemoteHud = pkt.hud;
+          } else if (this.netLastRemoteHud) {
+            this.netLastRemoteHud.timerSec = pkt.ts;
+            this.netLastRemoteHud.timerCentis = pkt.tc;
           }
           const activeHud = this.netLastRemoteHud ?? this.combat.getHudSnapshot();
           this.renderArcadeHud(activeHud);
@@ -3204,10 +3207,10 @@ class Vf1ViewerApp {
             p1: this.combat.p1,
             p2: this.combat.p2,
             phase: activeHud.phase,
-            cameraShake: pkt.sh,
-            replayProgress: pkt.rp,
-            replayWinnerSlot: pkt.rw,
-            introProgress: pkt.ip,
+            cameraShake: pkt.sh ?? 0,
+            replayProgress: pkt.rp ?? 0,
+            replayWinnerSlot: pkt.rw ?? -1,
+            introProgress: pkt.ip ?? 1,
             roundNumber: pkt.rn,
           };
           return remoteFrame;
@@ -5512,8 +5515,10 @@ class Vf1ViewerApp {
         myOnlineSlot !== 0 &&
         this.netQueueList.length > 0;
       const showCharRematchBtn = !this.arcadeModeActive;
+      const showExitDemoBtn = this.netRole !== 'host';
       this.el('btn-hud-yield-queue').style.display = showYieldBtn ? '' : 'none';
       this.el('btn-hud-rematch-char').style.display = showCharRematchBtn ? '' : 'none';
+      this.el('btn-hud-exit-demo').style.display = showExitDemoBtn ? '' : 'none';
     }
     if (showEndChoices !== this.matchEndWasVisible) {
       if (showEndChoices) {
@@ -7782,6 +7787,7 @@ class Vf1ViewerApp {
         this.netStatus = st;
         this.netRole = st.role;
         void this.syncWakeLock();
+        this.syncSpectatorRenderRate();
         // Whenever any non-host peer receives `welcome` (has peerId), announce profile + queue intent to Host!
         if ((st.role === 'guest' || st.role === 'spectator') && st.connected && st.peerId && st.peerId !== this.netHelloSentPeerId) {
           this.netHelloSentPeerId = st.peerId;
@@ -8674,15 +8680,18 @@ class Vf1ViewerApp {
 
   /** Reveal 3D play screen right when an online match / spectate stream actually begins */
   private showArenaForOnlineMatch(): void {
+    const wasHidden = this.onlineLobbyHidden;
     this.onlineLobbyHidden = false;
     this.syncSpectatorRenderRate();
     this.hideSpectatorWaitOverlay();
     this.el('viewport-wrap').classList.remove('online-lobby-mode');
-    // Reset camera yaw/dist/FOV/viewOffset & refresh WebGL viewport on next paint (fixes intermittent white screen & camera clip!)
-    this.viewer.resetPlayCameraAndView();
-    requestAnimationFrame(() => {
-      this.viewer.triggerResize();
-    });
+    if (wasHidden) {
+      // Reset camera yaw/dist/FOV/viewOffset & refresh WebGL viewport on next paint (fixes intermittent white screen & camera clip!)
+      this.viewer.resetPlayCameraAndView();
+      requestAnimationFrame(() => {
+        this.viewer.triggerResize();
+      });
+    }
   }
 
   private showSpectatorWaitOverlay(roomCode: string, title: string, body: string): void {

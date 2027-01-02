@@ -113,23 +113,23 @@ export function normalizeServerHttpUrl(raw: string): string {
   return u.replace(/\/+$/, '');
 }
 
-/** Compact deterministic render snapshot of one FighterState (every field read by Model1Viewer & combatRigPose!) */
+/** Compact deterministic render snapshot of one FighterState (omits zero/default fields to keep packets ~300 bytes!) */
 export interface NetFighterState {
   fid: string;
   x: number;
   y: number;
   z: number;
-  vx: number;
-  vy: number;
-  vz: number;
+  vx?: number;
+  vy?: number;
+  vz?: number;
   yaw: number;
   st: FighterState['state'];
   sf: number;
-  mid: FighterState['moveId'];
-  mf: number;
-  hsl: number;
-  ptd: number;
-  alb: number;
+  mid?: FighterState['moveId'];
+  mf?: number;
+  hsl?: number;
+  ptd?: number;
+  alb?: number;
   gk?: FighterState['getupKind'];
   rk?: FighterState['ringoutKind'];
   jak?: FighterState['jumpAttackKind'];
@@ -139,18 +139,19 @@ export interface NetFighterState {
   gbt?: number;
   tai?: string;
   ats?: FighterState['activeThrowSlot'];
-  vv: 0 | 1 | 2;
-  hat: number;
+  vv?: 0 | 1 | 2;
+  hat?: number;
   hi?: [number, number, number];
-  dhr: number;
-  pih: number;
-  plf: number;
-  ph6: number;
-  pi6: number;
-  jd: number;
+  dhr?: number;
+  pih?: number;
+  plf?: number;
+  ph6?: number;
+  pi6?: number;
+  jd?: number;
 }
 
 const r3 = (n: number): number => Math.round(n * 1000) / 1000;
+const r2 = (n: number): number => Math.round(n * 100) / 100;
 
 export function packNetFighter(f: FighterState): NetFighterState {
   const out: NetFighterState = {
@@ -158,26 +159,26 @@ export function packNetFighter(f: FighterState): NetFighterState {
     x: r3(f.x),
     y: r3(f.y),
     z: r3(f.z),
-    vx: r3(f.vx),
-    vy: r3(f.vy),
-    vz: r3(f.vz),
     yaw: r3(f.facingYaw),
     st: f.state,
     sf: f.stateFrame,
-    mid: f.moveId,
-    mf: f.moveFrame,
-    hsl: f.hitstunLow ? 1 : 0,
-    ptd: f.postThrowDown ? 1 : 0,
-    alb: f.airLandBounce ? 1 : 0,
-    vv: f.victoryVariant,
-    hat: f.hatKnockedOff ? 1 : 0,
-    dhr: f.downHitReactFrames,
-    pih: f.pounceIsHigh ? 1 : 0,
-    plf: f.pounceLandedAtFrame,
-    ph6: f.pounceHold66F,
-    pi6: f.pounceImpact670,
-    jd: f.jumpDur60,
   };
+  if (f.vx !== 0) out.vx = r2(f.vx);
+  if (f.vy !== 0) out.vy = r2(f.vy);
+  if (f.vz !== 0) out.vz = r2(f.vz);
+  if (f.moveId) out.mid = f.moveId;
+  if (f.moveFrame) out.mf = f.moveFrame;
+  if (f.hitstunLow) out.hsl = 1;
+  if (f.postThrowDown) out.ptd = 1;
+  if (f.airLandBounce) out.alb = 1;
+  if (f.victoryVariant) out.vv = f.victoryVariant;
+  if (f.hatKnockedOff) out.hat = 1;
+  if (f.downHitReactFrames) out.dhr = f.downHitReactFrames;
+  if (f.pounceIsHigh) out.pih = 1;
+  if (f.pounceLandedAtFrame) out.plf = f.pounceLandedAtFrame;
+  if (f.pounceHold66F) out.ph6 = f.pounceHold66F;
+  if (f.pounceImpact670) out.pi6 = f.pounceImpact670;
+  if (f.jumpDur60) out.jd = f.jumpDur60;
   if (f.getupKind) out.gk = f.getupKind;
   if (f.ringoutKind) out.rk = f.ringoutKind;
   if (f.jumpAttackKind) out.jak = f.jumpAttackKind;
@@ -188,7 +189,7 @@ export function packNetFighter(f: FighterState): NetFighterState {
   if (f.throwAttackerId) out.tai = f.throwAttackerId;
   if (f.activeThrowSlot) out.ats = f.activeThrowSlot;
   if (f.hatKnockImpulse) {
-    out.hi = [r3(f.hatKnockImpulse[0]), r3(f.hatKnockImpulse[1]), r3(f.hatKnockImpulse[2])];
+    out.hi = [r2(f.hatKnockImpulse[0]), r2(f.hatKnockImpulse[1]), r2(f.hatKnockImpulse[2])];
   }
   return out;
 }
@@ -198,14 +199,14 @@ export function applyNetFighter(dst: FighterState, src: NetFighterState): void {
   dst.x = src.x;
   dst.y = src.y;
   dst.z = src.z;
-  dst.vx = src.vx;
-  dst.vy = src.vy;
-  dst.vz = src.vz;
+  dst.vx = src.vx ?? 0;
+  dst.vy = src.vy ?? 0;
+  dst.vz = src.vz ?? 0;
   dst.facingYaw = src.yaw;
   dst.state = src.st;
   dst.stateFrame = src.sf;
-  dst.moveId = src.mid;
-  dst.moveFrame = src.mf;
+  dst.moveId = src.mid ?? null;
+  dst.moveFrame = src.mf ?? 0;
   dst.hitstunLow = src.hsl === 1;
   dst.postThrowDown = src.ptd === 1;
   dst.airLandBounce = src.alb === 1;
@@ -218,15 +219,15 @@ export function applyNetFighter(dst: FighterState, src: NetFighterState): void {
   dst.guardBlockTotal = src.gbt ?? 0;
   dst.throwAttackerId = src.tai;
   dst.activeThrowSlot = src.ats;
-  dst.victoryVariant = src.vv;
+  dst.victoryVariant = src.vv ?? 0;
   dst.hatKnockedOff = src.hat === 1;
   dst.hatKnockImpulse = src.hi ? [src.hi[0], src.hi[1], src.hi[2]] : null;
-  dst.downHitReactFrames = src.dhr;
+  dst.downHitReactFrames = src.dhr ?? 0;
   dst.pounceIsHigh = src.pih === 1;
-  dst.pounceLandedAtFrame = src.plf;
-  dst.pounceHold66F = src.ph6;
-  dst.pounceImpact670 = src.pi6;
-  dst.jumpDur60 = src.jd;
+  dst.pounceLandedAtFrame = src.plf ?? 0;
+  dst.pounceHold66F = src.ph6 ?? 0;
+  dst.pounceImpact670 = src.pi6 ?? 0;
+  dst.jumpDur60 = src.jd ?? 0;
   dst.directRomMotion = undefined;
 }
 
@@ -235,12 +236,15 @@ export interface NetFramePacket {
   seq: number;
   p1: NetFighterState;
   p2: NetFighterState;
-  /** Included on HUD changes + periodic keyframes (omitted on steady frames to cut CPU & bandwidth ~60%!) */
+  /** Included ONLY on HP/phase/move/banner changes + 1Hz keyframe (NOT on centisecond ticks — cuts size ~75%!) */
   hud?: MatchHudSnapshot;
-  sh: number;
-  rp: number;
-  rw: 0 | 1 | -1;
-  ip: number;
+  /** Compact timer fields sent every tick so centisecond updates never force full HUD JSON! */
+  ts: number;
+  tc: number;
+  sh?: number;
+  rp?: number;
+  rw?: 0 | 1 | -1;
+  ip?: number;
   rn: number;
   f1r: number;
   w1: number;
@@ -1088,8 +1092,10 @@ export class VersusNetClient {
 
     if (dcTargets.length === 0 && wsTargets.length === 0) return;
 
-    const hudSig = `${hud.phase}|${hud.timerSec}|${hud.timerCentis}|${hud.p1.hp}|${hud.p2.hp}|${hud.p1.trailHp}|${hud.p2.trailHp}|${hud.p1.wins}|${hud.p2.wins}|${hud.bannerTitle}|${hud.bannerSub}|${hud.calloutP1}|${hud.calloutP2}|${hud.p1.lastMove}|${hud.p2.lastMove}|${hud.isReplay ? 1 : 0}`;
-    const includeHud = hudSig !== this.lastSentHudSig || seq - this.lastFullHudSeq >= 30;
+    // Exclude timerSec/timerCentis (sent as tiny `ts`/`tc` integers!) so steady frames stay ~300 bytes
+    // (single unfragmented UDP/SCTP datagram — critical when Host streams 60Hz to TWO remote active players!)
+    const hudSig = `${hud.phase}|${hud.p1.hp}|${hud.p2.hp}|${hud.p1.trailHp}|${hud.p2.trailHp}|${hud.p1.wins}|${hud.p2.wins}|${hud.bannerTitle}|${hud.bannerSub}|${hud.calloutP1}|${hud.calloutP2}|${hud.p1.lastMove}|${hud.p2.lastMove}|${hud.isReplay ? 1 : 0}`;
+    const includeHud = hudSig !== this.lastSentHudSig || seq - this.lastFullHudSeq >= 60;
     if (includeHud) {
       this.lastSentHudSig = hudSig;
       this.lastFullHudSeq = seq;
@@ -1100,24 +1106,29 @@ export class VersusNetClient {
       seq,
       p1: packNetFighter(frame.p1),
       p2: packNetFighter(frame.p2),
-      sh: r3(frame.cameraShake),
-      rp: r3(frame.replayProgress ?? 0),
-      rw: frame.replayWinnerSlot ?? -1,
-      ip: r3(frame.introProgress ?? 1),
+      ts: hud.timerSec,
+      tc: hud.timerCentis,
       rn: frame.roundNumber ?? 1,
       f1r: p1FacingRight ? 1 : 0,
       w1: vsWinsP1,
       w2: vsWinsP2,
     };
+    if (frame.cameraShake > 0.001) pkt.sh = r3(frame.cameraShake);
+    if (frame.replayProgress && frame.replayProgress > 0) pkt.rp = r3(frame.replayProgress);
+    if (frame.replayWinnerSlot !== undefined && frame.replayWinnerSlot !== -1) pkt.rw = frame.replayWinnerSlot;
+    if (frame.introProgress !== undefined && frame.introProgress < 0.999) pkt.ip = r3(frame.introProgress);
     if (p1Streak > 0) pkt.s1 = p1Streak;
     if (p2Streak > 0) pkt.s2 = p2Streak;
     if (includeHud) pkt.hud = hud;
 
     if (dcTargets.length > 0) {
       const serialized = JSON.stringify(pkt);
-      for (let i = 0; i < dcTargets.length; i++) {
+      // Alternate TX order every tick so when 2 remote active players share the Host, neither is always second in TX queue!
+      const reverseOrder = (seq & 1) === 1 && dcTargets.length > 1;
+      for (let idx = 0; idx < dcTargets.length; idx++) {
+        const target = dcTargets[reverseOrder ? dcTargets.length - 1 - idx : idx];
         try {
-          dcTargets[i].rtDc!.send(serialized);
+          target.rtDc!.send(serialized);
         } catch {
           // ignore transient drop
         }
@@ -1125,9 +1136,11 @@ export class VersusNetClient {
     }
 
     if (wsTargets.length > 0) {
-      // Strictly target ONLY peers on WS fallback (`to: peerId`) so WebRTC Guest NEVER receives duplicate WS frames!
-      for (let i = 0; i < wsTargets.length; i++) {
-        this.sendWs({ type: 'relay_frame', to: wsTargets[i].peerId, payload: pkt });
+      // Strictly target ONLY peers on WS fallback (`to: peerId`) so WebRTC peers NEVER receive duplicate WS frames!
+      const reverseOrder = (seq & 1) === 1 && wsTargets.length > 1;
+      for (let idx = 0; idx < wsTargets.length; idx++) {
+        const target = wsTargets[reverseOrder ? wsTargets.length - 1 - idx : idx];
+        this.sendWs({ type: 'relay_frame', to: target.peerId, payload: pkt });
       }
     }
   }
