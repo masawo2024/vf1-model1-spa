@@ -491,7 +491,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v180 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v181 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -7052,6 +7052,8 @@ class Vf1ViewerApp {
         // Play authentic 1993 VF1 ROM Coin Insert chime on Guest the instant 2P join is accepted (`welcome` -> peerId='guest')!
         if (st.role === 'guest' && st.connected && st.peerId === 'guest' && !this.netGuestAcceptedSfxPlayed) {
           this.netGuestAcceptedSfxPlayed = true;
+          this.netGuestReady = true;
+          this.net.sendCtrl({ kind: 'guest_pick', p2Id: this.p2FighterId, ready: true });
           void this.audio.unlock().then(() => {
             this.playCombatSfx({ kind: 'coin' });
           });
@@ -7108,13 +7110,30 @@ class Vf1ViewerApp {
       onPeerJoined: (peerId, role) => {
         if (this.netRole !== 'host') return;
         if (role === 'guest') {
-          this.netGuestReady = false;
-          // Play authentic 1993 VF1 ROM Coin Insert chime on Host (once per 2P join!)
-          if (!this.netGuestJoinedSfxPlayed) {
+          this.netGuestReady = true;
+          const isNewGuestJoin = !this.netGuestJoinedSfxPlayed;
+          const shouldAutoStart = isNewGuestJoin && (this.vsSetupOpen || this.onlineLobbyHidden);
+          if (isNewGuestJoin) {
             this.netGuestJoinedSfxPlayed = true;
             void this.audio.unlock().then(() => {
               this.playCombatSfx({ kind: 'coin' });
             });
+          }
+          if (shouldAutoStart) {
+            this.syncVersusSetupUi();
+            // Short 350ms beat so the authentic arcade Coin Insert chime rings & guest's fighter pick arrives,
+            // then automatically start the match without requiring Host confirmation!
+            window.setTimeout(() => {
+              if (
+                this.netRole === 'host' &&
+                this.netStatus.hasGuest &&
+                (this.vsSetupOpen || this.onlineLobbyHidden) &&
+                !this.netNoticeOpen
+              ) {
+                this.startOnlineHostMatch();
+              }
+            }, 350);
+            return;
           }
         }
         // Immediately sync current match config (fighters, stage, ring size, win stars, live match state)
@@ -7723,15 +7742,17 @@ class Vf1ViewerApp {
       leaveBtn.style.display = '';
       hintEl.textContent =
         this.netStatus.spectatorCount > 0
-          ? `観戦者 ${this.netStatus.spectatorCount} 名が接続中 · いつでも途中観戦可能です。`
-          : '相手が「対戦参加 (2P)」で入室するとスタートできます（観戦者は試合中でも参加OK）。';
+          ? `観戦者 ${this.netStatus.spectatorCount} 名が接続中 · 2Pが参加すると自動で対戦が始まります。`
+          : '2Pが「対戦参加 (2P)」を押すと確認不要で自動的に対戦が始まります（観戦はいつでも参加OK）。';
     } else {
-      titleEl.textContent = '🎮 対戦参加待機 (2P GUEST)';
-      subEl.textContent = 'ホストのルームに接続中 — 2Pキャラを選んで準備OKを押してください';
+      titleEl.textContent = '🎮 対戦参加中 (2P GUEST)';
+      subEl.textContent = this.netStatus.connected
+        ? '参加受付完了 — まもなく対戦画面へ切り替わります…'
+        : 'ホストのルームへ接続中…';
       roomBar.style.display = 'flex';
       this.el('vs-lobby-code').textContent = this.netStatus.roomCode || '----';
       const peerBadge = this.el('vs-lobby-peer-badge');
-      peerBadge.textContent = this.netStatus.connected ? 'HOST接続済' : '接続中…';
+      peerBadge.textContent = this.netStatus.connected ? '対戦開始中…' : '接続中…';
       peerBadge.classList.toggle('ok', this.netStatus.connected);
       p1Sel.disabled = true;
       p2Sel.disabled = false;
@@ -7740,9 +7761,9 @@ class Vf1ViewerApp {
       p2Note.textContent = '(あなた · 2P)';
       startBtn.style.display = 'none';
       readyBtn.style.display = '';
-      readyBtn.textContent = this.netGuestReady ? '✓ 準備完了（ホスト開始待ち…）' : '✓ 準備OK (2P READY)';
+      readyBtn.textContent = this.netGuestReady ? '✓ 準備完了（自動開始中…）' : '✓ 準備OK (2P READY)';
       leaveBtn.style.display = '';
-      hintEl.textContent = 'ホストが「対戦スタート」を押すと対戦画面へ切り替わります。';
+      hintEl.textContent = '参加受付と同時に自動で対戦が開始されます。';
     }
   }
 
