@@ -519,6 +519,7 @@ export class Vf1InputController {
 
   private enabled = false;
   private local2p = false;
+  private gamepadSwap = false;
   private rematchCallback: (() => void) | null = null;
   private pauseCallback: (() => void) | null = null;
   private gamepadChangeCallback: ((count: number, label: string) => void) | null = null;
@@ -526,6 +527,9 @@ export class Vf1InputController {
   private gamepadMap: GamepadButtonMap = cloneDefaultGamepadMap();
   private gamepadCustomMacros: GamepadCustomMacroBinding[] = [];
   private prevGpMacroBtns: boolean[] = new Array(16).fill(false);
+  private prevGp2MacroBtns: boolean[] = new Array(16).fill(false);
+  private p2MacroQueue: CommandMacroStep[] = [];
+  private prevP2Ui = { left: false, right: false, up: false, down: false, confirm: false, cancel: false };
   private uiCaptureMode = false;
   private prevGpStart = false;
   private prevGpAny = false;
@@ -775,6 +779,60 @@ export class Vf1InputController {
         bottom: rect.bottom + 4,
       });
     }
+  }
+
+  public setGamepadSwap(swap: boolean): void {
+    this.gamepadSwap = swap;
+  }
+
+  public isGamepadSwap(): boolean {
+    return this.gamepadSwap;
+  }
+
+  public getConnectedGamepadSummary(): { count: number; p1Label: string; p2Label: string } {
+    const pads = this.getConnectedGamepads(true);
+    const p1Idx = this.gamepadSwap && pads.length >= 2 ? 1 : 0;
+    const p2Idx = this.gamepadSwap && pads.length >= 2 ? 0 : 1;
+    return {
+      count: pads.length,
+      p1Label: pads[p1Idx] ? this.formatGamepadLabel(pads[p1Idx]) : '',
+      p2Label: pads[p2Idx] ? this.formatGamepadLabel(pads[p2Idx]) : '',
+    };
+  }
+
+  /**
+   * Poll rising-edge UI navigation strictly for 2P (2nd physical Gamepad + Arrow keys + N/M/Numpad)
+   * so both players can select fighters simultaneously in Local 2P Versus mode!
+   */
+  public pollP2UiNav(): {
+    leftPressed: boolean;
+    rightPressed: boolean;
+    upPressed: boolean;
+    downPressed: boolean;
+    confirmPressed: boolean;
+  } {
+    const k = this.keys;
+    const pads = this.getConnectedGamepads();
+    const p2Idx = this.gamepadSwap && pads.length >= 2 ? 0 : 1;
+    const gp2 = this.uiCaptureMode ? readGamepadState(null) : readGamepadState(pads[p2Idx], this.gamepadMap);
+    const left = k.has('ArrowLeft') || gp2.left;
+    const right = k.has('ArrowRight') || gp2.right;
+    const up = k.has('ArrowUp') || gp2.up;
+    const down = k.has('ArrowDown') || gp2.down;
+    const confirm = k.has('Numpad1') || k.has('KeyN') || k.has('NumpadEnter') || gp2.confirmButton || gp2.p || gp2.k;
+    const out = {
+      leftPressed: left && !this.prevP2Ui.left,
+      rightPressed: right && !this.prevP2Ui.right,
+      upPressed: up && !this.prevP2Ui.up,
+      downPressed: down && !this.prevP2Ui.down,
+      confirmPressed: confirm && !this.prevP2Ui.confirm,
+    };
+    this.prevP2Ui.left = left;
+    this.prevP2Ui.right = right;
+    this.prevP2Ui.up = up;
+    this.prevP2Ui.down = down;
+    this.prevP2Ui.confirm = confirm;
+    return out;
   }
 
   public onPauseShortcut(cb: () => void): void {
@@ -1477,7 +1535,8 @@ export class Vf1InputController {
     const act = this.activeActions;
     const allowArrows = !this.local2p;
     const pads = this.getConnectedGamepads();
-    const gp1Raw = this.uiCaptureMode ? null : pads[0] ?? null;
+    const p1PadIdx = this.gamepadSwap && pads.length >= 2 ? 1 : 0;
+    const gp1Raw = this.uiCaptureMode ? null : pads[p1PadIdx] ?? null;
     const gp1 = readGamepadState(gp1Raw, this.gamepadMap);
 
     // Physical Controller Custom Command Macro triggers (rising edge on any bound button 0..15!)
@@ -1655,9 +1714,32 @@ export class Vf1InputController {
   public sampleP2(facingRight: boolean): FighterInput {
     const k = this.keys;
     const pads = this.getConnectedGamepads();
-    const gp2 = this.uiCaptureMode
-      ? readGamepadState(null)
-      : readGamepadState(pads[1], this.gamepadMap);
+    const p2PadIdx = this.gamepadSwap && pads.length >= 2 ? 0 : 1;
+    const gp2Raw = this.uiCaptureMode ? null : pads[p2PadIdx] ?? null;
+    const gp2 = readGamepadState(gp2Raw, this.gamepadMap);
+
+    // Physical Controller #2 Custom Command Macro triggers
+    if (gp2Raw && this.gamepadCustomMacros.length > 0) {
+      const btns = gp2Raw.buttons ?? [];
+      const maxCheck = Math.min(btns.length, 16);
+      for (let bi = 0; bi < maxCheck; bi++) {
+        const downNow = isGpMappedBtnPressed(btns, bi);
+        if (downNow && !this.prevGp2MacroBtns[bi]) {
+          for (let mi = 0; mi < this.gamepadCustomMacros.length; mi++) {
+            const m = this.gamepadCustomMacros[mi];
+            if (m.buttonIdx === bi && m.macro) {
+              const steps = parseCommandMacro(m.macro);
+              if (steps.length > 0) this.p2MacroQueue = steps;
+              break;
+            }
+          }
+        }
+        this.prevGp2MacroBtns[bi] = downNow;
+      }
+      for (let bi = maxCheck; bi < 16; bi++) this.prevGp2MacroBtns[bi] = false;
+    } else if (this.gamepadCustomMacros.length > 0) {
+      for (let bi = 0; bi < 16; bi++) this.prevGp2MacroBtns[bi] = false;
+    }
 
     const rawLeft = k.has('ArrowLeft') || gp2.left;
     const rawRight = k.has('ArrowRight') || gp2.right;
@@ -1708,6 +1790,25 @@ export class Vf1InputController {
     out.kgPressed = kgBtn && !this.p2Prev.kg;
     out.dashFwdPressed = dashFwdPressed;
     out.backstepPressed = backstepPressed;
+
+    if (this.p2MacroQueue.length > 0) {
+      const ms = this.p2MacroQueue.shift()!;
+      if (ms.forward) out.forward = true;
+      if (ms.back) out.back = true;
+      if (ms.up) out.up = true;
+      if (ms.down) out.down = true;
+      if (ms.p) out.p = true;
+      if (ms.k) out.k = true;
+      if (ms.g) out.g = true;
+      if (ms.pPressed) out.pPressed = true;
+      if (ms.kPressed) out.kPressed = true;
+      if (ms.gPressed) out.gPressed = true;
+      if (ms.throwPressed) out.throwPressed = true;
+      if (ms.pkPressed) out.pkPressed = true;
+      if (ms.kgPressed) out.kgPressed = true;
+      if (ms.dashFwdPressed) out.dashFwdPressed = true;
+      if (ms.backstepPressed) out.backstepPressed = true;
+    }
 
     this.p2Prev.p = p;
     this.p2Prev.k = kick;

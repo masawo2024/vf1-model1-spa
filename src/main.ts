@@ -36,9 +36,12 @@ import {
 } from './viewer/Model1Viewer';
 import { VF1_ARCADE_STAGES } from './viewer/arcadeStageBackdrop';
 import {
+  createEmptyInput,
   Vf1CombatEngine,
+  type CombatRenderFrame,
   type CombatSfxEvent,
   type CpuDifficulty,
+  type FighterInput,
   type MatchHudSnapshot,
   type ReplayFrame,
 } from './game/combatEngine';
@@ -60,6 +63,22 @@ import {
   decodeRomTitleLogoDataUrl,
   type Rotating3dSegaLogoHandle,
 } from './model1/titleLogoDecoder';
+import {
+  applyNetFighter,
+  generateRoomCode,
+  NET_INPUT_EDGE_MASK,
+  NET_SERVER_URL_STORAGE_KEY,
+  normalizeRoomCodeInput,
+  normalizeServerHttpUrl,
+  packFighterInputMask,
+  unpackFighterInputMask,
+  VersusNetClient,
+  type NetCtrlMessage,
+  type NetFramePacket,
+  type NetMatchConfig,
+  type NetRole,
+  type NetStatusSnapshot,
+} from './net/versusNet';
 import { Vf1RomFontRenderer, type Vf1CalloutKind } from './model1/romFontRenderer';
 import {
   CHAR_SELECT_HEIGHT,
@@ -356,7 +375,6 @@ class Vf1ViewerApp {
   private audioUserMuted = false;
   private isPaused = false;
   private connectedGamepadCount = 0;
-  private connectedGamepadLabel = '';
   private selectedBgmSlot = 4; // Stage 8: Akira (Dawn) — matches default 'akira' stage!
   private showTouchPad = false;
   private vpadEditMode = false;
@@ -368,6 +386,37 @@ class Vf1ViewerApp {
   );
   private allowAppExit = false;
   private lastHudKey = '';
+  private lastVsScoreKey = '';
+
+  // Local 2P Versus + Online Wi-Fi/Internet Versus & Spectate state
+  private localVersusActive = false;
+  private vsSetupOpen = false;
+  private vsWinsP1 = 0;
+  private vsWinsP2 = 0;
+  private vsMatchCounted = false;
+  private net!: VersusNetClient;
+  private netRole: NetRole = 'offline';
+  private netStatus: NetStatusSnapshot = {
+    connected: false,
+    role: 'offline',
+    roomCode: '',
+    peerId: '',
+    hasHost: false,
+    hasGuest: false,
+    spectatorCount: 0,
+    transport: 'connecting',
+    pingMs: null,
+    errorText: '',
+  };
+  private netGuestInputMask = 0;
+  private netGuestEdgeAccum = 0;
+  private netGuestInputBuf: FighterInput = createEmptyInput();
+  private netGuestInputSeq = 0;
+  private netLastP1FacingRight = true;
+  private netLatestFrame: NetFramePacket | null = null;
+  private netLoadedMatchKey = '';
+  private netGuestReady = false;
+  private netServerUrl = '';
   private lastHudTimerKey = '';
   private matchEndFocusIdx: 0 | 1 = 0;
   private matchEndWasVisible = false;
@@ -430,7 +479,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v174 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v175 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -459,6 +508,62 @@ class Vf1ViewerApp {
               <div class="row" style="margin-top:6px;">
                 <button id="btn-attract-demo" class="btn secondary" style="flex:1">🕹 アーケードモード</button>
                 <button id="btn-app-reload" class="btn secondary" style="flex:0 0 auto" title="アプリを再読み込み（最新版を反映）">↻ リロード</button>
+              </div>
+            </div>
+
+            <div class="section versus-section">
+              <div class="section-title">
+                <span>⚔ 2P 対戦 / Wi-Fi・ネット・観戦</span>
+                <span id="vs-mode-badge" class="gp-status-badge">1P</span>
+              </div>
+
+              <div class="vs-subblock">
+                <div class="vs-subhead">
+                  <span>ローカル 2P（物理パッド2本 / キーボード）</span>
+                </div>
+                <div id="vs-local-pad-status" class="vs-pad-status">未接続（物理パッド2本 または キーボード1P/2P可）</div>
+                <div class="row" style="margin-top:6px;">
+                  <button type="button" id="btn-vs-local-open" class="btn amber btn-sm" style="flex:1">⚔ ローカル2P対戦</button>
+                  <button type="button" id="btn-vs-swap-pads" class="btn secondary btn-sm" title="1Pと2Pの物理コントローラを入れ替え">⇄ 1P/2P入替</button>
+                  <button type="button" id="btn-vs-reset-score" class="btn secondary btn-sm" title="勝ち星を 0 - 0 にリセット">↺ 0-0</button>
+                </div>
+              </div>
+
+              <div class="vs-subblock" style="margin-top:8px;">
+                <div class="vs-subhead">
+                  <span>Wi-Fi / インターネット対戦・観戦 (Cloudflare)</span>
+                </div>
+                <label class="field" style="margin-top:4px;">
+                  サーバー URL (Cloudflare Workers)
+                  <input id="net-server-url" type="url" class="text-input" placeholder="https://vf1-versus-relay.xxx.workers.dev" />
+                </label>
+                <div class="row" style="margin-top:4px;align-items:center;">
+                  <input id="net-room-code" type="text" class="text-input" style="flex:1;text-transform:uppercase;font-family:var(--font-mono);font-weight:700;" maxlength="16" placeholder="ルーム番号 (例: VF-4821)" />
+                  <button type="button" id="btn-net-host" class="btn btn-sm" style="flex:0 0 auto;">🏠 ルーム作成</button>
+                </div>
+                <div class="row" style="margin-top:6px;">
+                  <button type="button" id="btn-net-join" class="btn amber btn-sm" style="flex:1">🎮 対戦参加 (2P)</button>
+                  <button type="button" id="btn-net-spectate" class="btn secondary btn-sm" style="flex:1">👁 観戦参加</button>
+                </div>
+                <div id="net-status-box" class="net-status-box" style="display:none;">
+                  <div class="net-status-top">
+                    <strong id="net-status-room">VF-0000</strong>
+                    <span id="net-status-pill" class="net-pill">接続中</span>
+                  </div>
+                  <div id="net-status-detail" class="net-status-detail">待機中…</div>
+                  <div class="row" style="margin-top:6px;">
+                    <button type="button" id="btn-net-copy-invite" class="btn secondary btn-sm" style="flex:1">📋 番号/招待URLコピー</button>
+                    <button type="button" id="btn-net-lobby-open" class="btn secondary btn-sm">⚙ キャラ選択</button>
+                    <button type="button" id="btn-net-leave" class="btn danger btn-sm">⏹ 退出</button>
+                  </div>
+                </div>
+                <div id="net-error-msg" class="net-error-msg"></div>
+              </div>
+            </div>
+
+            <div class="section">
+              <div class="section-title">
+                <span>対戦・デバッグ設定</span>
               </div>
 
               <label class="field">
@@ -1105,6 +1210,19 @@ class Vf1ViewerApp {
                 <canvas id="hud-arcade-stage-canvas" class="rom-font-canvas rom-font-arc-stage"></canvas>
                 <canvas id="hud-arcade-time-canvas" class="rom-font-canvas rom-font-arc-time"></canvas>
               </div>
+              <!-- 2P Versus / Online / Spectator Bottom-Center Win Tally (NO Round or Elapsed Time during 2P Versus!) -->
+              <div id="hud-vs-score" class="vf-vs-score" aria-live="polite">
+                <div id="hud-vs-net-tag" class="vf-vs-net-tag"></div>
+                <div class="vf-vs-score-bar">
+                  <span id="hud-vs-p1-name" class="vf-vs-name p1">AKIRA</span>
+                  <span class="vf-vs-star p1">★</span>
+                  <span id="hud-vs-p1-wins" class="vf-vs-num p1">0</span>
+                  <span class="vf-vs-sep">VS</span>
+                  <span id="hud-vs-p2-wins" class="vf-vs-num p2">0</span>
+                  <span class="vf-vs-star p2">★</span>
+                  <span id="hud-vs-p2-name" class="vf-vs-name p2">JACKY</span>
+                </div>
+              </div>
               <!-- 1993 VF1 Opening Attract Demo & Runtime ROM Title Logo / Ranking / ROM Logos Overlay -->
               <div id="attract-overlay" class="attract-overlay">
                 <div id="attract-title-box" class="attract-title-box">
@@ -1194,6 +1312,60 @@ class Vf1ViewerApp {
           </div>
 
           <button id="btn-vpad-quick-edit" class="vpad-quick-edit-pill" title="仮想パッドの位置・サイズをスワイプ＆−/＋で調整">⚙ 配置</button>
+
+          <!-- 2P Local & Online Versus Setup / Lobby Modal -->
+          <div id="vs-setup-overlay" class="vs-setup-overlay">
+            <div class="vs-setup-card">
+              <div class="vs-setup-head">
+                <div>
+                  <h3 id="vs-setup-title">⚔ 2P VERSUS SETUP</h3>
+                  <div id="vs-setup-sub" class="vs-setup-sub">ローカル2P対戦（物理コントローラ2本 / キーボード対応）</div>
+                </div>
+                <button type="button" id="btn-vs-setup-close" class="btn secondary btn-sm">✕</button>
+              </div>
+
+              <div id="vs-lobby-room-bar" class="vs-lobby-room-bar" style="display:none;">
+                <div>
+                  <span class="vs-lobby-lbl">ROOM CODE</span>
+                  <strong id="vs-lobby-code" class="vs-lobby-code">VF-4821</strong>
+                </div>
+                <div class="vs-lobby-right">
+                  <span id="vs-lobby-peer-badge" class="net-pill">2P待機中</span>
+                  <button type="button" id="btn-vs-lobby-copy" class="btn secondary btn-sm">📋 コピー</button>
+                </div>
+              </div>
+
+              <div class="vs-setup-grid">
+                <div class="vs-setup-col p1">
+                  <div class="vs-col-tag p1">1P FIGHTER <span id="vs-p1-role-note"></span></div>
+                  <select id="vs-p1-select" class="vs-select"></select>
+                </div>
+                <div class="vs-setup-col p2">
+                  <div class="vs-col-tag p2">2P FIGHTER <span id="vs-p2-role-note"></span></div>
+                  <select id="vs-p2-select" class="vs-select"></select>
+                </div>
+              </div>
+
+              <div class="vs-setup-stage-row">
+                <label class="field" style="flex:1;margin:0;">
+                  STAGE
+                  <select id="vs-stage-select"></select>
+                </label>
+                <div class="vs-score-mini">
+                  <span>勝ち星</span>
+                  <strong id="vs-setup-score-text">0 - 0</strong>
+                </div>
+              </div>
+
+              <div id="vs-setup-hint" class="vs-setup-hint">1P/2P それぞれのコントローラまたはタップでキャラを選び「対戦スタート」を押してください。</div>
+
+              <div class="vs-setup-actions">
+                <button type="button" id="btn-vs-guest-ready" class="btn amber" style="display:none;flex:1;">✓ 準備OK (2P READY)</button>
+                <button type="button" id="btn-vs-start-match" class="btn amber" style="flex:1;">▶ 対戦スタート (FIGHT!)</button>
+                <button type="button" id="btn-vs-setup-leave" class="btn secondary" style="display:none;">⏹ ルーム退出</button>
+              </div>
+            </div>
+          </div>
 
           <!-- Top-level Match End / Game Over Actions (above virtual pad & outside 4:3 overflow clipping!) -->
           <div id="hud-match-end-actions" class="vf-match-end-actions">
@@ -1323,13 +1495,15 @@ class Vf1ViewerApp {
       </div>
     `;
 
-    // Populate fighter selectors (both Play tab and Fighter tab)
+    // Populate fighter selectors (both Play tab, Fighter tab, and 2P Versus Setup modal)
     const p1Sel = this.el<HTMLSelectElement>('p1-fighter-select');
     const p2Sel = this.el<HTMLSelectElement>('p2-fighter-select');
     const playP1Sel = this.el<HTMLSelectElement>('play-p1-select');
     const playP2Sel = this.el<HTMLSelectElement>('play-p2-select');
+    const vsP1Sel = this.el<HTMLSelectElement>('vs-p1-select');
+    const vsP2Sel = this.el<HTMLSelectElement>('vs-p2-select');
     for (const f of VF1_FIGHTER_BLOCKS) {
-      for (const sel of [p1Sel, p2Sel, playP1Sel, playP2Sel]) {
+      for (const sel of [p1Sel, p2Sel, playP1Sel, playP2Sel, vsP1Sel, vsP2Sel]) {
         const opt = document.createElement('option');
         opt.value = f.id;
         opt.textContent = f.name;
@@ -1340,18 +1514,22 @@ class Vf1ViewerApp {
     p2Sel.value = this.p2FighterId;
     playP1Sel.value = this.p1FighterId;
     playP2Sel.value = this.p2FighterId;
+    vsP1Sel.value = this.p1FighterId;
+    vsP2Sel.value = this.p2FighterId;
 
     // Populate stage ring selectors
     const ringSel = this.el<HTMLSelectElement>('stage-ring-select');
     const playRingSel = this.el<HTMLSelectElement>('play-ring-select');
+    const vsStageSel = this.el<HTMLSelectElement>('vs-stage-select');
     for (const r of STAGE_RINGS) {
-      for (const sel of [ringSel, playRingSel]) {
+      for (const sel of [ringSel, playRingSel, vsStageSel]) {
         const opt = document.createElement('option');
         opt.value = r.id;
         opt.textContent = r.label;
         sel.appendChild(opt);
       }
     }
+    vsStageSel.value = this.stageRingId;
 
     // Show virtual Astro City stick & buttons by default (persisted in localStorage; user can toggle OFF anytime!)
     try {
@@ -1373,6 +1551,7 @@ class Vf1ViewerApp {
     this.input.bindVirtualPad(this.el('virtual-pad'));
     this.bindVPadLayoutEditor();
     this.bindCustomVPadEditor();
+    this.initVersusAndOnline();
     this.renderGamepadMapEditor();
 
     // Load split Top Move HUD & Bottom Input/Move HUD visibility preferences + saved Bottom HUD position
@@ -1483,6 +1662,13 @@ class Vf1ViewerApp {
       const now = performance.now();
       if (now - lastMatchEndActionAt < 300) return;
       lastMatchEndActionAt = now;
+      if (this.netRole === 'spectator') return;
+      if (this.netRole === 'guest') {
+        this.net.sendCtrl({ kind: 'rematch_req' });
+        this.el('hud-match-end-actions').classList.remove('visible');
+        this.matchEndWasVisible = false;
+        return;
+      }
       this.el('hud-match-end-actions').classList.remove('visible');
       this.matchEndWasVisible = false;
       if (this.isPaused) this.togglePauseState();
@@ -1491,7 +1677,11 @@ class Vf1ViewerApp {
         this.updateAudioPillUi();
       });
       this.lastHudKey = '';
+      this.vsMatchCounted = false;
       this.combat.resetMatch();
+      if (this.netRole === 'host') {
+        this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(true) });
+      }
     };
     const triggerHudExitDemo = () => {
       const now = performance.now();
@@ -1500,6 +1690,10 @@ class Vf1ViewerApp {
       this.el('hud-match-end-actions').classList.remove('visible');
       this.matchEndWasVisible = false;
       if (this.isPaused) this.togglePauseState();
+      if (this.netRole !== 'offline') {
+        this.leaveOnlineRoom(false);
+      }
+      this.localVersusActive = false;
       this.arcadeModeActive = false;
       this.spectateMode = false;
       this.el<HTMLInputElement>('chk-spectate-mode').checked = false;
@@ -2165,9 +2359,8 @@ class Vf1ViewerApp {
         this.openCharSelectFromAttract();
       }
     });
-    this.input.onGamepadChange((count, label) => {
+    this.input.onGamepadChange((count) => {
       this.connectedGamepadCount = count;
-      this.connectedGamepadLabel = label;
       this.updateGamepadStatusUi();
       this.updatePlayBottomHint();
     });
@@ -2811,6 +3004,42 @@ class Vf1ViewerApp {
         this.spectateNextTimer = 0;
       }
 
+      // === 2P VERSUS SETUP / ONLINE LOBBY CONTROLLER SUPPORT ===
+      if (this.vsSetupOpen) {
+        this.stepVersusSetupGamepadNav(gpSys);
+      }
+
+      // === ONLINE GUEST (2P) & SPECTATOR AUTHORITATIVE REMOTE FRAME STREAM ===
+      if (this.netRole === 'guest' || this.netRole === 'spectator') {
+        if (this.netRole === 'guest' && !this.vsSetupOpen) {
+          const guestIn = this.input.sampleP1(!this.netLastP1FacingRight);
+          const mask = packFighterInputMask(guestIn);
+          this.net.sendGuestInput(mask, ++this.netGuestInputSeq);
+          this.renderInputMonitorHud(guestIn, !this.netLastP1FacingRight);
+        }
+        const pkt = this.netLatestFrame;
+        if (pkt) {
+          this.netLastP1FacingRight = pkt.f1r === 1;
+          this.vsWinsP1 = pkt.w1;
+          this.vsWinsP2 = pkt.w2;
+          applyNetFighter(this.combat.p1, pkt.p1);
+          applyNetFighter(this.combat.p2, pkt.p2);
+          this.renderArcadeHud(pkt.hud);
+          const remoteFrame: CombatRenderFrame = {
+            p1: this.combat.p1,
+            p2: this.combat.p2,
+            phase: pkt.hud.phase,
+            cameraShake: pkt.sh,
+            replayProgress: pkt.rp,
+            replayWinnerSlot: pkt.rw,
+            introProgress: pkt.ip,
+            roundNumber: pkt.rn,
+          };
+          return remoteFrame;
+        }
+        return this.combat.getRenderFrame();
+      }
+
       const rigs = this.viewer.getRigs();
       // Compute left/right facing strictly in CAMERA SCREEN SPACE (right vector = (+cos(camYaw), -sin(camYaw)))
       // so controls NEVER invert when fighters circle around the 3D ring!
@@ -2820,17 +3049,23 @@ class Vf1ViewerApp {
         (this.combat.p2.z - this.combat.p1.z) * Math.sin(camYaw);
       const p1FacingRight = screenDx >= 0;
       const isFighting = this.combat.phase === 'fighting';
-      const autoIn = isFighting ? this.moveTester.produceAutoInput(this.combat) : null;
+      const isOnlineHost = this.netRole === 'host';
+      const autoIn = isFighting && !isOnlineHost ? this.moveTester.produceAutoInput(this.combat) : null;
       const cpuP1In =
-        isFighting && !autoIn && (this.p1CpuEnabled || this.spectateMode)
+        isFighting && !isOnlineHost && !autoIn && (this.p1CpuEnabled || this.spectateMode)
           ? this.combat.computeAttractP1Input()
           : null;
       const manualIn = autoIn || cpuP1In ? null : this.input.sampleP1(p1FacingRight);
       const p1In = autoIn ?? cpuP1In ?? manualIn!;
-      const p2In =
-        isFighting && this.cpuDifficulty === 'human' && !autoIn
-          ? this.input.sampleP2(!p1FacingRight)
-          : null;
+
+      let p2In: FighterInput | null = null;
+      if (isFighting && isOnlineHost) {
+        const combinedMask = this.netGuestInputMask | this.netGuestEdgeAccum;
+        this.netGuestEdgeAccum = 0;
+        p2In = unpackFighterInputMask(combinedMask, this.netGuestInputBuf);
+      } else if (isFighting && this.cpuDifficulty === 'human' && !autoIn) {
+        p2In = this.input.sampleP2(!p1FacingRight);
+      }
 
       if (autoIn || cpuP1In) {
         this.input.renderExternalPadState(p1In, p1FacingRight);
@@ -2841,22 +3076,57 @@ class Vf1ViewerApp {
       }
 
       if (this.isPaused) {
-        return this.combat.getRenderFrame();
+        const pausedFrame = this.combat.getRenderFrame();
+        if (isOnlineHost) {
+          this.net.broadcastFrame(
+            pausedFrame,
+            this.combat.getHudSnapshot(),
+            p1FacingRight,
+            this.vsWinsP1,
+            this.vsWinsP2
+          );
+        }
+        return pausedFrame;
       }
       this.combat.replayEnabled = !this.moveTester.isAutoRunning;
       this.combat.step(p1In, p2In, rigs.p1, rigs.p2);
       this.moveTester.observeAfterStep(this.combat.p1, manualIn, this.combat.p2);
 
-      // Authentic 1993 VF1 has NO 3D starburst hit sparks — drain queue without rendering sparks
-      this.combat.consumeSparks();
-      for (const sfx of this.combat.consumeSfx()) {
-        this.playCombatSfx(sfx);
+      // Accumulate 2P Versus cumulative match win stars exactly once per match_end!
+      if (this.isVersusSessionActive()) {
+        if (this.combat.phase === 'match_end') {
+          if (!this.vsMatchCounted) {
+            this.vsMatchCounted = true;
+            if (this.combat.p1.wins > this.combat.p2.wins) {
+              this.vsWinsP1++;
+            } else if (this.combat.p2.wins > this.combat.p1.wins) {
+              this.vsWinsP2++;
+            }
+          }
+        } else {
+          this.vsMatchCounted = false;
+        }
       }
 
-      this.renderArcadeHud(this.combat.getHudSnapshot());
+      // Authentic 1993 VF1 has NO 3D starburst hit sparks — drain queue without rendering sparks
+      this.combat.consumeSparks();
+      const sfxBatch = this.combat.consumeSfx();
+      for (const sfx of sfxBatch) {
+        this.playCombatSfx(sfx);
+      }
+      if (isOnlineHost && sfxBatch.length > 0) {
+        this.net.sendCtrl({ kind: 'sfx', events: sfxBatch });
+      }
+
+      const hudSnap = this.combat.getHudSnapshot();
+      this.renderArcadeHud(hudSnap);
       this.renderInputMonitorHud(p1In, p1FacingRight);
 
-      return this.combat.getRenderFrame();
+      const renderFrame = this.combat.getRenderFrame();
+      if (isOnlineHost) {
+        this.net.broadcastFrame(renderFrame, hudSnap, p1FacingRight, this.vsWinsP1, this.vsWinsP2);
+      }
+      return renderFrame;
     });
 
     // Mobile drawer + tap outside sidebar to close when overlapping viewport
@@ -3630,6 +3900,9 @@ class Vf1ViewerApp {
     this.el('ending-overlay').classList.remove('visible');
     this.el('name-entry-overlay').classList.remove('visible');
     this.el('hud-arcade-footer').classList.remove('visible');
+    this.el('hud-vs-score').classList.remove('visible');
+    this.lastVsScoreKey = '';
+    this.closeVersusSetupModal();
     this.el('viewport-wrap').classList.remove('ending-mode', 'name-entry-mode');
     this.viewer.setCharSelectView(false);
     this.el('char-select-overlay').classList.remove('visible');
@@ -3990,6 +4263,9 @@ class Vf1ViewerApp {
     this.el('hud-match-end-actions').classList.remove('visible');
     this.matchEndWasVisible = false;
     this.el('hud-arcade-footer').classList.remove('visible');
+    this.el('hud-vs-score').classList.remove('visible');
+    this.lastVsScoreKey = '';
+    this.closeVersusSetupModal();
     this.el('viewport-wrap').classList.add('ending-mode');
     this.el('ending-finale-box').classList.remove('visible');
     this.el('ending-credits-mask').style.display = '';
@@ -4260,6 +4536,9 @@ class Vf1ViewerApp {
     this.el('ending-overlay').classList.remove('visible');
     this.el('name-entry-overlay').classList.remove('visible');
     this.el('hud-arcade-footer').classList.remove('visible');
+    this.el('hud-vs-score').classList.remove('visible');
+    this.lastVsScoreKey = '';
+    this.closeVersusSetupModal();
     this.el('char-select-overlay').classList.remove('visible');
     this.selectedBgmSlot = this.attractSavedBgmSlot;
     this.updateArcadeDebugButtonLabel();
@@ -4381,10 +4660,16 @@ class Vf1ViewerApp {
       this.el('ending-overlay').classList.remove('visible');
       this.el('name-entry-overlay').classList.remove('visible');
       this.el('hud-arcade-footer').classList.remove('visible');
+    this.el('hud-vs-score').classList.remove('visible');
+    this.lastVsScoreKey = '';
+    this.closeVersusSetupModal();
       this.el('char-select-overlay').classList.remove('visible');
       this.updateArcadeDebugButtonLabel();
     }
     this.isPlayMode = false;
+    this.el('hud-vs-score').classList.remove('visible');
+    this.lastVsScoreKey = '';
+    this.closeVersusSetupModal();
     this.el('hud-match-end-actions').classList.remove('visible');
     this.matchEndWasVisible = false;
     this.moveTester.stopAuto();
@@ -4398,7 +4683,7 @@ class Vf1ViewerApp {
     this.updateAudioPillUi();
   }
 
-  private togglePauseState(): void {
+  private togglePauseState(fromRemote = false): void {
     this.isPaused = !this.isPaused;
     this.viewer.setPlayPaused(this.isPaused);
     this.el('viewport-wrap').classList.toggle('play-paused', this.isPaused);
@@ -4412,6 +4697,9 @@ class Vf1ViewerApp {
       pBtn.textContent = this.isPaused ? '▶' : '⏸';
       pBtn.classList.toggle('paused', this.isPaused);
       pBtn.title = this.isPaused ? '再開' : '一時停止';
+    }
+    if (!fromRemote && this.netRole === 'host') {
+      this.net.sendCtrl({ kind: 'pause_state', paused: this.isPaused });
     }
   }
 
@@ -4443,18 +4731,34 @@ class Vf1ViewerApp {
 
   private updateGamepadStatusUi(): void {
     const badge = document.getElementById('gp-status-badge');
-    if (!badge) return;
-    if (this.connectedGamepadCount > 0) {
-      const tag =
-        this.connectedGamepadCount >= 2
-          ? `🎮 ${this.connectedGamepadLabel} x${this.connectedGamepadCount}`
-          : `🎮 ${this.connectedGamepadLabel} 接続中`;
-      badge.textContent = tag;
-      badge.classList.add('connected');
-    } else {
-      badge.textContent = '未接続';
-      badge.classList.remove('connected');
+    const summary = this.input.getConnectedGamepadSummary();
+    if (badge) {
+      if (summary.count > 0) {
+        const tag =
+          summary.count >= 2
+            ? `🎮 ${summary.p1Label} / ${summary.p2Label} (x${summary.count})`
+            : `🎮 ${summary.p1Label} 接続中`;
+        badge.textContent = tag;
+        badge.classList.add('connected');
+      } else {
+        badge.textContent = '未接続';
+        badge.classList.remove('connected');
+      }
     }
+    const vsPadEl = document.getElementById('vs-local-pad-status');
+    if (vsPadEl) {
+      if (summary.count >= 2) {
+        vsPadEl.textContent = `🎮 物理パッド2本接続中 — 1P: ${summary.p1Label} / 2P: ${summary.p2Label}（ローカル対戦OK!）`;
+        vsPadEl.classList.add('ready');
+      } else if (summary.count === 1) {
+        vsPadEl.textContent = `🎮 1本接続中 (1P: ${summary.p1Label}) · 2Pは2本目パッドまたはキーボードで操作可`;
+        vsPadEl.classList.remove('ready');
+      } else {
+        vsPadEl.textContent = '未接続（物理パッド2本接続 または キーボード1P/2Pでローカル対戦可）';
+        vsPadEl.classList.remove('ready');
+      }
+    }
+    this.updateVersusModeBadge();
   }
 
   private setGamepadCaptureAction(action: GamepadActionKey | null): void {
@@ -4873,19 +5177,20 @@ class Vf1ViewerApp {
       snap.phase === 'match_end' &&
       (snap.p1.wins >= snap.p2.wins || this.arcadeStageIdx >= ARCADE_STAGE_LADDER.length - 1);
     // Always keep top-level REMATCH / 終了してデモへ overlay synchronized outside the HUD cache key!
+    const isVsSession = this.isVersusSessionActive();
     const showEndChoices =
       snap.phase === 'match_end' &&
       !isArcadeAutoAdvancing &&
       !this.endingActive &&
       !this.spectateMode &&
+      this.netRole !== 'spectator' &&
       !this.attractDemo.active &&
       !this.charSelectActive;
 
-    // Fast-path Authentic 1993 VF1 ROM Arcade Bottom Footer (V60 0xFE1F7F..0xFE1FD7 & 0xFF43A7):
-    // Bottom-Left: ROM Bitmap `STAGE <N>` (0x1C15A3 + 0x1C0307) / `BONUS STAGE` (NO "ROUND" text!)
-    // Bottom-Right: ROM Bitmap Elapsed Clear Time `MM'SS"CC`
+    // Fast-path Authentic 1993 VF1 ROM Arcade Bottom Footer (STRICTLY hidden during 2P Versus / Online / Spectate!)
     const showArcFooter =
       this.arcadeModeActive &&
+      !isVsSession &&
       !this.endingActive &&
       !this.attractDemo.active &&
       !this.charSelectActive;
@@ -4909,6 +5214,34 @@ class Vf1ViewerApp {
           [arcTimeStr],
           'yellow'
         );
+      }
+    }
+
+    // Fast-path 2P Versus / Online / Spectator Bottom-Center Win Tally (NO Round or Elapsed Time!)
+    const showVsScore =
+      isVsSession &&
+      !this.endingActive &&
+      !this.attractDemo.active &&
+      !this.charSelectActive;
+    const netTagText =
+      this.netRole !== 'offline'
+        ? this.formatOnlineHudTag()
+        : '';
+    const vsScoreKey = showVsScore
+      ? `${snap.p1.name}|${snap.p2.name}|${this.vsWinsP1}|${this.vsWinsP2}|${netTagText}`
+      : 'OFF';
+    if (vsScoreKey !== this.lastVsScoreKey) {
+      this.lastVsScoreKey = vsScoreKey;
+      const vsEl = this.el('hud-vs-score');
+      vsEl.classList.toggle('visible', showVsScore);
+      if (showVsScore) {
+        this.el('hud-vs-p1-name').textContent = snap.p1.name;
+        this.el('hud-vs-p2-name').textContent = snap.p2.name;
+        this.el('hud-vs-p1-wins').textContent = String(this.vsWinsP1);
+        this.el('hud-vs-p2-wins').textContent = String(this.vsWinsP2);
+        const tagEl = this.el('hud-vs-net-tag');
+        tagEl.textContent = netTagText;
+        tagEl.style.display = netTagText ? '' : 'none';
       }
     }
     if (showEndChoices !== this.matchEndWasVisible) {
@@ -6534,6 +6867,699 @@ class Vf1ViewerApp {
     };
     window.addEventListener('pointerup', endDrag);
     window.addEventListener('pointercancel', endDrag);
+  }
+
+  // =========================================================================
+  // 2P LOCAL VERSUS & CLOUDFLARE WORKERS ONLINE VERSUS / SPECTATE SYSTEM
+  // =========================================================================
+  private isVersusSessionActive(): boolean {
+    if (this.netRole !== 'offline') return true;
+    return (
+      (this.localVersusActive || this.cpuDifficulty === 'human') &&
+      !this.arcadeModeActive &&
+      !this.attractDemo.active &&
+      !this.charSelectActive &&
+      !this.endingActive &&
+      !this.nameEntry.active
+    );
+  }
+
+  private formatOnlineHudTag(): string {
+    if (this.netRole === 'offline') return '';
+    const roleLabel =
+      this.netRole === 'host' ? '1P HOST' : this.netRole === 'guest' ? '2P GUEST' : '👁 観戦中';
+    const trLabel =
+      this.netStatus.transport === 'p2p_lan'
+        ? 'LAN直通'
+        : this.netStatus.transport === 'p2p'
+          ? 'P2P'
+          : this.netStatus.transport === 'turn'
+            ? 'TURN'
+            : this.netStatus.transport === 'ws_relay'
+              ? 'WS中継'
+              : '接続中';
+    const ping = this.netStatus.pingMs !== null ? ` ${this.netStatus.pingMs}ms` : '';
+    const specs = this.netStatus.spectatorCount > 0 ? ` · 👁${this.netStatus.spectatorCount}` : '';
+    return `${roleLabel} · ${this.netStatus.roomCode} · ${trLabel}${ping}${specs}`;
+  }
+
+  private updateVersusModeBadge(): void {
+    const el = document.getElementById('vs-mode-badge');
+    if (!el) return;
+    if (this.netRole === 'host') {
+      el.textContent = `HOST · ${this.netStatus.roomCode}`;
+      el.classList.add('connected');
+    } else if (this.netRole === 'guest') {
+      el.textContent = `2P · ${this.netStatus.roomCode}`;
+      el.classList.add('connected');
+    } else if (this.netRole === 'spectator') {
+      el.textContent = `👁 観戦 · ${this.netStatus.roomCode}`;
+      el.classList.add('connected');
+    } else if (this.localVersusActive || this.cpuDifficulty === 'human') {
+      el.textContent = 'LOCAL 2P';
+      el.classList.add('connected');
+    } else {
+      el.textContent = '1P';
+      el.classList.remove('connected');
+    }
+  }
+
+  private initVersusAndOnline(): void {
+    // Load saved Cloudflare Workers relay URL + check invite query params (`?room=VF-4821&relay=https://...`)
+    try {
+      this.netServerUrl = window.localStorage.getItem(NET_SERVER_URL_STORAGE_KEY) || '';
+    } catch {
+      this.netServerUrl = '';
+    }
+    const params = new URLSearchParams(window.location.search);
+    const paramRelay = params.get('relay') || params.get('server') || '';
+    const paramRoom = params.get('room') || '';
+    if (paramRelay) {
+      this.netServerUrl = normalizeServerHttpUrl(paramRelay);
+      try {
+        window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, this.netServerUrl);
+      } catch {
+        // ignore
+      }
+    }
+    const urlInput = this.el<HTMLInputElement>('net-server-url');
+    const roomInput = this.el<HTMLInputElement>('net-room-code');
+    urlInput.value = this.netServerUrl;
+    if (paramRoom) {
+      roomInput.value = normalizeRoomCodeInput(paramRoom);
+    }
+
+    urlInput.addEventListener('change', () => {
+      this.netServerUrl = normalizeServerHttpUrl(urlInput.value);
+      urlInput.value = this.netServerUrl;
+      try {
+        window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, this.netServerUrl);
+      } catch {
+        // ignore
+      }
+    });
+
+    this.net = new VersusNetClient({
+      onStatus: (st) => {
+        this.netStatus = st;
+        this.netRole = st.role;
+        this.updateNetStatusUi();
+        this.updateVersusModeBadge();
+        this.syncVersusSetupUi();
+      },
+      onRemoteInput: (mask) => {
+        // Preserve 1-frame rising edges across jitter by OR-accumulating edge bits until next 60Hz combat tick!
+        this.netGuestInputMask = mask & ~NET_INPUT_EDGE_MASK;
+        this.netGuestEdgeAccum |= mask & NET_INPUT_EDGE_MASK;
+      },
+      onRemoteFrame: (pkt) => {
+        this.netLatestFrame = pkt;
+      },
+      onCtrl: (msg, fromPeerId) => {
+        this.handleNetCtrlMessage(msg, fromPeerId);
+      },
+      onPeerJoined: (peerId, role) => {
+        if (this.netRole !== 'host') return;
+        if (role === 'guest') {
+          this.netGuestReady = false;
+        }
+        // Immediately sync current match config (fighters, stage, ring size, win stars, live match state)
+        const inMatch = !this.vsSetupOpen && this.isPlayMode && !this.attractDemo.active;
+        this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(inMatch) }, peerId);
+        this.syncVersusSetupUi();
+      },
+      onPeerLeft: (_peerId, role) => {
+        if (role === 'guest') {
+          this.netGuestInputMask = 0;
+          this.netGuestEdgeAccum = 0;
+          this.netGuestReady = false;
+        }
+        this.syncVersusSetupUi();
+      },
+      onHostClosed: (reason) => {
+        this.el('net-error-msg').textContent = reason;
+        this.closeVersusSetupModal();
+        this.netLatestFrame = null;
+        this.netLoadedMatchKey = '';
+      },
+    });
+
+    // Local 2P buttons
+    this.el('btn-vs-local-open').addEventListener('click', () => {
+      if (!this.romSet) {
+        this.el('net-error-msg').textContent = '先に VF1 の ROM (vf.zip) を読み込んでください。';
+        return;
+      }
+      if (this.netRole !== 'offline') {
+        this.leaveOnlineRoom(false);
+      }
+      this.openVersusSetupModal('local');
+    });
+
+    this.el('btn-vs-swap-pads').addEventListener('click', () => {
+      this.input.setGamepadSwap(!this.input.isGamepadSwap());
+      this.updateGamepadStatusUi();
+    });
+
+    this.el('btn-vs-reset-score').addEventListener('click', () => {
+      this.vsWinsP1 = 0;
+      this.vsWinsP2 = 0;
+      this.lastVsScoreKey = '';
+      this.syncVersusSetupUi();
+      if (this.netRole === 'host') {
+        const inMatch = !this.vsSetupOpen && this.isPlayMode && !this.attractDemo.active;
+        this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(inMatch) });
+      }
+    });
+
+    // Online Host / Join / Spectate buttons
+    this.el('btn-net-host').addEventListener('click', () => {
+      if (!this.romSet) {
+        this.el('net-error-msg').textContent = '先に VF1 の ROM (vf.zip) を読み込んでください。';
+        return;
+      }
+      const srv = normalizeServerHttpUrl(urlInput.value);
+      urlInput.value = srv;
+      this.netServerUrl = srv;
+      try {
+        if (srv) window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, srv);
+      } catch {
+        // ignore
+      }
+      const desiredCode = normalizeRoomCodeInput(roomInput.value) || generateRoomCode();
+      roomInput.value = desiredCode;
+      this.vsWinsP1 = 0;
+      this.vsWinsP2 = 0;
+      this.vsMatchCounted = false;
+      this.netGuestReady = false;
+      this.netGuestInputMask = 0;
+      this.netGuestEdgeAccum = 0;
+      this.el('net-error-msg').textContent = '';
+      void this.net.connect({ serverUrl: srv, roomCode: desiredCode, role: 'host' });
+      this.openVersusSetupModal('host');
+    });
+
+    this.el('btn-net-join').addEventListener('click', () => {
+      if (!this.romSet) {
+        this.el('net-error-msg').textContent = '先に VF1 の ROM (vf.zip) を読み込んでください。';
+        return;
+      }
+      const srv = normalizeServerHttpUrl(urlInput.value);
+      urlInput.value = srv;
+      this.netServerUrl = srv;
+      try {
+        if (srv) window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, srv);
+      } catch {
+        // ignore
+      }
+      const code = normalizeRoomCodeInput(roomInput.value);
+      roomInput.value = code;
+      this.netLatestFrame = null;
+      this.netLoadedMatchKey = '';
+      this.netGuestReady = false;
+      this.el('net-error-msg').textContent = '';
+      void this.net.connect({ serverUrl: srv, roomCode: code, role: 'guest' });
+      this.openVersusSetupModal('guest');
+    });
+
+    this.el('btn-net-spectate').addEventListener('click', () => {
+      if (!this.romSet) {
+        this.el('net-error-msg').textContent = '先に VF1 の ROM (vf.zip) を読み込んでください。';
+        return;
+      }
+      const srv = normalizeServerHttpUrl(urlInput.value);
+      urlInput.value = srv;
+      this.netServerUrl = srv;
+      try {
+        if (srv) window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, srv);
+      } catch {
+        // ignore
+      }
+      const code = normalizeRoomCodeInput(roomInput.value);
+      roomInput.value = code;
+      this.netLatestFrame = null;
+      this.netLoadedMatchKey = '';
+      this.el('net-error-msg').textContent = '';
+      this.setSidebarOpen(false);
+      void this.net.connect({ serverUrl: srv, roomCode: code, role: 'spectator' });
+    });
+
+    this.el('btn-net-copy-invite').addEventListener('click', () => this.copyInviteToClipboard());
+    this.el('btn-vs-lobby-copy').addEventListener('click', () => this.copyInviteToClipboard());
+    this.el('btn-net-lobby-open').addEventListener('click', () => {
+      if (this.netRole === 'host' || this.netRole === 'guest') {
+        this.openVersusSetupModal(this.netRole);
+      }
+    });
+    this.el('btn-net-leave').addEventListener('click', () => this.leaveOnlineRoom(false));
+    this.el('btn-vs-setup-leave').addEventListener('click', () => this.leaveOnlineRoom(false));
+    this.el('btn-vs-setup-close').addEventListener('click', () => this.closeVersusSetupModal());
+
+    // Setup modal fighter / stage selectors
+    this.el<HTMLSelectElement>('vs-p1-select').addEventListener('change', (e) => {
+      this.p1FighterId = (e.target as HTMLSelectElement).value;
+      this.el<HTMLSelectElement>('play-p1-select').value = this.p1FighterId;
+      this.el<HTMLSelectElement>('p1-fighter-select').value = this.p1FighterId;
+      if (this.netRole === 'host') {
+        this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(false) });
+      }
+    });
+    this.el<HTMLSelectElement>('vs-p2-select').addEventListener('change', (e) => {
+      this.p2FighterId = (e.target as HTMLSelectElement).value;
+      this.el<HTMLSelectElement>('play-p2-select').value = this.p2FighterId;
+      this.el<HTMLSelectElement>('p2-fighter-select').value = this.p2FighterId;
+      if (this.netRole === 'host') {
+        this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(false) });
+      } else if (this.netRole === 'guest') {
+        this.net.sendCtrl({ kind: 'guest_pick', p2Id: this.p2FighterId, ready: this.netGuestReady });
+      }
+    });
+    this.el<HTMLSelectElement>('vs-stage-select').addEventListener('change', (e) => {
+      this.stageRingId = (e.target as HTMLSelectElement).value;
+      this.el<HTMLSelectElement>('play-ring-select').value = this.stageRingId;
+      this.el<HTMLSelectElement>('stage-ring-select').value = this.stageRingId;
+      if (this.netRole === 'host') {
+        this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(false) });
+      }
+    });
+
+    this.el('btn-vs-guest-ready').addEventListener('click', () => {
+      if (this.netRole !== 'guest') return;
+      this.netGuestReady = !this.netGuestReady;
+      this.net.sendCtrl({ kind: 'guest_pick', p2Id: this.p2FighterId, ready: this.netGuestReady });
+      this.syncVersusSetupUi();
+    });
+
+    this.el('btn-vs-start-match').addEventListener('click', () => {
+      if (this.netRole === 'host') {
+        this.startOnlineHostMatch();
+      } else if (this.netRole === 'offline') {
+        this.startLocalVersusMatch();
+      }
+    });
+
+    this.updateGamepadStatusUi();
+    this.updateNetStatusUi();
+  }
+
+  private buildHostMatchConfig(inMatch: boolean): NetMatchConfig {
+    return {
+      p1Id: this.p1FighterId,
+      p2Id: this.p2FighterId,
+      stageRingId: this.stageRingId,
+      ringSize: this.ringSizeMode,
+      roundsToWin: this.roundsToWin,
+      roundTimerSec: Number(this.el<HTMLSelectElement>('play-timer-select').value) || 30,
+      vsWinsP1: this.vsWinsP1,
+      vsWinsP2: this.vsWinsP2,
+      inMatch,
+    };
+  }
+
+  private handleNetCtrlMessage(msg: NetCtrlMessage, _fromPeerId: string): void {
+    if (msg.kind === 'sfx') {
+      for (const ev of msg.events) {
+        this.playCombatSfx(ev);
+      }
+      return;
+    }
+    if (msg.kind === 'pause_state' && this.netRole !== 'host') {
+      if (this.isPaused !== msg.paused) {
+        this.togglePauseState(true);
+      }
+      return;
+    }
+    if (msg.kind === 'guest_pick' && this.netRole === 'host') {
+      this.p2FighterId = msg.p2Id;
+      this.netGuestReady = msg.ready;
+      this.el<HTMLSelectElement>('play-p2-select').value = this.p2FighterId;
+      this.el<HTMLSelectElement>('p2-fighter-select').value = this.p2FighterId;
+      this.el<HTMLSelectElement>('vs-p2-select').value = this.p2FighterId;
+      this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(!this.vsSetupOpen) });
+      this.syncVersusSetupUi();
+      return;
+    }
+    if (msg.kind === 'rematch_req' && this.netRole === 'host') {
+      this.triggerHudRematchFn?.();
+      return;
+    }
+    if (msg.kind === 'match_config' && this.netRole !== 'host') {
+      this.applyRemoteMatchConfig(msg.config);
+    }
+  }
+
+  private applyRemoteMatchConfig(cfg: NetMatchConfig): void {
+    this.p1FighterId = cfg.p1Id;
+    this.p2FighterId = cfg.p2Id;
+    this.stageRingId = cfg.stageRingId;
+    this.ringSizeMode = (cfg.ringSize as RingSizeMode) || '12';
+    this.roundsToWin = cfg.roundsToWin || 2;
+    this.vsWinsP1 = cfg.vsWinsP1;
+    this.vsWinsP2 = cfg.vsWinsP2;
+    this.lastVsScoreKey = '';
+
+    this.el<HTMLSelectElement>('vs-p1-select').value = this.p1FighterId;
+    this.el<HTMLSelectElement>('vs-p2-select').value = this.p2FighterId;
+    this.el<HTMLSelectElement>('vs-stage-select').value = this.stageRingId;
+    this.el<HTMLSelectElement>('play-p1-select').value = this.p1FighterId;
+    this.el<HTMLSelectElement>('play-p2-select').value = this.p2FighterId;
+    this.el<HTMLSelectElement>('play-ring-select').value = this.stageRingId;
+    this.syncVersusSetupUi();
+
+    if (!cfg.inMatch) return;
+    this.closeVersusSetupModal();
+    this.setSidebarOpen(false);
+    this.arcadeModeActive = false;
+    this.spectateMode = false;
+    this.attractDemo.stop();
+    this.charSelectActive = false;
+    this.endingActive = false;
+    this.nameEntry.stop();
+    this.el('attract-overlay').classList.remove('visible');
+    this.el('attract-full-logo').classList.remove('visible');
+    this.el('attract-ranking-overlay').classList.remove('visible');
+    this.el('char-select-overlay').classList.remove('visible');
+    this.el('ending-overlay').classList.remove('visible');
+    this.el('name-entry-overlay').classList.remove('visible');
+    this.el('viewport-wrap').classList.remove(
+      'attract-mode',
+      'attract-solo',
+      'attract-ranking-bg',
+      'char-select-mode',
+      'ending-mode',
+      'name-entry-mode'
+    );
+
+    const loadKey = `${cfg.p1Id}|${cfg.p2Id}|${cfg.stageRingId}|${cfg.ringSize}`;
+    if (loadKey !== this.netLoadedMatchKey || !this.isPlayMode) {
+      this.netLoadedMatchKey = loadKey;
+      this.enterPlayMode(false);
+      // For Guest, normal 1P controls (keyboard/gamepad/virtual pad) drive remote P2!
+      this.input.setLocal2P(false);
+      this.input.setEnabled(this.netRole === 'guest');
+    }
+    void this.audio.unlock().then((ok) => {
+      if (ok) this.startPlayBgmIfReady();
+      this.updateAudioPillUi();
+    });
+  }
+
+  private openVersusSetupModal(mode: 'local' | 'host' | 'guest'): void {
+    this.vsSetupOpen = true;
+    this.setSidebarOpen(false);
+    this.el<HTMLSelectElement>('vs-p1-select').value = this.p1FighterId;
+    this.el<HTMLSelectElement>('vs-p2-select').value = this.p2FighterId;
+    this.el<HTMLSelectElement>('vs-stage-select').value = this.stageRingId;
+    this.el('vs-setup-overlay').classList.add('visible');
+    this.syncVersusSetupUi(mode);
+  }
+
+  private closeVersusSetupModal(): void {
+    this.vsSetupOpen = false;
+    this.el('vs-setup-overlay').classList.remove('visible');
+  }
+
+  private syncVersusSetupUi(explicitMode?: 'local' | 'host' | 'guest'): void {
+    const mode: 'local' | 'host' | 'guest' =
+      explicitMode ??
+      (this.netRole === 'host' ? 'host' : this.netRole === 'guest' ? 'guest' : 'local');
+    const titleEl = this.el('vs-setup-title');
+    const subEl = this.el('vs-setup-sub');
+    const roomBar = this.el('vs-lobby-room-bar');
+    const p1Sel = this.el<HTMLSelectElement>('vs-p1-select');
+    const p2Sel = this.el<HTMLSelectElement>('vs-p2-select');
+    const stageSel = this.el<HTMLSelectElement>('vs-stage-select');
+    const p1Note = this.el('vs-p1-role-note');
+    const p2Note = this.el('vs-p2-role-note');
+    const startBtn = this.el<HTMLButtonElement>('btn-vs-start-match');
+    const readyBtn = this.el<HTMLButtonElement>('btn-vs-guest-ready');
+    const leaveBtn = this.el<HTMLButtonElement>('btn-vs-setup-leave');
+    const hintEl = this.el('vs-setup-hint');
+
+    this.el('vs-setup-score-text').textContent = `${this.vsWinsP1} - ${this.vsWinsP2}`;
+
+    if (mode === 'local') {
+      titleEl.textContent = '⚔ LOCAL 2P VERSUS';
+      const summary = this.input.getConnectedGamepadSummary();
+      subEl.textContent =
+        summary.count >= 2
+          ? `物理コントローラ2本接続中 (1P: ${summary.p1Label} / 2P: ${summary.p2Label})`
+          : '物理コントローラ2本 または キーボード (1P: WASD+JKL / 2P: 矢印+NM,) 対応';
+      roomBar.style.display = 'none';
+      p1Sel.disabled = false;
+      p2Sel.disabled = false;
+      stageSel.disabled = false;
+      p1Note.textContent = '(1P操作)';
+      p2Note.textContent = '(2P操作)';
+      startBtn.style.display = '';
+      startBtn.disabled = false;
+      startBtn.textContent = '▶ 対戦スタート (FIGHT!)';
+      readyBtn.style.display = 'none';
+      leaveBtn.style.display = 'none';
+      hintEl.textContent = '1P/2P それぞれのコントローラ（左右で変更・決定で開始）またはタップで選べます。';
+    } else if (mode === 'host') {
+      titleEl.textContent = '🏠 ONLINE ROOM (1P HOST)';
+      subEl.textContent = 'ルーム番号を相手・観戦者へ伝えてください（同一Wi-Fi / インターネット共通）';
+      roomBar.style.display = 'flex';
+      this.el('vs-lobby-code').textContent = this.netStatus.roomCode || '----';
+      const peerBadge = this.el('vs-lobby-peer-badge');
+      peerBadge.textContent = this.netStatus.hasGuest
+        ? this.netGuestReady
+          ? '2P 準備OK!'
+          : '2P 参加済み'
+        : '2P 待機中…';
+      peerBadge.classList.toggle('ok', this.netStatus.hasGuest);
+      p1Sel.disabled = false;
+      p2Sel.disabled = false;
+      stageSel.disabled = false;
+      p1Note.textContent = '(あなた · HOST)';
+      p2Note.textContent = this.netStatus.hasGuest ? '(参加済み)' : '(待機中)';
+      startBtn.style.display = '';
+      startBtn.disabled = !this.netStatus.hasGuest;
+      startBtn.textContent = this.netStatus.hasGuest
+        ? '▶ オンライン対戦スタート!'
+        : '2P の参加を待っています…';
+      readyBtn.style.display = 'none';
+      leaveBtn.style.display = '';
+      hintEl.textContent =
+        this.netStatus.spectatorCount > 0
+          ? `観戦者 ${this.netStatus.spectatorCount} 名が接続中 · いつでも途中観戦可能です。`
+          : '相手が「対戦参加 (2P)」で入室するとスタートできます（観戦者は試合中でも参加OK）。';
+    } else {
+      titleEl.textContent = '🎮 ONLINE ROOM (2P GUEST)';
+      subEl.textContent = 'ホストのルームに接続中 — 2Pキャラを選んで準備OKを押してください';
+      roomBar.style.display = 'flex';
+      this.el('vs-lobby-code').textContent = this.netStatus.roomCode || '----';
+      const peerBadge = this.el('vs-lobby-peer-badge');
+      peerBadge.textContent = this.netStatus.connected ? 'HOST接続済' : '接続中…';
+      peerBadge.classList.toggle('ok', this.netStatus.connected);
+      p1Sel.disabled = true;
+      p2Sel.disabled = false;
+      stageSel.disabled = true;
+      p1Note.textContent = '(HOST選択)';
+      p2Note.textContent = '(あなた · 2P)';
+      startBtn.style.display = 'none';
+      readyBtn.style.display = '';
+      readyBtn.textContent = this.netGuestReady ? '✓ 準備完了（ホスト開始待ち…）' : '✓ 準備OK (2P READY)';
+      leaveBtn.style.display = '';
+      hintEl.textContent = 'ホストが「対戦スタート」を押すと自動で試合が始まります。';
+    }
+  }
+
+  private stepVersusSetupGamepadNav(gpSys: {
+    leftPressed: boolean;
+    rightPressed: boolean;
+    confirmPressed: boolean;
+    startPressed: boolean;
+  }): void {
+    const cycleSelect = (selId: string, delta: number) => {
+      const sel = this.el<HTMLSelectElement>(selId);
+      if (sel.disabled || sel.options.length === 0) return;
+      sel.selectedIndex = (sel.selectedIndex + delta + sel.options.length) % sel.options.length;
+      sel.dispatchEvent(new Event('change'));
+    };
+    if (this.netRole === 'offline') {
+      const p2Nav = this.input.pollP2UiNav();
+      if (gpSys.leftPressed) cycleSelect('vs-p1-select', -1);
+      if (gpSys.rightPressed) cycleSelect('vs-p1-select', 1);
+      if (p2Nav.leftPressed) cycleSelect('vs-p2-select', -1);
+      if (p2Nav.rightPressed) cycleSelect('vs-p2-select', 1);
+      if (gpSys.startPressed || gpSys.confirmPressed || p2Nav.confirmPressed) {
+        this.startLocalVersusMatch();
+      }
+    } else if (this.netRole === 'host') {
+      if (gpSys.leftPressed) cycleSelect('vs-p1-select', -1);
+      if (gpSys.rightPressed) cycleSelect('vs-p1-select', 1);
+      if ((gpSys.startPressed || gpSys.confirmPressed) && this.netStatus.hasGuest) {
+        this.startOnlineHostMatch();
+      }
+    } else if (this.netRole === 'guest') {
+      if (gpSys.leftPressed) cycleSelect('vs-p2-select', -1);
+      if (gpSys.rightPressed) cycleSelect('vs-p2-select', 1);
+      if (gpSys.startPressed || gpSys.confirmPressed) {
+        this.el('btn-vs-guest-ready').click();
+      }
+    }
+  }
+
+  private startLocalVersusMatch(): void {
+    if (!this.romSet || !this.catalog) return;
+    this.closeVersusSetupModal();
+    this.setSidebarOpen(false);
+    this.localVersusActive = true;
+    this.arcadeModeActive = false;
+    this.spectateMode = false;
+    this.p1CpuEnabled = false;
+    this.cpuDifficulty = 'human';
+    this.vsMatchCounted = false;
+    this.el<HTMLSelectElement>('play-diff-select').value = 'human';
+    this.el<HTMLSelectElement>('play-p1-mode-select').value = 'human';
+    this.el<HTMLInputElement>('chk-spectate-mode').checked = false;
+    this.attractDemo.stop();
+    this.charSelectActive = false;
+    this.endingActive = false;
+    this.nameEntry.stop();
+    this.el('attract-overlay').classList.remove('visible');
+    this.el('attract-full-logo').classList.remove('visible');
+    this.el('attract-ranking-overlay').classList.remove('visible');
+    this.el('char-select-overlay').classList.remove('visible');
+    this.el('ending-overlay').classList.remove('visible');
+    this.el('name-entry-overlay').classList.remove('visible');
+    this.el('viewport-wrap').classList.remove(
+      'attract-mode',
+      'attract-solo',
+      'attract-ranking-bg',
+      'char-select-mode',
+      'ending-mode',
+      'name-entry-mode'
+    );
+    void this.audio.unlock().then((ok) => {
+      if (ok) this.startPlayBgmIfReady();
+      this.updateAudioPillUi();
+    });
+    this.enterPlayMode(true);
+    this.updateVersusModeBadge();
+    this.updateArcadeDebugButtonLabel();
+  }
+
+  private startOnlineHostMatch(): void {
+    if (!this.romSet || !this.catalog || this.netRole !== 'host') return;
+    this.closeVersusSetupModal();
+    this.setSidebarOpen(false);
+    this.localVersusActive = false;
+    this.arcadeModeActive = false;
+    this.spectateMode = false;
+    this.p1CpuEnabled = false;
+    this.cpuDifficulty = 'human';
+    this.vsMatchCounted = false;
+    this.netGuestInputMask = 0;
+    this.netGuestEdgeAccum = 0;
+    this.el<HTMLSelectElement>('play-diff-select').value = 'human';
+    this.el<HTMLSelectElement>('play-p1-mode-select').value = 'human';
+    this.el<HTMLInputElement>('chk-spectate-mode').checked = false;
+    this.attractDemo.stop();
+    this.charSelectActive = false;
+    this.endingActive = false;
+    this.nameEntry.stop();
+    this.el('attract-overlay').classList.remove('visible');
+    this.el('attract-full-logo').classList.remove('visible');
+    this.el('attract-ranking-overlay').classList.remove('visible');
+    this.el('char-select-overlay').classList.remove('visible');
+    this.el('ending-overlay').classList.remove('visible');
+    this.el('name-entry-overlay').classList.remove('visible');
+    this.el('viewport-wrap').classList.remove(
+      'attract-mode',
+      'attract-solo',
+      'attract-ranking-bg',
+      'char-select-mode',
+      'ending-mode',
+      'name-entry-mode'
+    );
+    void this.audio.unlock().then((ok) => {
+      if (ok) this.startPlayBgmIfReady();
+      this.updateAudioPillUi();
+    });
+    this.enterPlayMode(true);
+    // Online Host uses its OWN 1P controls (keyboard/gamepad/virtual pad), NOT local 2P split!
+    this.input.setLocal2P(false);
+    this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(true) });
+    this.updateVersusModeBadge();
+    this.updateArcadeDebugButtonLabel();
+  }
+
+  private leaveOnlineRoom(silent: boolean): void {
+    this.net.disconnect(silent);
+    this.netRole = 'offline';
+    this.netLatestFrame = null;
+    this.netLoadedMatchKey = '';
+    this.netGuestInputMask = 0;
+    this.netGuestEdgeAccum = 0;
+    this.netGuestReady = false;
+    this.closeVersusSetupModal();
+    this.lastVsScoreKey = '';
+    this.updateNetStatusUi();
+    this.updateVersusModeBadge();
+  }
+
+  private updateNetStatusUi(): void {
+    const box = document.getElementById('net-status-box');
+    const errEl = document.getElementById('net-error-msg');
+    if (errEl) errEl.textContent = this.netStatus.errorText || '';
+    if (!box) return;
+    if (this.netRole === 'offline') {
+      box.style.display = 'none';
+      return;
+    }
+    box.style.display = 'block';
+    this.el('net-status-room').textContent = this.netStatus.roomCode || '----';
+    const pill = this.el('net-status-pill');
+    const trLabel =
+      this.netStatus.transport === 'p2p_lan'
+        ? 'LAN直通 P2P'
+        : this.netStatus.transport === 'p2p'
+          ? 'WebRTC P2P'
+          : this.netStatus.transport === 'turn'
+            ? 'TURN 接続'
+            : this.netStatus.transport === 'ws_relay'
+              ? 'WSリレー'
+              : '接続中…';
+    pill.textContent =
+      this.netStatus.pingMs !== null ? `${trLabel} · ${this.netStatus.pingMs}ms` : trLabel;
+    pill.classList.toggle('ok', this.netStatus.connected);
+    const roleJa =
+      this.netRole === 'host'
+        ? '1P ホスト'
+        : this.netRole === 'guest'
+          ? '2P ゲスト'
+          : '👁 観戦者';
+    const guestState = this.netStatus.hasGuest ? '2P参加中' : '2P待機中';
+    this.el('net-status-detail').textContent =
+      `${roleJa} · ${guestState} · 観戦: ${this.netStatus.spectatorCount}名`;
+    const lobbyBtn = document.getElementById('btn-net-lobby-open') as HTMLButtonElement | null;
+    if (lobbyBtn) {
+      lobbyBtn.style.display = this.netRole === 'spectator' ? 'none' : '';
+    }
+  }
+
+  private copyInviteToClipboard(): void {
+    const code = this.netStatus.roomCode || normalizeRoomCodeInput(this.el<HTMLInputElement>('net-room-code').value);
+    if (!code) return;
+    const base = `${window.location.origin}${window.location.pathname}`;
+    const relayParam = this.netServerUrl ? `&relay=${encodeURIComponent(this.netServerUrl)}` : '';
+    const inviteUrl = `${base}?room=${encodeURIComponent(code)}${relayParam}`;
+    const copyText = `VF1 ルーム番号: ${code}\n${inviteUrl}`;
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(copyText).then(() => {
+        const b1 = document.getElementById('btn-net-copy-invite');
+        const b2 = document.getElementById('btn-vs-lobby-copy');
+        if (b1) b1.textContent = '✓ コピーしました!';
+        if (b2) b2.textContent = '✓ コピー済';
+        window.setTimeout(() => {
+          if (b1) b1.textContent = '📋 番号/招待URLコピー';
+          if (b2) b2.textContent = '📋 コピー';
+        }, 1600);
+      });
+    }
   }
 }
 
