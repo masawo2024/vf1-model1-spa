@@ -430,7 +430,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v173 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v174 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1538,23 +1538,59 @@ class Vf1ViewerApp {
       this.el('sidebar').classList.remove('open');
       this.viewer.triggerResize();
     });
-    // Reliable cross-device tap binder (instant touch/pen pointerup + mouse/keyboard click with dedupe;
-    // prevents iPadOS Safari landscape edge-gesture / OrbitControls from swallowing Pause & Controls taps!)
+    // Reliable cross-device tap binder (touchstart/touchend + pointerup + mouse/keyboard click with 320ms dedupe;
+    // guarantees 1st-tap activation on iPadOS Safari / PWA landscape even near the top edge!)
     const bindReliableTap = (el: HTMLElement | null, handler: () => void) => {
       if (!el) return;
       let lastFired = 0;
+      let touchStartX = 0;
+      let touchStartY = 0;
+      let touchActive = false;
       const fire = () => {
         const now = performance.now();
         if (now - lastFired < 320) return;
         lastFired = now;
         handler();
       };
+      el.addEventListener(
+        'touchstart',
+        (e) => {
+          e.stopPropagation();
+          const t = e.changedTouches[0];
+          if (t) {
+            touchStartX = t.clientX;
+            touchStartY = t.clientY;
+            touchActive = true;
+          }
+        },
+        { passive: true }
+      );
+      el.addEventListener(
+        'touchend',
+        (e) => {
+          e.stopPropagation();
+          if (!touchActive) return;
+          touchActive = false;
+          const t = e.changedTouches[0];
+          if (t && Math.hypot(t.clientX - touchStartX, t.clientY - touchStartY) > 36) return;
+          if (e.cancelable) e.preventDefault();
+          fire();
+        },
+        { passive: false }
+      );
+      el.addEventListener(
+        'touchcancel',
+        () => {
+          touchActive = false;
+        },
+        { passive: true }
+      );
       el.addEventListener('pointerdown', (e) => {
         e.stopPropagation();
       });
       el.addEventListener('pointerup', (e) => {
         if (e.pointerType === 'mouse') return;
-        e.preventDefault();
+        if (e.cancelable) e.preventDefault();
         e.stopPropagation();
         fire();
       });
