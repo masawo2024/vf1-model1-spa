@@ -315,6 +315,7 @@ export class VersusNetClient {
   ];
   private peers = new Map<string, PeerLink>();
   private pingTimer: number | null = null;
+  private pingTickCount = 0;
   private lastCtrlFrameSeq = 0;
   private lastSentHudSig = '';
   private lastFullHudSeq = -999;
@@ -490,14 +491,17 @@ export class VersusNetClient {
 
   private startPingLoop(): void {
     this.stopPingLoop();
+    this.pingTickCount = 0;
     this.pingTimer = window.setInterval(() => {
       const now = performance.now();
+      this.pingTickCount++;
+      let sentViaDc = false;
       if (this.role === 'guest' || this.role === 'spectator') {
         const host = this.peers.get('host');
         if (host?.rtDc && host.rtDc.readyState === 'open') {
           try {
             host.rtDc.send(JSON.stringify({ t: 'ping', ts: now }));
-            return;
+            sentViaDc = true;
           } catch {
             // fall through to WS ping
           }
@@ -507,13 +511,19 @@ export class VersusNetClient {
         if (guest?.rtDc && guest.rtDc.readyState === 'open') {
           try {
             guest.rtDc.send(JSON.stringify({ t: 'ping', ts: now }));
-            return;
+            sentViaDc = true;
           } catch {
             // fall through
           }
         }
       }
-      this.sendWs({ type: 'ping', ts: now });
+      // Always send a lightweight WS keepalive every ~16s (even while WebRTC DataChannel is active)
+      // so NAT routers / mobile Wi-Fi never silently drop the Host's signaling WebSocket mid-match!
+      if (!sentViaDc) {
+        this.sendWs({ type: 'ping', ts: now });
+      } else if (this.pingTickCount % 4 === 0) {
+        this.sendWs({ type: 'ping', ts: 0 });
+      }
     }, 4000);
   }
 

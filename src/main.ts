@@ -426,7 +426,7 @@ class Vf1ViewerApp {
   private netNoticeAction: (() => void) | null = null;
   private netNoticeAutoTimer: number | null = null;
   private onlineLobbyHidden = false;
-  private vsSetupMode: 'local' | 'host' | 'guest' | 'join' = 'local';
+  private vsSetupMode: 'local' | 'host' | 'guest' | 'join' | 'host_create' = 'local';
   private spectatorWatchActive = false;
   private spectatorWatchRoom = DEFAULT_NET_ROOM_CODE;
   private spectatorReconnectTimer: number | null = null;
@@ -492,7 +492,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v184 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v185 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1389,6 +1389,7 @@ class Vf1ViewerApp {
 
               <div class="vs-setup-actions">
                 <button type="button" id="btn-vs-join-connect" class="btn amber" style="display:none;flex:1;">🎮 対戦参加 (2P)</button>
+                <button type="button" id="btn-vs-host-reopen" class="btn amber" style="display:none;flex:1;">🏠 ルーム作成 (1P)</button>
                 <button type="button" id="btn-vs-guest-ready" class="btn amber" style="display:none;flex:1;">✓ 準備OK (2P READY)</button>
                 <button type="button" id="btn-vs-start-match" class="btn amber" style="flex:1;">▶ 対戦スタート (FIGHT!)</button>
                 <button type="button" id="btn-vs-setup-leave" class="btn secondary" style="display:none;">⏹ ルーム退出</button>
@@ -7041,6 +7042,15 @@ class Vf1ViewerApp {
       this.el('vs-join-error').textContent = '';
       this.connectAsOnlineGuest(code);
     });
+    this.el('btn-vs-host-reopen').addEventListener('click', () => {
+      const code =
+        normalizeRoomCodeInput(this.el<HTMLInputElement>('vs-join-room-input').value) ||
+        DEFAULT_NET_ROOM_CODE;
+      roomInput.value = code;
+      this.el<HTMLInputElement>('vs-join-room-input').value = code;
+      this.el('vs-join-error').textContent = '';
+      this.connectAsOnlineHost(code);
+    });
 
     this.net = new VersusNetClient({
       onStatus: (st) => {
@@ -7155,6 +7165,9 @@ class Vf1ViewerApp {
               () => {
                 if (this.netRole === 'host') {
                   this.openVersusSetupModal('host');
+                } else {
+                  // If Host's signaling WS also dropped during disconnect, automatically re-open the same room as Host!
+                  this.connectAsOnlineHost(roomCode);
                 }
               },
               2200
@@ -7648,7 +7661,7 @@ class Vf1ViewerApp {
     this.leaveOnlineRoom(false, true);
   }
 
-  private openVersusSetupModal(mode: 'local' | 'host' | 'guest' | 'join'): void {
+  private openVersusSetupModal(mode: 'local' | 'host' | 'guest' | 'join' | 'host_create'): void {
     this.vsSetupOpen = true;
     this.vsSetupMode = mode;
     this.setSidebarOpen(false);
@@ -7705,11 +7718,11 @@ class Vf1ViewerApp {
     this.el('vs-setup-overlay').classList.remove('visible');
   }
 
-  private syncVersusSetupUi(explicitMode?: 'local' | 'host' | 'guest' | 'join'): void {
-    const mode: 'local' | 'host' | 'guest' | 'join' =
+  private syncVersusSetupUi(explicitMode?: 'local' | 'host' | 'guest' | 'join' | 'host_create'): void {
+    const mode: 'local' | 'host' | 'guest' | 'join' | 'host_create' =
       explicitMode ??
-      (this.vsSetupMode === 'join' && this.netRole === 'offline'
-        ? 'join'
+      ((this.vsSetupMode === 'join' || this.vsSetupMode === 'host_create') && this.netRole === 'offline'
+        ? this.vsSetupMode
         : this.netRole === 'host'
           ? 'host'
           : this.netRole === 'guest'
@@ -7720,6 +7733,7 @@ class Vf1ViewerApp {
     const subEl = this.el('vs-setup-sub');
     const roomBar = this.el('vs-lobby-room-bar');
     const joinForm = this.el('vs-join-form');
+    const joinP2Field = this.el('vs-join-p2-select').closest('label') as HTMLElement | null;
     const pickArea = this.el('vs-fighter-pick-area');
     const p1Sel = this.el<HTMLSelectElement>('vs-p1-select');
     const p2Sel = this.el<HTMLSelectElement>('vs-p2-select');
@@ -7729,13 +7743,16 @@ class Vf1ViewerApp {
     const startBtn = this.el<HTMLButtonElement>('btn-vs-start-match');
     const readyBtn = this.el<HTMLButtonElement>('btn-vs-guest-ready');
     const joinConnectBtn = this.el<HTMLButtonElement>('btn-vs-join-connect');
+    const hostReopenBtn = this.el<HTMLButtonElement>('btn-vs-host-reopen');
     const leaveBtn = this.el<HTMLButtonElement>('btn-vs-setup-leave');
     const hintEl = this.el('vs-setup-hint');
 
     this.el('vs-setup-score-text').textContent = `${this.vsWinsP1} - ${this.vsWinsP2}`;
-    joinForm.style.display = mode === 'join' ? 'block' : 'none';
-    pickArea.style.display = mode === 'join' ? 'none' : '';
+    joinForm.style.display = mode === 'join' || mode === 'host_create' ? 'block' : 'none';
+    if (joinP2Field) joinP2Field.style.display = mode === 'join' ? '' : 'none';
+    pickArea.style.display = mode === 'join' || mode === 'host_create' ? 'none' : '';
     joinConnectBtn.style.display = mode === 'join' ? '' : 'none';
+    hostReopenBtn.style.display = mode === 'host_create' ? '' : 'none';
 
     if (mode === 'join') {
       titleEl.textContent = '🎮 対戦参加メニュー (2P)';
@@ -7745,6 +7762,14 @@ class Vf1ViewerApp {
       readyBtn.style.display = 'none';
       leaveBtn.style.display = 'none';
       hintEl.textContent = '「🎮 対戦参加 (2P)」を押すとコイン投入音が鳴り、確認不要で対戦が始まります。';
+    } else if (mode === 'host_create') {
+      titleEl.textContent = '🏠 ルーム作成メニュー (1P HOST)';
+      subEl.textContent = 'ルームを終了しました。再度ルームを作成して 2P を待ち受けできます';
+      roomBar.style.display = 'none';
+      startBtn.style.display = 'none';
+      readyBtn.style.display = 'none';
+      leaveBtn.style.display = 'none';
+      hintEl.textContent = 'ルーム番号を確認して「🏠 ルーム作成 (1P)」を押すと待受メニューを開きます。';
     } else if (mode === 'local') {
       titleEl.textContent = '⚔ LOCAL 2P VERSUS';
       const summary = this.input.getConnectedGamepadSummary();
@@ -7832,6 +7857,10 @@ class Vf1ViewerApp {
       if (gpSys.rightPressed) cycleSelect('vs-join-p2-select', 1);
       if (gpSys.startPressed || gpSys.confirmPressed) {
         this.el('btn-vs-join-connect').click();
+      }
+    } else if (this.vsSetupMode === 'host_create') {
+      if (gpSys.startPressed || gpSys.confirmPressed) {
+        this.el('btn-vs-host-reopen').click();
       }
     } else if (this.netRole === 'offline') {
       const p2Nav = this.input.pollP2UiNav();
@@ -7944,7 +7973,8 @@ class Vf1ViewerApp {
     this.updateArcadeDebugButtonLabel();
   }
 
-  private leaveOnlineRoom(silent: boolean, returnToJoinMenu = true): void {
+  private leaveOnlineRoom(silent: boolean, returnToMenu = true): void {
+    const prevRole = this.netRole;
     const prevRoom =
       this.netStatus.roomCode ||
       normalizeRoomCodeInput(this.el<HTMLInputElement>('net-room-code').value) ||
@@ -7970,12 +8000,13 @@ class Vf1ViewerApp {
     this.lastVsScoreKey = '';
     this.updateNetStatusUi();
     this.updateVersusModeBadge();
-    if (returnToJoinMenu) {
-      // Stop local/CPU simulation & hide play screen completely, then return cleanly to Join/Host menu!
+    if (returnToMenu) {
+      // Stop local/CPU simulation & hide play screen completely;
+      // Host returns to Host Room-Create menu (NEVER 2P Join menu!), Guest returns to 2P Join menu!
       this.hideArenaForOnlineLobby();
       this.el<HTMLInputElement>('vs-join-room-input').value = prevRoom;
       this.el('vs-join-error').textContent = '';
-      this.openVersusSetupModal('join');
+      this.openVersusSetupModal(prevRole === 'host' ? 'host_create' : 'join');
       return;
     }
     this.closeVersusSetupModal();
