@@ -23,6 +23,8 @@ export type NetRole = 'offline' | 'host' | 'guest' | 'spectator';
 export type NetTransportKind = 'connecting' | 'p2p_lan' | 'p2p' | 'turn' | 'ws_relay';
 
 export const NET_SERVER_URL_STORAGE_KEY = 'vf1_net_server_url_v1';
+export const DEFAULT_NET_SERVER_URL = 'https://vf1-versus-relay.musicawa.workers.dev';
+export const DEFAULT_NET_ROOM_CODE = 'VF-1234';
 
 // 16-bit input bitmask layout (bits 0..6 = held state, bits 7..14 = rising edges)
 const BIT_FWD = 1 << 0;

@@ -65,7 +65,8 @@ import {
 } from './model1/titleLogoDecoder';
 import {
   applyNetFighter,
-  generateRoomCode,
+  DEFAULT_NET_ROOM_CODE,
+  DEFAULT_NET_SERVER_URL,
   NET_INPUT_EDGE_MASK,
   NET_SERVER_URL_STORAGE_KEY,
   normalizeRoomCodeInput,
@@ -416,7 +417,9 @@ class Vf1ViewerApp {
   private netLatestFrame: NetFramePacket | null = null;
   private netLoadedMatchKey = '';
   private netGuestReady = false;
-  private netServerUrl = '';
+  private netServerUrl = DEFAULT_NET_SERVER_URL;
+  private netNoticeOpen = false;
+  private netNoticeAction: (() => void) | null = null;
   private lastHudTimerKey = '';
   private matchEndFocusIdx: 0 | 1 = 0;
   private matchEndWasVisible = false;
@@ -479,7 +482,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v175 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v176 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -535,10 +538,10 @@ class Vf1ViewerApp {
                 </div>
                 <label class="field" style="margin-top:4px;">
                   サーバー URL (Cloudflare Workers)
-                  <input id="net-server-url" type="url" class="text-input" placeholder="https://vf1-versus-relay.xxx.workers.dev" />
+                  <input id="net-server-url" type="url" class="text-input" value="https://vf1-versus-relay.musicawa.workers.dev/" placeholder="https://vf1-versus-relay.musicawa.workers.dev/" />
                 </label>
                 <div class="row" style="margin-top:4px;align-items:center;">
-                  <input id="net-room-code" type="text" class="text-input" style="flex:1;text-transform:uppercase;font-family:var(--font-mono);font-weight:700;" maxlength="16" placeholder="ルーム番号 (例: VF-4821)" />
+                  <input id="net-room-code" type="text" class="text-input" style="flex:1;text-transform:uppercase;font-family:var(--font-mono);font-weight:700;" maxlength="16" value="VF-1234" placeholder="ルーム番号 (既定: VF-1234)" />
                   <button type="button" id="btn-net-host" class="btn btn-sm" style="flex:0 0 auto;">🏠 ルーム作成</button>
                 </div>
                 <div class="row" style="margin-top:6px;">
@@ -1364,6 +1367,15 @@ class Vf1ViewerApp {
                 <button type="button" id="btn-vs-start-match" class="btn amber" style="flex:1;">▶ 対戦スタート (FIGHT!)</button>
                 <button type="button" id="btn-vs-setup-leave" class="btn secondary" style="display:none;">⏹ ルーム退出</button>
               </div>
+            </div>
+          </div>
+
+          <!-- Online Opponent-Left / Room Notice Confirmation Modal -->
+          <div id="net-notice-overlay" class="net-notice-overlay">
+            <div class="net-notice-card">
+              <h3 id="net-notice-title">対戦相手が退出しました</h3>
+              <p id="net-notice-body">確認後、ルーム画面で 2P 参加待ち状態に戻ります。</p>
+              <button type="button" id="btn-net-notice-ok" class="btn amber" style="width:100%;">OK（2P参加待ちへ）</button>
             </div>
           </div>
 
@@ -3002,6 +3014,14 @@ class Vf1ViewerApp {
         }
       } else {
         this.spectateNextTimer = 0;
+      }
+
+      // === ONLINE OPPONENT-LEFT NOTICE MODAL CONTROLLER SUPPORT ===
+      if (this.netNoticeOpen) {
+        if (gpSys.confirmPressed || gpSys.startPressed) {
+          this.confirmNetNoticeModal();
+        }
+        return this.combat.getRenderFrame();
       }
 
       // === 2P VERSUS SETUP / ONLINE LOBBY CONTROLLER SUPPORT ===
@@ -6925,17 +6945,21 @@ class Vf1ViewerApp {
   }
 
   private initVersusAndOnline(): void {
-    // Load saved Cloudflare Workers relay URL + check invite query params (`?room=VF-4821&relay=https://...`)
+    // Load saved Cloudflare Workers relay URL (default: https://vf1-versus-relay.musicawa.workers.dev/)
+    // + check invite query params (`?room=VF-1234&relay=https://...`)
     try {
-      this.netServerUrl = window.localStorage.getItem(NET_SERVER_URL_STORAGE_KEY) || '';
+      const saved = normalizeServerHttpUrl(window.localStorage.getItem(NET_SERVER_URL_STORAGE_KEY) || '');
+      const isOldTypo = saved.includes('vf1-versus-relay.vf1-versus-relay.workers.dev');
+      this.netServerUrl = saved && !isOldTypo ? saved : DEFAULT_NET_SERVER_URL;
+      if (isOldTypo) window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, this.netServerUrl);
     } catch {
-      this.netServerUrl = '';
+      this.netServerUrl = DEFAULT_NET_SERVER_URL;
     }
     const params = new URLSearchParams(window.location.search);
     const paramRelay = params.get('relay') || params.get('server') || '';
     const paramRoom = params.get('room') || '';
     if (paramRelay) {
-      this.netServerUrl = normalizeServerHttpUrl(paramRelay);
+      this.netServerUrl = normalizeServerHttpUrl(paramRelay) || DEFAULT_NET_SERVER_URL;
       try {
         window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, this.netServerUrl);
       } catch {
@@ -6944,20 +6968,21 @@ class Vf1ViewerApp {
     }
     const urlInput = this.el<HTMLInputElement>('net-server-url');
     const roomInput = this.el<HTMLInputElement>('net-room-code');
-    urlInput.value = this.netServerUrl;
-    if (paramRoom) {
-      roomInput.value = normalizeRoomCodeInput(paramRoom);
-    }
+    urlInput.value = `${this.netServerUrl}/`;
+    roomInput.value = paramRoom ? normalizeRoomCodeInput(paramRoom) : DEFAULT_NET_ROOM_CODE;
 
     urlInput.addEventListener('change', () => {
-      this.netServerUrl = normalizeServerHttpUrl(urlInput.value);
-      urlInput.value = this.netServerUrl;
+      const norm = normalizeServerHttpUrl(urlInput.value) || DEFAULT_NET_SERVER_URL;
+      this.netServerUrl = norm;
+      urlInput.value = `${norm}/`;
       try {
-        window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, this.netServerUrl);
+        window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, norm);
       } catch {
         // ignore
       }
     });
+
+    this.el('btn-net-notice-ok').addEventListener('click', () => this.confirmNetNoticeModal());
 
     this.net = new VersusNetClient({
       onStatus: (st) => {
@@ -6993,14 +7018,61 @@ class Vf1ViewerApp {
           this.netGuestInputMask = 0;
           this.netGuestEdgeAccum = 0;
           this.netGuestReady = false;
+          const roomCode = this.netStatus.roomCode || DEFAULT_NET_ROOM_CODE;
+          if (this.netRole === 'host') {
+            this.el('hud-match-end-actions').classList.remove('visible');
+            this.matchEndWasVisible = false;
+            this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(false) });
+            this.showNetNoticeModal(
+              '対戦相手が退出しました',
+              `確認後、ルーム（${roomCode}）で 2P 参加待ち状態に戻ります。`,
+              'OK（2P参加待ちへ）',
+              () => {
+                if (this.isPaused) this.togglePauseState(true);
+                this.openVersusSetupModal('host');
+              }
+            );
+          }
         }
         this.syncVersusSetupUi();
       },
-      onHostClosed: (reason) => {
-        this.el('net-error-msg').textContent = reason;
+      onHostClosed: (_reason) => {
+        const prevRole = this.netRole;
+        const prevRoom =
+          this.netStatus.roomCode ||
+          normalizeRoomCodeInput(roomInput.value) ||
+          DEFAULT_NET_ROOM_CODE;
+        const srv = this.netServerUrl || DEFAULT_NET_SERVER_URL;
         this.closeVersusSetupModal();
+        this.el('hud-match-end-actions').classList.remove('visible');
+        this.matchEndWasVisible = false;
         this.netLatestFrame = null;
         this.netLoadedMatchKey = '';
+        if (prevRole === 'guest') {
+          this.showNetNoticeModal(
+            '対戦相手が退出しました',
+            `確認後、ルーム（${prevRoom}）をホストとして開き直し 2P 参加待ち状態に戻ります。`,
+            'OK（2P参加待ちへ）',
+            () => {
+              if (this.isPaused) this.togglePauseState(true);
+              this.netGuestReady = false;
+              this.netGuestInputMask = 0;
+              this.netGuestEdgeAccum = 0;
+              this.vsMatchCounted = false;
+              roomInput.value = prevRoom;
+              this.el('net-error-msg').textContent = '';
+              void this.net.connect({ serverUrl: srv, roomCode: prevRoom, role: 'host' });
+              this.openVersusSetupModal('host');
+            }
+          );
+        } else {
+          this.showNetNoticeModal(
+            '対戦ルームが終了しました',
+            `ホストがルーム（${prevRoom}）を終了したため観戦を終了しました。`,
+            'OK',
+            () => {}
+          );
+        }
       },
     });
 
@@ -7038,15 +7110,15 @@ class Vf1ViewerApp {
         this.el('net-error-msg').textContent = '先に VF1 の ROM (vf.zip) を読み込んでください。';
         return;
       }
-      const srv = normalizeServerHttpUrl(urlInput.value);
-      urlInput.value = srv;
+      const srv = normalizeServerHttpUrl(urlInput.value) || DEFAULT_NET_SERVER_URL;
+      urlInput.value = `${srv}/`;
       this.netServerUrl = srv;
       try {
-        if (srv) window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, srv);
+        window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, srv);
       } catch {
         // ignore
       }
-      const desiredCode = normalizeRoomCodeInput(roomInput.value) || generateRoomCode();
+      const desiredCode = normalizeRoomCodeInput(roomInput.value) || DEFAULT_NET_ROOM_CODE;
       roomInput.value = desiredCode;
       this.vsWinsP1 = 0;
       this.vsWinsP2 = 0;
@@ -7064,15 +7136,15 @@ class Vf1ViewerApp {
         this.el('net-error-msg').textContent = '先に VF1 の ROM (vf.zip) を読み込んでください。';
         return;
       }
-      const srv = normalizeServerHttpUrl(urlInput.value);
-      urlInput.value = srv;
+      const srv = normalizeServerHttpUrl(urlInput.value) || DEFAULT_NET_SERVER_URL;
+      urlInput.value = `${srv}/`;
       this.netServerUrl = srv;
       try {
-        if (srv) window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, srv);
+        window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, srv);
       } catch {
         // ignore
       }
-      const code = normalizeRoomCodeInput(roomInput.value);
+      const code = normalizeRoomCodeInput(roomInput.value) || DEFAULT_NET_ROOM_CODE;
       roomInput.value = code;
       this.netLatestFrame = null;
       this.netLoadedMatchKey = '';
@@ -7087,15 +7159,15 @@ class Vf1ViewerApp {
         this.el('net-error-msg').textContent = '先に VF1 の ROM (vf.zip) を読み込んでください。';
         return;
       }
-      const srv = normalizeServerHttpUrl(urlInput.value);
-      urlInput.value = srv;
+      const srv = normalizeServerHttpUrl(urlInput.value) || DEFAULT_NET_SERVER_URL;
+      urlInput.value = `${srv}/`;
       this.netServerUrl = srv;
       try {
-        if (srv) window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, srv);
+        window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, srv);
       } catch {
         // ignore
       }
-      const code = normalizeRoomCodeInput(roomInput.value);
+      const code = normalizeRoomCodeInput(roomInput.value) || DEFAULT_NET_ROOM_CODE;
       roomInput.value = code;
       this.netLatestFrame = null;
       this.netLoadedMatchKey = '';
@@ -7272,6 +7344,29 @@ class Vf1ViewerApp {
     this.el<HTMLSelectElement>('vs-stage-select').value = this.stageRingId;
     this.el('vs-setup-overlay').classList.add('visible');
     this.syncVersusSetupUi(mode);
+  }
+
+  private showNetNoticeModal(
+    title: string,
+    body: string,
+    okLabel: string,
+    onConfirm: () => void
+  ): void {
+    this.netNoticeOpen = true;
+    this.netNoticeAction = onConfirm;
+    this.el('net-notice-title').textContent = title;
+    this.el('net-notice-body').textContent = body;
+    this.el('btn-net-notice-ok').textContent = okLabel;
+    this.el('net-notice-overlay').classList.add('visible');
+  }
+
+  private confirmNetNoticeModal(): void {
+    if (!this.netNoticeOpen) return;
+    this.netNoticeOpen = false;
+    this.el('net-notice-overlay').classList.remove('visible');
+    const cb = this.netNoticeAction;
+    this.netNoticeAction = null;
+    cb?.();
   }
 
   private closeVersusSetupModal(): void {
