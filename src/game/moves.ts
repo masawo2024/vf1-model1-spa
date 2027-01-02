@@ -13,6 +13,7 @@ export type MoveId =
   | 'spPPPK'
   | 'pppk'
   | 'pppkLow'
+  | 'pppBackflip'
   | 'ppbp'
   | 'ppbpK'
   | 'pk'
@@ -362,6 +363,26 @@ export const VF1_MOVES: Record<MoveId, MoveSpec> = {
     hitRadius: 0.18,
     lungeSpeed: 2.2,
     isSweep: true,
+    sfxHeavy: true,
+  },
+  pppBackflip: {
+    id: 'pppBackflip',
+    label: '連撃バック宙蹴り Combo Backflip (P-P-P-↖+K)',
+    startup: 4,
+    active: 6,
+    recovery: 34,
+    damage: 40,
+    hitLevel: 'mid',
+    knockback: 3.4,
+    blockPush: 2.2,
+    launchY: 4.8,
+    hitstun: 30,
+    blockstun: 14,
+    hitstop: 8,
+    activeLimb: 'ankleR',
+    reachOffset: 0.18,
+    hitRadius: 0.22,
+    lungeSpeed: 1.4,
     sfxHeavy: true,
   },
   ppbp: {
@@ -1112,7 +1133,7 @@ const FIGHTER_MOVE_FLAVOR: Record<string, FighterMoveFlavor> = {
     bk: 'クローム連環腿 Spin Kick (←+K)',
     dfP: 'クローム猛虎硬爬山 (↘+P)',
     dfK: 'クローム影すくい Sweep (↘+K)',
-    dashP: 'クロームボディプレス (→→+P)',
+    dashP: 'クロームショートラリアット Chrome Lariat (→→+P)',
     dashK: 'クローム旋風脚 High Spin (→→+K)',
     sigPK: 'クローム鉄山靠 Tetsuzanko (P+K)',
     sigKG: 'クロームスピンキック (K+G)',
@@ -1202,6 +1223,14 @@ export function getFighterMoveLabel(fighterId: string, moveId: MoveId, prevMove?
     if (moveId === 'kk') return 'ハイキックストレート (K-P)';
     if (moveId === 'fp') return 'ライジングエルボー Rising Elbow (→+P)';
     if (moveId === 'fk') return 'ニーキック Knee (→+K)';
+  }
+  if (key === 'pai') {
+    if (moveId === 'pppBackflip') return '燕青拳四連バック宙蹴り (P-P-P-↖+K)';
+    if (moveId === 'somersault') return '燕青バック宙蹴り Backflip Kick (↖+K)';
+  }
+  if (key === 'lau') {
+    if (moveId === 'pppBackflip') return '虎燕四連バック宙蹴り (P-P-P-↖+K)';
+    if (moveId === 'somersault') return '虎燕バック宙蹴り Backflip Kick (↖+K)';
   }
   if (key === 'jacky') {
     if (moveId === 'fp') return 'エルボー Elbow (→+P)';
@@ -1316,6 +1345,10 @@ export function getFighterComboNext(
         // Authentic 1993 VF1 Sarah Combo Somersault (V60 B2#262 slot[0xD] P-P-P-←+K / P-P-P-↖+K)!
         return 'somersault';
       }
+      if ((key === 'pai' || key === 'lau') && dir.up) {
+        // Authentic 1993 VF1 Pai/Lau Combo Backflip Kick (V60 Pai P3 0xFC5428 & Lau P3 0xFC13C4 -> vid=66 B1#65)!
+        return 'pppBackflip';
+      }
       if (key === 'pai' || key === 'lau' || key === 'sarah' || key === 'dural') {
         return dir.down ? 'pppkLow' : 'pppk';
       }
@@ -1352,8 +1385,8 @@ export function getFighterComboNext(
 
 const FIGHTER_COMBO_SUMMARY: Record<string, string> = {
   akira: 'P-P (連拳) · →→+K, K (連環腿) · →→+P+K, P, P, K (連捶背旋腿・各P/K派生)',
-  pai: 'P-P-P-K · P-P-P-↓+K · P-P-K · P-K',
-  lau: 'P-P-P-K · P-P-P-↓+K · P-P-K · P-K',
+  pai: 'P-P-P-K · P-P-P-↓+K · P-P-P-↖+K · P-P-K · P-K',
+  lau: 'P-P-P-K · P-P-P-↓+K · P-P-P-↖+K · P-P-K · P-K',
   jacky: 'P-P-P · P-P-K · P-P-←+P-K · P-K · K-K',
   sarah: '↘長押し+K-K-K (ミラージュキック) · P-P-P-K · P-P-P-←+K (コンボサマー) · P-P-P-↓+K · P-P-K · P-K · K-P · →+P-K',
   kage: 'P-P-P-K · P-P-K · P-K',
@@ -1378,7 +1411,7 @@ export function hasFighterLowDown(fighterId: string): boolean {
 export function hasFighterSomersault(fighterId: string): boolean {
   const base = fighterId.replace(/-2p$/, '');
   const key = base.startsWith('akira') ? 'akira' : base;
-  return key === 'sarah' || key === 'pai' || key === 'jacky' || key === 'kage' || key === 'dural';
+  return key === 'sarah' || key === 'pai' || key === 'lau' || key === 'jacky' || key === 'kage' || key === 'dural';
 }
 
 export function getFighterCommandList(fighterId: string): Array<[string, string]> {
@@ -1426,7 +1459,12 @@ export function getFighterCommandList(fighterId: string): Array<[string, string]
     rows.push(['↓ + K + G', fl.lowKG]);
   }
   if (hasFighterSomersault(key)) {
-    rows.push(['↖ + K (後上+K)', 'サマーソルトキック Somersault Kick']);
+    rows.push([
+      '↖ + K (後上+K)',
+      key === 'pai' || key === 'lau'
+        ? 'バック宙蹴り Backflip Kick (P-P-P-↖+K 連携可)'
+        : 'サマーソルトキック Somersault Kick',
+    ]);
   }
   rows.push(
     [hasFighterLowDown(key) ? '↑+P / ↓+P' : '↑ + P', `ダウン攻撃: ${fl.pounce} (相手ダウン中)`],
@@ -1514,7 +1552,8 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     fk: [24, 7, 10, 0],
     lowDown: [25, 9, 13, 0],
     pounce: [41, 19, 21, 0],   // B2#246 V60 ROM (dur30=41, hit=19..21)
-    somersault: [30, 10, 11, 0], // B2#528 V60 0x250[R17] v770 Pai unique Backflip Somersault!
+    somersault: [30, 10, 11, 0], // B2#528 V60 0x250[R17] v770 Pai Backflip Kick!
+    pppBackflip: [22, 2, 4, 0],  // B1#65 V60 P3 chain v66 Pai P-P-P-↖+K!
   },
   lau: {
     p1: [16, 4, 6, 6],
@@ -1524,6 +1563,8 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     ppk: [30, 7, 11, 0],
     pppk: [38, 9, 15, 0],    // B2#98 peaks f11..13!
     pppkLow: [38, 8, 12, 0], // B2#131 V60 chain (v373) exact ROM Lau P-P-P-↓+K low sweep (peaks f30=9.0)!
+    somersault: [30, 10, 11, 0], // B2#528 V60 0x250[R17] v770 Lau Backflip Kick!
+    pppBackflip: [22, 2, 4, 0],  // B1#65 V60 P3 chain v66 Lau P-P-P-↖+K!
     bp: [25, 6, 11, 0],      // B2#229 斜上掌
     bk: [36, 10, 15, 0],     // B2#582 虎燕旋風脚 (peaks f12!)
     dfP: [25, 5, 10, 0],     // B2#230 虎砲
@@ -1651,7 +1692,7 @@ const V60_COMBO_TIMINGS_30: Record<string, Partial<Record<MoveId, RomTiming30>>>
     bk: [43, 5, 13, 0],      // B2#454 クローム連環腿
     dfP: [21, 5, 10, 0],     // B2#1 クローム猛虎硬爬山
     dfK: [39, 11, 17, 0],    // B2#276 クローム影すくい
-    dashP: [44, 12, 22, 0],  // B2#31 クロームボディプレス
+    dashP: [44, 12, 22, 0],  // B2#31 クロームショートラリアット (Wolf Short Lariat!)
     dashK: [35, 9, 14, 0],   // B2#523 クローム旋風脚
     sigPK: [30, 8, 16, 0],   // B2#4 クローム鉄山靠 (shoulder lunge!)
     sigKG: [27, 8, 13, 0],   // B2#70 クロームスピンキック

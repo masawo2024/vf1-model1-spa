@@ -423,107 +423,6 @@ export class Vf1RomCharSelectRenderer {
     }
   }
 
-  /** Crisp 5x7 italic-slanted pixel font renderer for Dural nameplate, Dural profile, and 2P badge. */
-  private drawSlantedText(
-    out: Uint8ClampedArray,
-    text: string,
-    startX: number,
-    startY: number,
-    scaleX: number,
-    scaleY: number,
-    r: number,
-    g: number,
-    b: number,
-    italicSlant = 0.22,
-    shadow = false
-  ): void {
-    const GLYPHS: Record<string, readonly string[]> = {
-      A: ['01110', '10001', '10001', '11111', '10001', '10001', '10001'],
-      B: ['11110', '10001', '10001', '11110', '10001', '10001', '11110'],
-      C: ['01110', '10001', '10000', '10000', '10000', '10001', '01110'],
-      D: ['11110', '10001', '10001', '10001', '10001', '10001', '11110'],
-      E: ['11111', '10000', '10000', '11110', '10000', '10000', '11111'],
-      F: ['11111', '10000', '10000', '11110', '10000', '10000', '10000'],
-      G: ['01110', '10001', '10000', '10111', '10001', '10001', '01111'],
-      H: ['10001', '10001', '10001', '11111', '10001', '10001', '10001'],
-      I: ['01110', '00100', '00100', '00100', '00100', '00100', '01110'],
-      K: ['10001', '10010', '10100', '11000', '10100', '10010', '10001'],
-      L: ['10000', '10000', '10000', '10000', '10000', '10000', '11111'],
-      M: ['10001', '11011', '10101', '10101', '10001', '10001', '10001'],
-      N: ['10001', '11001', '10101', '10011', '10001', '10001', '10001'],
-      O: ['01110', '10001', '10001', '10001', '10001', '10001', '01110'],
-      P: ['11110', '10001', '10001', '11110', '10000', '10000', '10000'],
-      R: ['11110', '10001', '10001', '11110', '10100', '10010', '10001'],
-      S: ['01111', '10000', '10000', '01110', '00001', '00001', '11110'],
-      T: ['11111', '00100', '00100', '00100', '00100', '00100', '00100'],
-      U: ['10001', '10001', '10001', '10001', '10001', '10001', '01110'],
-      W: ['10001', '10001', '10001', '10101', '10101', '11011', '10001'],
-      Y: ['10001', '10001', '01010', '00100', '00100', '00100', '00100'],
-      '2': ['01110', '10001', '00001', '00110', '01000', '10000', '11111'],
-      '?': ['01110', '10001', '00001', '00110', '00100', '00000', '00100'],
-      a: ['00000', '00000', '01110', '00001', '01111', '10001', '01111'],
-      b: ['10000', '10000', '11110', '10001', '10001', '10001', '11110'],
-      e: ['00000', '00000', '01110', '10001', '11111', '10000', '01110'],
-      g: ['00000', '00000', '01111', '10001', '01111', '00001', '01110'],
-      k: ['10000', '10000', '10010', '10100', '11000', '10100', '10010'],
-      l: ['01100', '00100', '00100', '00100', '00100', '00100', '01110'],
-      m: ['00000', '00000', '11010', '10101', '10101', '10001', '10001'],
-      n: ['00000', '00000', '11110', '10001', '10001', '10001', '10001'],
-      o: ['00000', '00000', '01110', '10001', '10001', '10001', '01110'],
-      r: ['00000', '00000', '10110', '11001', '10000', '10000', '10000'],
-      u: ['00000', '00000', '10001', '10001', '10001', '10001', '01111'],
-      w: ['00000', '00000', '10001', '10001', '10101', '10101', '01010'],
-      y: ['00000', '00000', '10001', '10001', '01111', '00001', '01110'],
-      ' ': ['00000', '00000', '00000', '00000', '00000', '00000', '00000'],
-    };
-    const glyphW = Math.round(5 * scaleX);
-    const glyphH = Math.round(7 * scaleY);
-    const advX = Math.round(6 * scaleX);
-    const W = CHAR_SELECT_WIDTH;
-    const H = CHAR_SELECT_HEIGHT;
-
-    const drawPass = (ox: number, oy: number, pr: number, pg: number, pb: number, pa: number) => {
-      let cx = startX + ox;
-      for (let ci = 0; ci < text.length; ci++) {
-        const rows = GLYPHS[text[ci]] ?? GLYPHS[text[ci].toUpperCase()];
-        if (rows) {
-          for (let py = 0; py < glyphH; py++) {
-            const ry = Math.min(6, Math.floor((py / glyphH) * 7));
-            const shear = Math.round((glyphH - 1 - py) * italicSlant);
-            const y = startY + oy + py;
-            if (y < 0 || y >= H) continue;
-            const rowStr = rows[ry];
-            for (let px = 0; px < glyphW; px++) {
-              const rx = Math.min(4, Math.floor((px / glyphW) * 5));
-              if (rowStr[rx] !== '1') continue;
-              const x = cx + px + shear;
-              if (x < 0 || x >= W) continue;
-              const o = (y * W + x) * 4;
-              if (pa >= 255) {
-                out[o] = pr;
-                out[o + 1] = pg;
-                out[o + 2] = pb;
-                out[o + 3] = 255;
-              } else {
-                const inv = 255 - pa;
-                out[o] = (out[o] * inv + pr * pa) >> 8;
-                out[o + 1] = (out[o + 1] * inv + pg * pa) >> 8;
-                out[o + 2] = (out[o + 2] * inv + pb * pa) >> 8;
-                out[o + 3] = 255;
-              }
-            }
-          }
-        }
-        cx += text[ci] === ' ' ? Math.round(advX * 0.65) : advX;
-      }
-    };
-
-    if (shadow) {
-      drawPass(1, 1, 20, 16, 8, 170);
-    }
-    drawPass(0, 0, r, g, b, 255);
-  }
-
   /** Blit only a rectangular tile region of a tile layer onto `out` (used to overlay exact ROM 1P cursor over '?'). */
   private blitLayerRect(
     layer: Uint16Array,
@@ -696,25 +595,8 @@ export class Vf1RomCharSelectRenderer {
         }
       }
       // Clean brushed-gold fill over right-column PROFILE values (x=324..476, y=104..226) using Layer B gold backing!
+      // Smooth high-DPI 'DURAL' nameplate & PROFILE value text are rendered cleanly via DOM overlays in #cs-rom-stage.
       this.blitLayerRect(this.layerB, this.fgRgba, 40, 13, 20, 16);
-
-      // Bold italic 'DURAL' nameplate (2-pass +1px bold stroke matching ROM 'AKIRA' weight!)
-      this.drawSlantedText(this.fgRgba, 'DURAL', 76, 251, 2.8, 2.9, 10, 10, 14, 0.24, false);
-      this.drawSlantedText(this.fgRgba, 'DURAL', 77, 251, 2.8, 2.9, 10, 10, 14, 0.24, false);
-
-      const profileValues: ReadonlyArray<[number, string]> = [
-        [109, 'Dural'],
-        [126, 'Unknown'],
-        [144, '???'],
-        [160, 'Female'],
-        [177, 'Cyborg'],
-        [194, '???'],
-        [211, '???'],
-      ];
-      for (const [py, val] of profileValues) {
-        this.drawSlantedText(this.fgRgba, val, 330, py, 1.45, 1.55, 10, 10, 14, 0.22, false);
-        this.drawSlantedText(this.fgRgba, val, 331, py, 1.45, 1.55, 10, 10, 14, 0.22, false);
-      }
     }
 
     // 3. Draw '?' secret Dural portrait directly above Jacky ON TOP of Layer A gold plate so it is NEVER clipped!

@@ -543,15 +543,15 @@ input[type='range'] {
    - Right col left: Pause + Controls / Setup (immediately RIGHT of TIME) */
 .hud-utility-bar {
   position: absolute;
-  top: 1px;
+  top: 2px;
   left: calc(10px + max(var(--safe-left), var(--safe-right)));
   right: calc(10px + max(var(--safe-left), var(--safe-right)));
-  height: 20px;
+  min-height: 22px;
   display: grid;
   grid-template-columns: 1fr 108px 1fr;
   align-items: center;
   gap: 8px;
-  z-index: 36;
+  z-index: 44;
   pointer-events: none;
 }
 
@@ -576,7 +576,34 @@ input[type='range'] {
 }
 
 .hud-utility-bar button {
+  position: relative;
   pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Generous invisible tap-slop around top HUD buttons so iPadOS / tablet taps never miss! */
+.hud-utility-bar button::after {
+  content: '';
+  position: absolute;
+  inset: -6px -4px -8px -4px;
+}
+
+@media (pointer: coarse) {
+  .hud-utility-bar {
+    top: max(5px, var(--safe-top));
+    min-height: 28px;
+  }
+
+  .hud-utility-bar button {
+    min-height: 26px;
+    padding: 4px 10px;
+    font-size: 11.5px;
+  }
+
+  .viewport-wrap.is-landscape .vf-side {
+    padding-top: 28px;
+  }
 }
 
 .game-screen {
@@ -1337,27 +1364,6 @@ input[type='range'] {
   text-shadow: 1px 1px 0 #000, -1px 0 0 #000;
 }
 
-.vf-pause-cam-bar {
-  position: absolute;
-  left: 50%;
-  bottom: 12px;
-  transform: translateX(-50%);
-  display: none;
-  align-items: center;
-  gap: 8px;
-  padding: 5px 10px;
-  border-radius: 999px;
-  background: rgba(8, 15, 32, 0.86);
-  border: 1px solid rgba(56, 189, 248, 0.55);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.65);
-  pointer-events: auto;
-  z-index: 26;
-}
-
-#viewport-wrap.play-paused .vf-pause-cam-bar {
-  display: flex;
-}
-
 #viewport-wrap.play-paused #virtual-pad,
 #viewport-wrap.play-paused #virtual-pad * {
   pointer-events: none !important;
@@ -1365,14 +1371,6 @@ input[type='range'] {
 
 #viewport-wrap.play-paused #virtual-pad {
   opacity: 0.22;
-}
-
-.vf-pause-cam-hint {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 700;
-  color: #fde047;
-  white-space: nowrap;
 }
 
 @keyframes vf-replay-blink {
@@ -1547,6 +1545,56 @@ input[type='range'] {
   -webkit-font-smoothing: antialiased;
   text-rendering: geometricPrecision;
   white-space: nowrap;
+}
+
+/* High-DPI crisp italic Helvetica/Arial overlays for DURAL nameplate & PROFILE values (matches ROM AKIRA..JACKY!) */
+.cs-dural-name {
+  display: none;
+  position: absolute;
+  left: 4.84%;
+  width: 38.71%;
+  top: 64.9%;
+  text-align: center;
+  pointer-events: none;
+  z-index: 2;
+  font-family: 'Helvetica Neue', 'Arial', 'Segoe UI', sans-serif;
+  font-style: italic;
+  font-weight: 800;
+  font-size: 7.45cqh;
+  line-height: 1;
+  letter-spacing: 0.03em;
+  color: #08080c;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+  white-space: nowrap;
+}
+
+.cs-dural-name.visible {
+  display: block;
+}
+
+.cs-dural-profile {
+  display: none;
+  position: absolute;
+  left: 66.2%;
+  top: 27.6%;
+  pointer-events: none;
+  z-index: 2;
+  flex-direction: column;
+  font-family: 'Helvetica Neue', 'Arial', 'Segoe UI', sans-serif;
+  font-style: italic;
+  font-weight: 700;
+  font-size: 3.65cqh;
+  line-height: 4.44cqh;
+  letter-spacing: 0.015em;
+  color: #08080c;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+  white-space: nowrap;
+}
+
+.cs-dural-profile.visible {
+  display: flex;
 }
 
 .attract-title-box,

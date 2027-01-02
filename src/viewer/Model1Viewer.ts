@@ -338,6 +338,62 @@ export class Model1Viewer {
     this.scene.add(this.p1DiscShadow, this.p2DiscShadow);
 
     window.addEventListener('resize', this.handleResize);
+    // Double-tap (touch/pen) & double-click (mouse) on paused 3D viewport resets the free-orbit camera!
+    const domEl = this.renderer.domElement;
+    let lastTapTime = 0;
+    let lastTapX = 0;
+    let lastTapY = 0;
+    let tapDownX = 0;
+    let tapDownY = 0;
+    let tapDownId: number | null = null;
+    let tapMoved = false;
+    domEl.addEventListener('dblclick', () => {
+      if (this.playPaused && this.sceneMode === 'play') {
+        this.resetPausedCamera();
+      }
+    });
+    domEl.addEventListener(
+      'pointerdown',
+      (e: PointerEvent) => {
+        if (!this.playPaused || this.sceneMode !== 'play' || e.pointerType === 'mouse') return;
+        if (tapDownId !== null) {
+          // Multi-finger pinch cancels single-finger double-tap detection
+          tapMoved = true;
+          return;
+        }
+        tapDownId = e.pointerId;
+        tapDownX = e.clientX;
+        tapDownY = e.clientY;
+        tapMoved = false;
+      },
+      { passive: true }
+    );
+    domEl.addEventListener(
+      'pointermove',
+      (e: PointerEvent) => {
+        if (tapDownId !== e.pointerId || tapMoved) return;
+        if (Math.hypot(e.clientX - tapDownX, e.clientY - tapDownY) > 14) {
+          tapMoved = true;
+        }
+      },
+      { passive: true }
+    );
+    const onPauseTapEnd = (e: PointerEvent) => {
+      if (tapDownId !== e.pointerId) return;
+      tapDownId = null;
+      if (!this.playPaused || this.sceneMode !== 'play' || tapMoved || e.type === 'pointercancel') return;
+      const now = performance.now();
+      if (now - lastTapTime <= 340 && Math.hypot(e.clientX - lastTapX, e.clientY - lastTapY) <= 36) {
+        lastTapTime = 0;
+        this.resetPausedCamera();
+      } else {
+        lastTapTime = now;
+        lastTapX = e.clientX;
+        lastTapY = e.clientY;
+      }
+    };
+    domEl.addEventListener('pointerup', onPauseTapEnd, { passive: true });
+    domEl.addEventListener('pointercancel', onPauseTapEnd, { passive: true });
     this.startLoop();
   }
 

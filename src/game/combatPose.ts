@@ -185,6 +185,8 @@ export interface FighterV60MotionTable {
   lowKG?: MotionRef;
   /** Authentic VF1 ↖+K (Back-Up + K) Somersault Kick */
   somersault?: MotionRef;
+  /** Exact V60 ROM Pai/Lau P-P-P-↖+K combo backflip kick (vid=66, B1#65)! */
+  pppBackflip?: MotionRef;
   pppk: MotionRef;
   pppkLow?: MotionRef;
   ppbp?: MotionRef;
@@ -309,7 +311,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     dashK: { bank: 2, id: 523 },     // Cmd[2]  (35f) 旋風脚 Senpukyaku High Spin Kick (→→+K)!
     sigPK: { bank: 1, id: 8 },       // k=134   (33f) 燕青連脚 Ensei Spin Kick (P+K)!
     sigKG: { bank: 1, id: 193 },     // k=94    (30f) 燕青脚 Ensei Rising Kick (K+G)!
-    somersault: { bank: 2, id: 528 }, // Exact V60 0x250[R17] k=148 v770 (30f, Y=0.79..1.16, Z=-0.75..0, hit=10..11, dmg=40) Pai unique Backflip Somersault!
+    somersault: { bank: 2, id: 528 }, // Exact V60 0x250[R17] k=148 v770 (30f, Y=0.79..1.16, Z=-0.75..0, hit=10..11, dmg=40) Pai unique Backflip Kick!
+    pppBackflip: { bank: 1, id: 65 }, // Exact V60 Pai P3 0xFC5428 chain v66 (22f, hit=2..4, dmg=40) P-P-P-↖+K Combo Backflip Kick!
     pppk: { bank: 2, id: 525 },      // V60 chain @0xFC5428 slot[0xB] (37f) Pai P-P-P-K High 360° Spin Kick Finisher!
     pppkLow: { bank: 2, id: 131 },   // V60 chain @0xFC5428 slot[0xE] (38f, v373) Exact ROM Pai P-P-P-↓+K Low Sweep Finisher!
     kk: { bank: 2, id: 376 },        // k=104   (27f) Pai Mid Kick (replaces air-landing k=44 B2#449)!
@@ -364,6 +367,8 @@ export const V60_FIGHTER_MOTIONS: Record<string, FighterV60MotionTable> = {
     dashK: { bank: 2, id: 587 },     // k=48    (25f) 虎燕飛び蹴り Koen Jumping Kick (→→+K)!
     sigPK: { bank: 1, id: 8 },       // k=134   (33f) 虎燕連脚 Koen Spin Kick (P+K, replaces air-landing k=44 B2#449)!
     sigKG: { bank: 1, id: 193 },     // k=94    (30f) 虎燕脚 Koen Crescent Kick (K+G)!
+    somersault: { bank: 2, id: 528 }, // Exact V60 0x250[R17] v770 (30f, hit=10..11, dmg=40) Lau Backflip Kick!
+    pppBackflip: { bank: 1, id: 65 }, // Exact V60 Lau P3 0xFC13C4 chain v66 (22f, hit=2..4, dmg=40) P-P-P-↖+K Combo Backflip Kick!
     pppk: { bank: 2, id: 98 },       // V60 chain slot[0xB] (38f) Lau P-P-P-K Finisher!
     pppkLow: { bank: 2, id: 131 },   // V60 chain slot[0xE] (38f, v373) Exact ROM Lau P-P-P-↓+K Low Sweep Finisher!
     kk: { bank: 1, id: 86 },         // k=104   (28f) Lau Mid Kick (replaces air-landing k=44 B2#449)!
@@ -759,6 +764,7 @@ export function resolveAttackRomClip(
   if (moveId === 'sigKG') return getMotion(catalog, tbl.sigKG);
   if (moveId === 'lowKG') return getMotion(catalog, tbl.lowKG ?? tbl.ck);
   if (moveId === 'somersault') return getMotion(catalog, tbl.somersault ?? tbl.sigKG);
+  if (moveId === 'pppBackflip') return getMotion(catalog, tbl.pppBackflip ?? tbl.somersault ?? tbl.sigKG);
   if (moveId === 'pppk') return getMotion(catalog, tbl.pppk);
   if (moveId === 'pppkLow') return getMotion(catalog, tbl.pppkLow ?? tbl.pppk);
   if (moveId === 'ppbp') return getMotion(catalog, tbl.ppbp ?? tbl.p3);

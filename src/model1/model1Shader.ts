@@ -74,17 +74,19 @@ export function createModel1ShaderMaterial(): THREE.ShaderMaterial {
             float fresnel = pow(1.0 - max(dot(n, v), 0.0), 2.5) * 0.22;
             chromeRgb = clamp(baseCol * (envCol * 0.72 + vec3(keyDiff * 0.38)) + vec3(spec + fresnel), 0.0, 0.98);
           } else {
-            vec3 skyCol = vec3(0.46, 0.56, 0.70);
-            vec3 horizonCol = vec3(0.08, 0.11, 0.17);
-            vec3 groundCol = vec3(0.24, 0.27, 0.34);
+            // Authentic 1993 VF1 Arcade 1P Dural: deep charcoal-gunmetal liquid steel with
+            // near-black shadowed facets and crisp metallic specular highlights!
+            vec3 skyCol = vec3(0.26, 0.31, 0.39);
+            vec3 horizonCol = vec3(0.03, 0.04, 0.06);
+            vec3 groundCol = vec3(0.10, 0.11, 0.14);
             vec3 envCol = h >= 0.0
-              ? mix(horizonCol, skyCol, pow(h, 0.75))
-              : mix(horizonCol, groundCol, pow(-h, 0.85));
+              ? mix(horizonCol, skyCol, pow(h, 0.95))
+              : mix(horizonCol, groundCol, pow(-h, 1.05));
 
-            float keyDiff = 0.09 + ndotl * 0.44 + max(dot(n, backLight), 0.0) * 0.10;
-            float spec = pow(max(dot(n, halfVec), 0.0), 32.0) * 0.68;
-            float rim = pow(1.0 - max(dot(n, v), 0.0), 3.2) * 0.14;
-            chromeRgb = clamp(baseCol * (envCol * 0.66 + vec3(keyDiff * 0.42)) + vec3(spec + rim), 0.0, 0.96);
+            float keyDiff = 0.03 + ndotl * 0.26 + max(dot(n, backLight), 0.0) * 0.05;
+            float spec = pow(max(dot(n, halfVec), 0.0), 36.0) * 0.52;
+            float rim = pow(1.0 - max(dot(n, v), 0.0), 3.6) * 0.08;
+            chromeRgb = clamp(baseCol * (envCol * 0.62 + vec3(keyDiff * 0.38)) + vec3(spec + rim), 0.0, 0.86);
           }
           if (uMode == 0) {
             chromeRgb = floor(chromeRgb * 31.0 + 0.5) / 31.0;

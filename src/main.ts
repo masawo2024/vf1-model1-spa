@@ -430,7 +430,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v170 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v171 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1100,10 +1100,6 @@ class Vf1ViewerApp {
                 <div id="hud-banner-title" class="vf-banner-title" style="display:none;">ROUND 1</div>
                 <div id="hud-banner-sub" class="vf-banner-sub" style="display:none;"></div>
               </div>
-              <div id="hud-pause-cam-bar" class="vf-pause-cam-bar">
-                <span class="vf-pause-cam-hint">PAUSE · ドラッグ/ピンチでカメラ自由移動</span>
-                <button type="button" id="btn-pause-cam-reset" class="btn secondary btn-sm">↺ 視点戻す</button>
-              </div>
               <!-- Authentic 1993 VF1 Arcade Mode Bottom Footer (Exact V60 ROM Bitmap Fonts: Bottom-Left STAGE N / BONUS STAGE, Bottom-Right Clear Time!) -->
               <div id="hud-arcade-footer" class="vf-arcade-footer">
                 <canvas id="hud-arcade-stage-canvas" class="rom-font-canvas rom-font-arc-stage"></canvas>
@@ -1168,6 +1164,16 @@ class Vf1ViewerApp {
               <div id="char-select-overlay" class="char-select-overlay">
                 <div id="cs-rom-stage" class="cs-rom-stage">
                   <canvas id="cs-fg-canvas" class="cs-fg-canvas" width="496" height="384"></canvas>
+                  <div id="cs-dural-name" class="cs-dural-name" aria-hidden="true">DURAL</div>
+                  <div id="cs-dural-profile" class="cs-dural-profile" aria-hidden="true">
+                    <span>Dural</span>
+                    <span>Unknown</span>
+                    <span>???</span>
+                    <span>Female</span>
+                    <span>Cyborg</span>
+                    <span>???</span>
+                    <span>???</span>
+                  </div>
                   <div id="cs-2p-badge" class="cs-2p-badge" aria-hidden="true">
                     <span class="cs-2p-badge-text">2P COLOR</span>
                   </div>
@@ -1532,7 +1538,33 @@ class Vf1ViewerApp {
       this.el('sidebar').classList.remove('open');
       this.viewer.triggerResize();
     });
-    this.el('btn-exit-fs').addEventListener('click', () => {
+    // Reliable cross-device tap binder (instant touch/pen pointerup + mouse/keyboard click with dedupe;
+    // prevents iPadOS Safari landscape edge-gesture / OrbitControls from swallowing Pause & Controls taps!)
+    const bindReliableTap = (el: HTMLElement | null, handler: () => void) => {
+      if (!el) return;
+      let lastFired = 0;
+      const fire = () => {
+        const now = performance.now();
+        if (now - lastFired < 320) return;
+        lastFired = now;
+        handler();
+      };
+      el.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+      });
+      el.addEventListener('pointerup', (e) => {
+        if (e.pointerType === 'mouse') return;
+        e.preventDefault();
+        e.stopPropagation();
+        fire();
+      });
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        fire();
+      });
+    };
+
+    bindReliableTap(this.el('btn-exit-fs'), () => {
       this.el('app-layout').classList.remove('fullscreen-play');
       this.viewer.triggerResize();
     });
@@ -2045,8 +2077,7 @@ class Vf1ViewerApp {
         this.updateAudioPillUi();
       });
     });
-    this.el('btn-audio-pill').addEventListener('click', (e) => {
-      e.stopPropagation();
+    bindReliableTap(this.el('btn-audio-pill'), () => {
       const isActuallyPlaying =
         this.audio.isRunning() &&
         !this.audioUserMuted &&
@@ -2077,8 +2108,7 @@ class Vf1ViewerApp {
         });
       }
     });
-    document.getElementById('btn-hud-pause')?.addEventListener('click', (e) => {
-      e.stopPropagation();
+    bindReliableTap(document.getElementById('btn-hud-pause'), () => {
       this.togglePauseState();
     });
     this.input.onPauseShortcut(() => {
@@ -2793,15 +2823,8 @@ class Vf1ViewerApp {
       return this.combat.getRenderFrame();
     });
 
-    // Pause Free-Camera Reset button
-    document.getElementById('btn-pause-cam-reset')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      this.viewer.resetPausedCamera();
-    });
-
     // Mobile drawer + tap outside sidebar to close when overlapping viewport
-    this.el('btn-mobile-menu').addEventListener('click', (e) => {
-      e.stopPropagation();
+    bindReliableTap(this.el('btn-mobile-menu'), () => {
       this.setSidebarOpen(!this.el('sidebar').classList.contains('open'));
     });
     this.el('sidebar-backdrop').addEventListener('pointerdown', (e) => {
@@ -3672,8 +3695,13 @@ class Vf1ViewerApp {
   private drawCharSelectRomCanvas(timerSec: number): void {
     if (!this.charSelectRenderer) return;
     const use2P = this.charSelectConfirmed ? this.charSelectConfirmed2P : this.charSelectUse2PColor;
+    const isDural = this.charSelectIdx === 8;
     const badgeEl = document.getElementById('cs-2p-badge');
     if (badgeEl) badgeEl.classList.toggle('visible', use2P);
+    const duralNameEl = document.getElementById('cs-dural-name');
+    if (duralNameEl) duralNameEl.classList.toggle('visible', isDural);
+    const duralProfEl = document.getElementById('cs-dural-profile');
+    if (duralProfEl) duralProfEl.classList.toggle('visible', isDural);
     const key = `${this.charSelectIdx}|${timerSec}|${this.charSelectConfirmed ? 1 : 0}|${use2P ? 1 : 0}`;
     if (key === this.charSelectLastDrawnKey) return;
     this.charSelectLastDrawnKey = key;
@@ -5217,25 +5245,44 @@ class Vf1ViewerApp {
         }
         triggerChip1(32, RATE_REG3_00, 0.55, 0);
         break;
-      case 'throwSlam':
-        // V60 FF0CB6..FF0D19: Dural (id=5) -> metallic #29 (0x9e1d7f); otherwise ring slam (#29 + #30 @ native 24kHz)
+      case 'throwSlam': {
+        // Exact V60 0xFF0CB6..0xFF0D19 + 0xFD171A/0xFD173E -> 0xFD1207[surface]:
+        //   - Dural body (-4C[R25]==5) ALWAYS adds metallic clang #29 (0x9E1D7F)!
+        //   - Outside ring (y < 0): outer earth slam #7 (0x9E067F)!
+        //   - Stage deck surface: Lau(surface=2 metal) -> #29, Pai(surface=1 wood) -> #30,
+        //     all other stages (surface=0 stone/concrete/brick/helipad) -> #7 (NO metallic "goin"!)
         if (ev.fighterId?.startsWith('dural')) {
-          triggerChip1(29, RATE_REG3_00, 1.0, 0);
-        } else {
+          triggerChip1(29, RATE_REG3_00, 0.96, 0);
+        }
+        if (ev.isOutside) {
+          triggerChip1(7, RATE_REG3_00, 0.96, 0);
+        } else if (this.stageRingId === 'lau') {
           triggerChip1(29, RATE_REG3_00, 0.98, 0);
-          triggerChip1(30, RATE_REG3_00, 0.65, 0);
+        } else if (this.stageRingId === 'pai') {
+          triggerChip1(30, RATE_REG3_00, 0.96, 0);
+        } else {
+          triggerChip1(7, RATE_REG3_00, 0.96, 0);
         }
         break;
-      case 'matLand':
-        // Exact V60 FF0CB6..FF0D19 -> 68k 0x0582C: outer floor (#9E067F) = Chip 1 #7, Dural (#9E1D7F) = #29, ring mat = #30
+      }
+      case 'matLand': {
+        // Exact V60 0xFEC1A9..0xFEC1DD + 0xFF0CB6..0xFF0D19 -> 0xFD11FB[surface]:
+        //   - Dural body -> metallic #29; Outside ring -> #7;
+        //   - Soft landing inside ring: Lau(surface=2) -> #33, Pai(surface=1) -> #35, others(surface=0) -> #4!
+        if (ev.fighterId?.startsWith('dural')) {
+          triggerChip1(29, RATE_REG3_00, 0.55, 0);
+        }
         if (ev.isOutside) {
           triggerChip1(7, RATE_REG3_00, 0.65, 0);
-        } else if (ev.fighterId?.startsWith('dural')) {
-          triggerChip1(29, RATE_REG3_00, 0.55, 0);
+        } else if (this.stageRingId === 'lau') {
+          triggerChip1(33, RATE_REG3_00, 0.52, 0);
+        } else if (this.stageRingId === 'pai') {
+          triggerChip1(35, RATE_REG3_00, 0.52, 0);
         } else {
-          triggerChip1(30, RATE_REG3_00, 0.42, 0);
+          triggerChip1(4, RATE_REG3_00, 0.50, 0);
         }
         break;
+      }
       case 'ko':
         // Strike KO plays heavy impact (#30); Throw KO already played throwSlam.
         // Exact V60 0xFE2499..0xFE24DF: Perfect HP plays ONLY Announcer "EXCELLENT!" (#181, Reg3=0xF6) —

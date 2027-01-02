@@ -1179,7 +1179,7 @@ export class Vf1CombatEngine {
       if (this.activeThrow) {
         this.stepActiveThrow();
       } else if (
-        this.roundEndCause === 'ko' &&
+        (this.roundEndCause === 'ko' || this.roundEndCause === 'ringout') &&
         !this.roundVictoryTriggered &&
         !this.replayDone &&
         this.roundWinnerSlot !== -1
@@ -1194,8 +1194,12 @@ export class Vf1CombatEngine {
             : this.difficulty === 'human' && p2HumanInput
               ? p2HumanInput
               : createEmptyInput();
-        this.updateFacing(winner, loser);
-        this.stepFighter(winner, loser, winnerInp);
+        if (winner.state !== 'ringout') {
+          this.updateFacing(winner, loser);
+          this.stepFighter(winner, loser, winnerInp);
+        } else {
+          this.stepFighterPhysicsOnly(winner);
+        }
         this.stepFighterPhysicsOnly(loser);
         this.resolveBodyCollision();
         this.checkAttackHit(winner, loser, winnerRig, loserRig);
@@ -1205,17 +1209,17 @@ export class Vf1CombatEngine {
       }
 
       // Record ALL post-KO / Ring-Out frames continuously until Replay cuts (NEVER stop at phaseFrame <= 80!),
-      // so post-KO down attacks / combos running past 80f are captured completely from start to finish!
+      // so post-KO / post-RingOut down attacks / combos running past 80f are captured completely from start to finish!
       if (!this.replayDone && this.roundEndCause !== 'timeover') {
         this.recordReplayFrame();
       }
 
       // Authentic 1993 Sega Model 1 Post-Round Instant Replay cut (V60 0xFE3097..0xFE30AA):
-      // Wait for any in-progress post-KO attack / pounce / jump / throw to COMPLETE + 18f follow-through
+      // Wait for any in-progress post-KO / post-RingOut attack / pounce / jump / throw to COMPLETE + 18f follow-through
       // (up to 210f = 3.5s ceiling) so Replay NEVER cuts off a down attack mid-move!
       const rw = this.roundWinnerSlot === 0 ? this.p1 : this.roundWinnerSlot === 1 ? this.p2 : null;
       const winnerBusy =
-        this.roundEndCause === 'ko' &&
+        (this.roundEndCause === 'ko' || this.roundEndCause === 'ringout') &&
         rw !== null &&
         (this.activeThrow !== null ||
           rw.state === 'attack' ||
@@ -1538,7 +1542,7 @@ export class Vf1CombatEngine {
    * (3D bone overlap excluding feet + defender pelvis Y <= 0.85m [#3F59999A]) in checkAttackHit()!
    */
   private isOpponentDownTargetable(opp: FighterState, juggleMaxY = 0.95): boolean {
-    if (opp.state === 'knockdown' || opp.state === 'ko') return true;
+    if (opp.state === 'knockdown' || opp.state === 'ko' || opp.state === 'ringout') return true;
     if (opp.state === 'getup') {
       const gk = opp.getupKind ?? 'normal';
       // Keep opponent targetable for down-attack initiation while pelvis remains low (<= 0.85m);
@@ -1555,7 +1559,8 @@ export class Vf1CombatEngine {
    * Returns defender's live pelvis height (meters) for Down-Attack (bit 0x1E) hit eligibility (<= 0.85m).
    */
   private getDefenderPelvisY(def: FighterState, defRig: FighterRig | null): number {
-    if (def.state === 'knockdown' || def.state === 'ko') return 0.15;
+    if (def.state === 'knockdown' || def.state === 'ko') return def.y + 0.15;
+    if (def.state === 'ringout') return def.ringoutKind === 'landStand' ? def.y + 0.98 : def.y + 0.15;
     if (def.state === 'juggle') return def.y + 0.30;
     if (def.state === 'getup') {
       if (defRig && def.stateFrame > 2) {
@@ -1856,7 +1861,7 @@ export class Vf1CombatEngine {
             if (!isOutsideNow) {
               f.hp = Math.max(0, f.hp - fallDmg);
               this.cameraShake = Math.max(this.cameraShake, 0.12);
-              this.sfxQueue.push({ kind: 'throwSlam', fighterId: f.fighterId });
+              this.sfxQueue.push({ kind: 'throwSlam', fighterId: f.fighterId, isOutside: isOutsideNow });
               if (f.hp <= 0 && this.phase === 'fighting') {
                 this.triggerKo(opp, f, true);
               }
@@ -3312,7 +3317,8 @@ export class Vf1CombatEngine {
 
   private static readonly V60_MOVE_HIT_SFX_IDX: Record<string, Partial<Record<MoveId, number>>> = {
     akira:  { bp: 2, dfP: 1, dashP: 3, jk: 5 },
-    pai:    { somersault: 9, pppk: 4, jk: 5 },
+    // Exact V60 ROM 0xFC3F9D (vid=770 B2#528) & 0xFC179A (vid=66 B1#65): Pai & Lau ↖+K / P-P-P-↖+K have customSfx=0 (normal heavy kick #20, NOT Sarah somersault #41+#43!)
+    pai:    { pppk: 4, jk: 5 },
     lau:    { pppk: 4, jk: 5 },
     wolf:   { jk: 5 },
     jeffry: { jk: 5 },
@@ -3976,10 +3982,16 @@ export class Vf1CombatEngine {
     defRig: FighterRig | null
   ): void {
     if (att.state !== 'attack' || !att.moveId || att.moveHasHit) return;
-    // Allow authentic VF1 post-KO follow-up hits against a KO'd or airborne-juggled opponent during round_end
+    // Allow authentic VF1 post-KO / post-RingOut follow-up hits during round_end
     // without EVER re-triggering triggerKo() or double-counting wins!
-    const isPostKoFollowUp = this.phase === 'round_end' && this.roundEndCause === 'ko';
-    if (def.invulnFrames > 0 || def.state === 'ringout' || (def.state === 'ko' && !isPostKoFollowUp)) {
+    const isPostKoFollowUp =
+      this.phase === 'round_end' &&
+      (this.roundEndCause === 'ko' || this.roundEndCause === 'ringout');
+    if (
+      def.invulnFrames > 0 ||
+      (def.state === 'ringout' && !isPostKoFollowUp) ||
+      (def.state === 'ko' && !isPostKoFollowUp)
+    ) {
       return;
     }
 
@@ -4219,6 +4231,7 @@ export class Vf1CombatEngine {
       att.moveId === 'turnK' ||
       att.moveId === 'pppk' ||
       att.moveId === 'pppkLow' ||
+      att.moveId === 'pppBackflip' ||
       att.moveId === 'dfK' ||
       att.moveId === 'lowKG' ||
       att.moveId === 'somersault';
@@ -4895,7 +4908,10 @@ export class Vf1CombatEngine {
         if (!defOffRing) {
           def.hp = Math.max(0, def.hp - slamDmg);
           this.cameraShake = 0.14;
-          this.sfxQueue.push({ kind: 'throwSlam', fighterId: def.fighterId });
+          const defOutsideSlam =
+            this.ringOutEnabled &&
+            (Math.abs(def.x) > this.ringDeckHalfExtent || Math.abs(def.z) > this.ringDeckHalfExtent);
+          this.sfxQueue.push({ kind: 'throwSlam', fighterId: def.fighterId, isOutside: defOutsideSlam });
           // Exact V60 0xFEC7F7 (set1 #1B, -80[R25]) + 0xFCE259: trigger K.O. & Announcer "K.O.!" IMMEDIATELY on slam frame!
           if (def.hp <= 0 && this.phase === 'fighting') {
             this.triggerKo(att, def, true);
