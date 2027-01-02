@@ -492,7 +492,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v183 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v184 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1389,7 +1389,6 @@ class Vf1ViewerApp {
 
               <div class="vs-setup-actions">
                 <button type="button" id="btn-vs-join-connect" class="btn amber" style="display:none;flex:1;">🎮 対戦参加 (2P)</button>
-                <button type="button" id="btn-vs-join-host" class="btn secondary" style="display:none;">🏠 ルーム作成</button>
                 <button type="button" id="btn-vs-guest-ready" class="btn amber" style="display:none;flex:1;">✓ 準備OK (2P READY)</button>
                 <button type="button" id="btn-vs-start-match" class="btn amber" style="flex:1;">▶ 対戦スタート (FIGHT!)</button>
                 <button type="button" id="btn-vs-setup-leave" class="btn secondary" style="display:none;">⏹ ルーム退出</button>
@@ -7042,15 +7041,6 @@ class Vf1ViewerApp {
       this.el('vs-join-error').textContent = '';
       this.connectAsOnlineGuest(code);
     });
-    this.el('btn-vs-join-host').addEventListener('click', () => {
-      const code =
-        normalizeRoomCodeInput(this.el<HTMLInputElement>('vs-join-room-input').value) ||
-        DEFAULT_NET_ROOM_CODE;
-      roomInput.value = code;
-      this.el<HTMLInputElement>('vs-join-room-input').value = code;
-      this.el('vs-join-error').textContent = '';
-      this.connectAsOnlineHost(code);
-    });
 
     this.net = new VersusNetClient({
       onStatus: (st) => {
@@ -7739,7 +7729,6 @@ class Vf1ViewerApp {
     const startBtn = this.el<HTMLButtonElement>('btn-vs-start-match');
     const readyBtn = this.el<HTMLButtonElement>('btn-vs-guest-ready');
     const joinConnectBtn = this.el<HTMLButtonElement>('btn-vs-join-connect');
-    const joinHostBtn = this.el<HTMLButtonElement>('btn-vs-join-host');
     const leaveBtn = this.el<HTMLButtonElement>('btn-vs-setup-leave');
     const hintEl = this.el('vs-setup-hint');
 
@@ -7747,7 +7736,6 @@ class Vf1ViewerApp {
     joinForm.style.display = mode === 'join' ? 'block' : 'none';
     pickArea.style.display = mode === 'join' ? 'none' : '';
     joinConnectBtn.style.display = mode === 'join' ? '' : 'none';
-    joinHostBtn.style.display = mode === 'join' ? '' : 'none';
 
     if (mode === 'join') {
       titleEl.textContent = '🎮 対戦参加メニュー (2P)';
