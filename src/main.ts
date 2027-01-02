@@ -455,6 +455,8 @@ class Vf1ViewerApp {
   private hostWaitQueue: string[] = [];
   private hostPendingTurnPeerId = '';
   private hostPendingTurnSlot: 1 | 2 = 2;
+  private hostRematchReadyPeers = new Set<string>();
+  private hostPendingRematchFighters = new Map<1 | 2, string>();
   private hostAutoRotateTimer: number | null = null;
   private hostMatchRevision = 0;
   private hostPairRecords = new Map<string, { aKey: string; aWins: number; bWins: number }>();
@@ -466,6 +468,7 @@ class Vf1ViewerApp {
   private netSpectatorList: NetSpectatorEntry[] = [];
   private netPendingTurnPeerId = '';
   private netPendingTurnSlot: 1 | 2 = 2;
+  private netRematchReadyPeers: string[] = [];
   private netLastMatchRevision = -1;
   private turnModalOpen = false;
   private turnModalMode: 'turn' | 'rematch_char' = 'turn';
@@ -536,7 +539,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v192 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v193 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1513,10 +1516,13 @@ class Vf1ViewerApp {
 
           <!-- Top-level Match End / Game Over Actions (above virtual pad & outside 4:3 overflow clipping!) -->
           <div id="hud-match-end-actions" class="vf-match-end-actions">
-            <button type="button" id="btn-hud-rematch" class="vf-rematch-btn">▶ REMATCH</button>
-            <button type="button" id="btn-hud-rematch-char" class="vf-exit-demo-btn vf-char-rematch-btn">👤 キャラ変更再戦</button>
-            <button type="button" id="btn-hud-yield-queue" class="vf-exit-demo-btn vf-yield-btn" style="display:none;">👁 対戦待ち観戦</button>
-            <button type="button" id="btn-hud-exit-demo" class="vf-exit-demo-btn">⏹ 終了してデモへ</button>
+            <div id="hud-match-end-status" class="vf-match-end-status" style="display:none;"></div>
+            <div class="vf-match-end-btn-row">
+              <button type="button" id="btn-hud-rematch" class="vf-rematch-btn">▶ REMATCH</button>
+              <button type="button" id="btn-hud-rematch-char" class="vf-exit-demo-btn vf-char-rematch-btn">👤 キャラ変更再戦</button>
+              <button type="button" id="btn-hud-yield-queue" class="vf-exit-demo-btn vf-yield-btn" style="display:none;">👁 対戦待ち観戦</button>
+              <button type="button" id="btn-hud-exit-demo" class="vf-exit-demo-btn">⏹ 終了してデモへ</button>
+            </div>
           </div>
 
           <!-- Startup TAP TO PLAY banner for mobile/browser Web Audio unlock -->
@@ -1815,9 +1821,15 @@ class Vf1ViewerApp {
       const mySlot = this.getMyActivePlayerSlot();
       if (this.netRole !== 'offline' && mySlot === 0) return;
       if (this.netRole !== 'offline' && this.netRole !== 'host') {
+        const myPeerId = this.getMyOnlinePeerId();
+        if (myPeerId && !this.netRematchReadyPeers.includes(myPeerId)) {
+          this.netRematchReadyPeers = [...this.netRematchReadyPeers, myPeerId];
+        }
         this.net.sendCtrl({ kind: 'rematch_req' });
-        this.el('hud-match-end-actions').classList.remove('visible');
-        this.matchEndWasVisible = false;
+        return;
+      }
+      if (this.netRole === 'host') {
+        this.markHostRematchReady('host');
         return;
       }
       this.el('hud-match-end-actions').classList.remove('visible');
@@ -1829,14 +1841,7 @@ class Vf1ViewerApp {
       });
       this.lastHudKey = '';
       this.vsMatchCounted = false;
-      if (this.netRole === 'host') {
-        this.clearHostAutoRotateTimer();
-        this.hostMatchRevision++;
-        this.combat.resetMatch();
-        this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(true) });
-      } else {
-        this.combat.resetMatch();
-      }
+      this.combat.resetMatch();
     };
     const triggerHudRematchChar = () => {
       const now = performance.now();
@@ -1859,6 +1864,11 @@ class Vf1ViewerApp {
       if (this.netRole === 'offline') return;
       const mySlot = this.getMyActivePlayerSlot();
       if (mySlot === 0 || this.netQueueList.length === 0) return;
+      const activeHud = this.netRole === 'host' ? this.combat.getHudSnapshot() : (this.netLastRemoteHud ?? this.combat.getHudSnapshot());
+      const isLoser =
+        (mySlot === 1 && activeHud.p1.wins < activeHud.p2.wins) ||
+        (mySlot === 2 && activeHud.p2.wins < activeHud.p1.wins);
+      if (!isLoser) return;
       this.el('hud-match-end-actions').classList.remove('visible');
       this.matchEndWasVisible = false;
       if (this.netRole === 'host') {
@@ -5569,15 +5579,48 @@ class Vf1ViewerApp {
     this.renderOnlineSpectatorOverlay();
 
     if (showEndChoices) {
+      const isMySlotLoser =
+        (myOnlineSlot === 1 && snap.p1.wins < snap.p2.wins) ||
+        (myOnlineSlot === 2 && snap.p2.wins < snap.p1.wins);
       const showYieldBtn =
         this.netRole !== 'offline' &&
         myOnlineSlot !== 0 &&
+        isMySlotLoser &&
         this.netQueueList.length > 0;
       const showCharRematchBtn = !this.arcadeModeActive;
       const showExitDemoBtn = this.netRole !== 'host';
       this.el('btn-hud-yield-queue').style.display = showYieldBtn ? '' : 'none';
       this.el('btn-hud-rematch-char').style.display = showCharRematchBtn ? '' : 'none';
       this.el('btn-hud-exit-demo').style.display = showExitDemoBtn ? '' : 'none';
+
+      // Mutual online rematch status: BOTH active players must choose REMATCH or キャラ変更再戦!
+      const statusEl = this.el('hud-match-end-status');
+      const rematchBtn = this.el<HTMLButtonElement>('btn-hud-rematch');
+      if (this.netRole !== 'offline') {
+        const myPeerId = this.getMyOnlinePeerId();
+        const oppPeerId = myOnlineSlot === 1 ? this.activeP2PeerId : this.activeP1PeerId;
+        const iAmReady = !!myPeerId && this.netRematchReadyPeers.includes(myPeerId);
+        const oppIsReady = !!oppPeerId && this.netRematchReadyPeers.includes(oppPeerId);
+        rematchBtn.textContent = iAmReady ? '✓ 再戦OK (相手待ち…)' : '▶ REMATCH';
+        rematchBtn.disabled = iAmReady;
+        if (iAmReady && !oppIsReady) {
+          statusEl.textContent = '⏳ 相手の選択を待っています…（両者が選ぶと再戦開始）';
+          statusEl.className = 'vf-match-end-status waiting';
+          statusEl.style.display = '';
+        } else if (!iAmReady && oppIsReady) {
+          statusEl.textContent = '⚡ 相手が再戦を希望しています！';
+          statusEl.className = 'vf-match-end-status prompt';
+          statusEl.style.display = '';
+        } else {
+          statusEl.textContent = '';
+          statusEl.style.display = 'none';
+        }
+      } else {
+        rematchBtn.textContent = '▶ REMATCH';
+        rematchBtn.disabled = false;
+        statusEl.textContent = '';
+        statusEl.style.display = 'none';
+      }
     }
     if (showEndChoices !== this.matchEndWasVisible) {
       if (showEndChoices) {
@@ -7446,6 +7489,9 @@ class Vf1ViewerApp {
 
   private handleHostMatchEnd(): void {
     if (this.netRole !== 'host') return;
+    this.hostRematchReadyPeers.clear();
+    this.hostPendingRematchFighters.clear();
+    this.netRematchReadyPeers = [];
     const p1Won = this.combat.p1.wins >= this.combat.p2.wins;
     const winnerSlot: 1 | 2 = p1Won ? 1 : 2;
     const loserSlot: 1 | 2 = p1Won ? 2 : 1;
@@ -7457,6 +7503,50 @@ class Vf1ViewerApp {
     this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(true) });
   }
 
+  /**
+   * Authoritative mutual rematch handshake:
+   * BOTH active players (activeP1PeerId & activeP2PeerId) must select REMATCH or キャラ変更再戦
+   * before the online rematch actually starts!
+   */
+  private markHostRematchReady(peerId: string): void {
+    if (this.netRole !== 'host') return;
+    if (this.combat.phase !== 'match_end') return;
+    if (!peerId || (peerId !== this.activeP1PeerId && peerId !== this.activeP2PeerId)) return;
+    this.hostRematchReadyPeers.add(peerId);
+    this.netRematchReadyPeers = Array.from(this.hostRematchReadyPeers);
+
+    const bothReady =
+      !!this.activeP1PeerId &&
+      !!this.activeP2PeerId &&
+      this.hostRematchReadyPeers.has(this.activeP1PeerId) &&
+      this.hostRematchReadyPeers.has(this.activeP2PeerId);
+
+    if (bothReady) {
+      const nextP1 = this.hostPendingRematchFighters.get(1);
+      const nextP2 = this.hostPendingRematchFighters.get(2);
+      if (nextP1) {
+        this.p1FighterId = nextP1;
+        this.el<HTMLSelectElement>('play-p1-select').value = nextP1;
+        this.el<HTMLSelectElement>('p1-fighter-select').value = nextP1;
+        this.el<HTMLSelectElement>('vs-p1-select').value = nextP1;
+      }
+      if (nextP2) {
+        this.p2FighterId = nextP2;
+        this.el<HTMLSelectElement>('play-p2-select').value = nextP2;
+        this.el<HTMLSelectElement>('p2-fighter-select').value = nextP2;
+        this.el<HTMLSelectElement>('vs-p2-select').value = nextP2;
+      }
+      this.hostRematchReadyPeers.clear();
+      this.hostPendingRematchFighters.clear();
+      this.netRematchReadyPeers = [];
+      this.startOnlineHostMatch();
+      return;
+    }
+
+    // Only 1 of 2 players has chosen so far — broadcast updated ready list so both see status!
+    this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(true) });
+  }
+
   private rotateHostSlotToNextInQueue(
     vacatedSlot: 1 | 2,
     leavingPeerId: string,
@@ -7464,6 +7554,9 @@ class Vf1ViewerApp {
   ): void {
     if (this.netRole !== 'host') return;
     this.clearHostAutoRotateTimer();
+    this.hostRematchReadyPeers.clear();
+    this.hostPendingRematchFighters.clear();
+    this.netRematchReadyPeers = [];
     if (rejoinTail && leavingPeerId && !this.hostWaitQueue.includes(leavingPeerId)) {
       this.hostWaitQueue.push(leavingPeerId);
     }
@@ -7813,19 +7906,15 @@ class Vf1ViewerApp {
       // mode === 'rematch_char'
       if (this.netRole === 'host') {
         const mySlot = this.getMyActivePlayerSlot();
-        if (mySlot === 1) {
-          this.p1FighterId = fid;
-          this.el<HTMLSelectElement>('play-p1-select').value = fid;
-          this.el<HTMLSelectElement>('p1-fighter-select').value = fid;
-          this.el<HTMLSelectElement>('vs-p1-select').value = fid;
-        } else if (mySlot === 2) {
-          this.p2FighterId = fid;
-          this.el<HTMLSelectElement>('play-p2-select').value = fid;
-          this.el<HTMLSelectElement>('p2-fighter-select').value = fid;
-          this.el<HTMLSelectElement>('vs-p2-select').value = fid;
+        if (mySlot === 1 || mySlot === 2) {
+          this.hostPendingRematchFighters.set(mySlot, fid);
+          this.markHostRematchReady('host');
         }
-        this.startOnlineHostMatch();
       } else if (this.netRole !== 'offline') {
+        const myPeerId = this.getMyOnlinePeerId();
+        if (myPeerId && !this.netRematchReadyPeers.includes(myPeerId)) {
+          this.netRematchReadyPeers = [...this.netRematchReadyPeers, myPeerId];
+        }
         this.net.sendCtrl({ kind: 'rematch_char_req', fighterId: fid, name: this.localPlayerName });
       } else {
         this.p1FighterId = fid;
@@ -8345,6 +8434,7 @@ class Vf1ViewerApp {
       spectators: this.buildHostSpectatorList(),
       pendingTurnPeerId: this.hostPendingTurnPeerId || undefined,
       pendingTurnSlot: this.hostPendingTurnPeerId ? this.hostPendingTurnSlot : undefined,
+      rematchReadyPeerIds: this.hostRematchReadyPeers.size > 0 ? Array.from(this.hostRematchReadyPeers) : undefined,
       matchRevision: this.hostMatchRevision,
       inMatch,
     };
@@ -8459,17 +8549,7 @@ class Vf1ViewerApp {
       return;
     }
     if (msg.kind === 'rematch_req' && this.netRole === 'host') {
-      if (fromPeerId === this.activeP1PeerId || fromPeerId === this.activeP2PeerId) {
-        this.clearHostAutoRotateTimer();
-        this.el('hud-match-end-actions').classList.remove('visible');
-        this.matchEndWasVisible = false;
-        if (this.isPaused) this.togglePauseState();
-        this.lastHudKey = '';
-        this.vsMatchCounted = false;
-        this.hostMatchRevision++;
-        this.combat.resetMatch();
-        this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(true) });
-      }
+      this.markHostRematchReady(fromPeerId);
       return;
     }
     if (msg.kind === 'rematch_char_req' && this.netRole === 'host') {
@@ -8480,25 +8560,17 @@ class Vf1ViewerApp {
           prof.fighterId = msg.fighterId;
           if (typeof msg.name === 'string') prof.name = msg.name.trim().slice(0, 16);
         }
-        if (slot === 1) {
-          this.p1FighterId = msg.fighterId;
-          this.el<HTMLSelectElement>('play-p1-select').value = msg.fighterId;
-          this.el<HTMLSelectElement>('p1-fighter-select').value = msg.fighterId;
-          this.el<HTMLSelectElement>('vs-p1-select').value = msg.fighterId;
-        } else {
-          this.p2FighterId = msg.fighterId;
-          this.el<HTMLSelectElement>('play-p2-select').value = msg.fighterId;
-          this.el<HTMLSelectElement>('p2-fighter-select').value = msg.fighterId;
-          this.el<HTMLSelectElement>('vs-p2-select').value = msg.fighterId;
-        }
-        this.syncHostSlotNamesAndScores();
-        this.startOnlineHostMatch();
+        this.hostPendingRematchFighters.set(slot, msg.fighterId);
+        this.markHostRematchReady(fromPeerId);
       }
       return;
     }
     if (msg.kind === 'yield_to_queue' && this.netRole === 'host') {
       const slot = fromPeerId === this.activeP1PeerId ? 1 : fromPeerId === this.activeP2PeerId ? 2 : 0;
-      if (slot !== 0 && fromPeerId !== 'host' && this.hostWaitQueue.length > 0) {
+      const isLoser =
+        (slot === 1 && this.combat.p1.wins < this.combat.p2.wins) ||
+        (slot === 2 && this.combat.p2.wins < this.combat.p1.wins);
+      if (slot !== 0 && isLoser && fromPeerId !== 'host' && this.hostWaitQueue.length > 0) {
         this.rotateHostSlotToNextInQueue(slot, fromPeerId, true);
       }
       return;
@@ -8522,6 +8594,7 @@ class Vf1ViewerApp {
     this.netSpectatorList = Array.isArray(cfg.spectators) ? cfg.spectators : [];
     this.netPendingTurnPeerId = cfg.pendingTurnPeerId || '';
     this.netPendingTurnSlot = cfg.pendingTurnSlot || 2;
+    this.netRematchReadyPeers = Array.isArray(cfg.rematchReadyPeerIds) ? cfg.rematchReadyPeerIds : [];
     this.p1PlayerName = (cfg.p1PlayerName || '').trim().slice(0, 16);
     this.p2PlayerName = (cfg.p2PlayerName || '').trim().slice(0, 16);
     this.lastHudKey = '';
@@ -8657,6 +8730,9 @@ class Vf1ViewerApp {
     this.hostNextAnonIdx = 1;
     this.hostWaitQueue = [];
     this.hostPendingTurnPeerId = '';
+    this.hostRematchReadyPeers.clear();
+    this.hostPendingRematchFighters.clear();
+    this.netRematchReadyPeers = [];
     this.hostPairRecords.clear();
     this.hostStreakPeerId = '';
     this.hostStreakCount = 0;
@@ -9189,6 +9265,9 @@ class Vf1ViewerApp {
     this.netPendingAutoStart = false;
     this.clearNetAutoStartTimer();
     this.clearHostAutoRotateTimer();
+    this.hostRematchReadyPeers.clear();
+    this.hostPendingRematchFighters.clear();
+    this.netRematchReadyPeers = [];
     this.hostMatchRevision++;
     this.syncHostSlotNamesAndScores();
     this.showArenaForOnlineMatch();
@@ -9267,6 +9346,9 @@ class Vf1ViewerApp {
     this.hostPeerProfiles.clear();
     this.hostWaitQueue = [];
     this.hostPendingTurnPeerId = '';
+    this.hostRematchReadyPeers.clear();
+    this.hostPendingRematchFighters.clear();
+    this.netRematchReadyPeers = [];
     this.hostPairRecords.clear();
     this.hostStreakPeerId = '';
     this.hostStreakCount = 0;

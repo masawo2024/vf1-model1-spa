@@ -283,6 +283,7 @@ export interface NetMatchConfig {
   spectators?: NetSpectatorEntry[];
   pendingTurnPeerId?: string;
   pendingTurnSlot?: 1 | 2;
+  rematchReadyPeerIds?: string[];
   matchRevision?: number;
   inMatch: boolean;
 }
