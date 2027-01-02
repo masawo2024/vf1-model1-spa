@@ -422,6 +422,11 @@ class Vf1ViewerApp {
   private netServerUrl = DEFAULT_NET_SERVER_URL;
   private netNoticeOpen = false;
   private netNoticeAction: (() => void) | null = null;
+  private onlineLobbyHidden = false;
+  private vsSetupMode: 'local' | 'host' | 'guest' | 'join' = 'local';
+  private spectatorWatchActive = false;
+  private spectatorWatchRoom = DEFAULT_NET_ROOM_CODE;
+  private spectatorReconnectTimer: number | null = null;
   private lastHudTimerKey = '';
   private matchEndFocusIdx: 0 | 1 = 0;
   private matchEndWasVisible = false;
@@ -484,7 +489,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v177 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v178 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1318,7 +1323,7 @@ class Vf1ViewerApp {
 
           <button id="btn-vpad-quick-edit" class="vpad-quick-edit-pill" title="仮想パッドの位置・サイズをスワイプ＆−/＋で調整">⚙ 配置</button>
 
-          <!-- 2P Local & Online Versus Setup / Lobby Modal -->
+          <!-- 2P Local & Online Versus Setup / Lobby / Join Menu Modal -->
           <div id="vs-setup-overlay" class="vs-setup-overlay">
             <div class="vs-setup-card">
               <div class="vs-setup-head">
@@ -1332,7 +1337,7 @@ class Vf1ViewerApp {
               <div id="vs-lobby-room-bar" class="vs-lobby-room-bar" style="display:none;">
                 <div>
                   <span class="vs-lobby-lbl">ROOM CODE</span>
-                  <strong id="vs-lobby-code" class="vs-lobby-code">VF-4821</strong>
+                  <strong id="vs-lobby-code" class="vs-lobby-code">VF-1234</strong>
                 </div>
                 <div class="vs-lobby-right">
                   <span id="vs-lobby-peer-badge" class="net-pill">2P待機中</span>
@@ -1340,35 +1345,59 @@ class Vf1ViewerApp {
                 </div>
               </div>
 
-              <div class="vs-setup-grid">
-                <div class="vs-setup-col p1">
-                  <div class="vs-col-tag p1">1P FIGHTER <span id="vs-p1-role-note"></span></div>
-                  <select id="vs-p1-select" class="vs-select"></select>
-                </div>
-                <div class="vs-setup-col p2">
-                  <div class="vs-col-tag p2">2P FIGHTER <span id="vs-p2-role-note"></span></div>
-                  <select id="vs-p2-select" class="vs-select"></select>
-                </div>
+              <!-- Re-Join / Join Menu Box (shown when Guest returns to Join Menu after Host leaves) -->
+              <div id="vs-join-form" class="vs-join-form" style="display:none;">
+                <label class="field" style="margin:0;">
+                  ルーム番号 (ROOM CODE)
+                  <input id="vs-join-room-input" type="text" class="text-input" style="text-transform:uppercase;font-family:var(--font-mono);font-size:15px;font-weight:800;letter-spacing:0.08em;" maxlength="16" value="VF-1234" placeholder="VF-1234" />
+                </label>
+                <div id="vs-join-error" class="net-error-msg"></div>
               </div>
 
-              <div class="vs-setup-stage-row">
-                <label class="field" style="flex:1;margin:0;">
-                  STAGE
-                  <select id="vs-stage-select"></select>
-                </label>
-                <div class="vs-score-mini">
-                  <span>勝ち星</span>
-                  <strong id="vs-setup-score-text">0 - 0</strong>
+              <div id="vs-fighter-pick-area">
+                <div class="vs-setup-grid">
+                  <div class="vs-setup-col p1">
+                    <div class="vs-col-tag p1">1P FIGHTER <span id="vs-p1-role-note"></span></div>
+                    <select id="vs-p1-select" class="vs-select"></select>
+                  </div>
+                  <div class="vs-setup-col p2">
+                    <div class="vs-col-tag p2">2P FIGHTER <span id="vs-p2-role-note"></span></div>
+                    <select id="vs-p2-select" class="vs-select"></select>
+                  </div>
+                </div>
+
+                <div class="vs-setup-stage-row" style="margin-top:10px;">
+                  <label class="field" style="flex:1;margin:0;">
+                    STAGE
+                    <select id="vs-stage-select"></select>
+                  </label>
+                  <div class="vs-score-mini">
+                    <span>勝ち星</span>
+                    <strong id="vs-setup-score-text">0 - 0</strong>
+                  </div>
                 </div>
               </div>
 
               <div id="vs-setup-hint" class="vs-setup-hint">1P/2P それぞれのコントローラまたはタップでキャラを選び「対戦スタート」を押してください。</div>
 
               <div class="vs-setup-actions">
+                <button type="button" id="btn-vs-join-connect" class="btn amber" style="display:none;flex:1;">🎮 対戦参加 (2P)</button>
+                <button type="button" id="btn-vs-join-host" class="btn secondary" style="display:none;">🏠 ルーム作成</button>
                 <button type="button" id="btn-vs-guest-ready" class="btn amber" style="display:none;flex:1;">✓ 準備OK (2P READY)</button>
                 <button type="button" id="btn-vs-start-match" class="btn amber" style="flex:1;">▶ 対戦スタート (FIGHT!)</button>
                 <button type="button" id="btn-vs-setup-leave" class="btn secondary" style="display:none;">⏹ ルーム退出</button>
               </div>
+            </div>
+          </div>
+
+          <!-- Spectator Auto-Reconnect / Match-Wait Overlay (Opaque: NO play screen behind it until match starts!) -->
+          <div id="net-spectate-wait-overlay" class="net-spectate-wait-overlay">
+            <div class="net-notice-card spectate-wait-card">
+              <div class="spec-wait-badge">👁 SPECTATOR MODE</div>
+              <h3 id="spec-wait-title">観戦待機中</h3>
+              <div class="spec-wait-room" id="spec-wait-room">ROOM: VF-1234</div>
+              <p id="spec-wait-body">ルームの回復・対戦開始を自動検知しています…</p>
+              <button type="button" id="btn-spec-wait-leave" class="btn secondary" style="width:100%;">⏹ 観戦を終了</button>
             </div>
           </div>
 
@@ -3023,12 +3052,17 @@ class Vf1ViewerApp {
         if (gpSys.confirmPressed || gpSys.startPressed) {
           this.confirmNetNoticeModal();
         }
-        return this.combat.getRenderFrame();
+        return null;
       }
 
       // === 2P VERSUS SETUP / ONLINE LOBBY CONTROLLER SUPPORT ===
       if (this.vsSetupOpen) {
         this.stepVersusSetupGamepadNav(gpSys);
+      }
+
+      // Do NOT simulate or display the play screen while waiting in Online Lobby / Join Menu / Spectator Wait!
+      if (this.onlineLobbyHidden) {
+        return null;
       }
 
       // === ONLINE GUEST (2P) & SPECTATOR AUTHORITATIVE REMOTE FRAME STREAM ===
@@ -6989,11 +7023,58 @@ class Vf1ViewerApp {
     });
 
     this.el('btn-net-notice-ok').addEventListener('click', () => this.confirmNetNoticeModal());
+    this.el('btn-spec-wait-leave').addEventListener('click', () => this.stopSpectatorWatchAndLeave());
+    this.el('btn-vs-join-connect').addEventListener('click', () => {
+      const code =
+        normalizeRoomCodeInput(this.el<HTMLInputElement>('vs-join-room-input').value) ||
+        DEFAULT_NET_ROOM_CODE;
+      roomInput.value = code;
+      this.el<HTMLInputElement>('vs-join-room-input').value = code;
+      this.el('vs-join-error').textContent = '';
+      this.connectAsOnlineGuest(code);
+    });
+    this.el('btn-vs-join-host').addEventListener('click', () => {
+      const code =
+        normalizeRoomCodeInput(this.el<HTMLInputElement>('vs-join-room-input').value) ||
+        DEFAULT_NET_ROOM_CODE;
+      roomInput.value = code;
+      this.el<HTMLInputElement>('vs-join-room-input').value = code;
+      this.el('vs-join-error').textContent = '';
+      this.connectAsOnlineHost(code);
+    });
 
     this.net = new VersusNetClient({
       onStatus: (st) => {
         this.netStatus = st;
         this.netRole = st.role;
+        // If Spectator auto-reconnect detected room recovery (`welcome` -> connected as spectator), update wait card!
+        if (this.spectatorWatchActive) {
+          if (st.role === 'spectator' && st.connected) {
+            this.stopSpectatorReconnectTimer();
+            if (this.onlineLobbyHidden) {
+              this.updateSpectatorWaitCard(
+                this.spectatorWatchRoom,
+                'ルームを検知しました',
+                '対戦開始を待っています…（試合が始まると自動で観戦を再開します）'
+              );
+            }
+          } else if (st.role === 'offline') {
+            this.ensureSpectatorReconnectTimer();
+          }
+        }
+        // If Guest failed to join (e.g. room not yet open), keep them cleanly on the Join Menu with the message!
+        if (
+          this.vsSetupOpen &&
+          this.vsSetupMode === 'guest' &&
+          st.role === 'offline' &&
+          st.errorText &&
+          !this.netNoticeOpen
+        ) {
+          this.vsSetupMode = 'join';
+          this.el<HTMLInputElement>('vs-join-room-input').value =
+            normalizeRoomCodeInput(roomInput.value) || DEFAULT_NET_ROOM_CODE;
+          this.el('vs-join-error').textContent = st.errorText;
+        }
         this.updateNetStatusUi();
         this.updateVersusModeBadge();
         if (this.vsSetupOpen) {
@@ -7007,6 +7088,10 @@ class Vf1ViewerApp {
       },
       onRemoteFrame: (pkt) => {
         this.netLatestFrame = pkt;
+        // If Spectator/Guest is waiting for match start and a live frame arrives, reveal arena immediately!
+        if (this.onlineLobbyHidden && !this.netNoticeOpen && (this.netRole === 'spectator' || (this.netRole === 'guest' && !this.vsSetupOpen))) {
+          this.showArenaForOnlineMatch();
+        }
       },
       onCtrl: (msg, fromPeerId) => {
         this.handleNetCtrlMessage(msg, fromPeerId);
@@ -7017,7 +7102,7 @@ class Vf1ViewerApp {
           this.netGuestReady = false;
         }
         // Immediately sync current match config (fighters, stage, ring size, win stars, live match state)
-        const inMatch = !this.vsSetupOpen && this.isPlayMode && !this.attractDemo.active;
+        const inMatch = !this.vsSetupOpen && !this.onlineLobbyHidden && this.isPlayMode && !this.attractDemo.active;
         this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(inMatch) }, peerId);
         this.syncVersusSetupUi();
       },
@@ -7028,15 +7113,13 @@ class Vf1ViewerApp {
           this.netGuestReady = false;
           const roomCode = this.netStatus.roomCode || DEFAULT_NET_ROOM_CODE;
           if (this.netRole === 'host') {
-            this.el('hud-match-end-actions').classList.remove('visible');
-            this.matchEndWasVisible = false;
+            this.hideArenaForOnlineLobby();
             this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(false) });
             this.showNetNoticeModal(
               '対戦相手が退出しました',
-              `確認後、ルーム（${roomCode}）で 2P 参加待ち状態に戻ります。`,
-              'OK（2P参加待ちへ）',
+              `確認後、ルーム（${roomCode}）の待受メニュー（2P参加待ち）へ戻ります。`,
+              'OK（待受メニューへ）',
               () => {
-                if (this.isPaused) this.togglePauseState(true);
                 this.openVersusSetupModal('host');
               }
             );
@@ -7050,37 +7133,32 @@ class Vf1ViewerApp {
           this.netStatus.roomCode ||
           normalizeRoomCodeInput(roomInput.value) ||
           DEFAULT_NET_ROOM_CODE;
-        const srv = this.netServerUrl || DEFAULT_NET_SERVER_URL;
-        this.closeVersusSetupModal();
-        this.el('hud-match-end-actions').classList.remove('visible');
-        this.matchEndWasVisible = false;
         this.netLatestFrame = null;
         this.netLastRemoteHud = null;
         this.netLoadedMatchKey = '';
+        this.hideArenaForOnlineLobby();
         if (prevRole === 'guest') {
+          this.closeVersusSetupModal();
           this.showNetNoticeModal(
             '対戦相手が退出しました',
-            `確認後、ルーム（${prevRoom}）をホストとして開き直し 2P 参加待ち状態に戻ります。`,
-            'OK（2P参加待ちへ）',
+            `確認後、対戦参加メニュー（${prevRoom}）へ戻ります。`,
+            'OK（対戦参加メニューへ）',
             () => {
-              if (this.isPaused) this.togglePauseState(true);
-              this.netGuestReady = false;
-              this.netGuestInputMask = 0;
-              this.netGuestEdgeAccum = 0;
-              this.vsMatchCounted = false;
-              roomInput.value = prevRoom;
-              this.el('net-error-msg').textContent = '';
-              void this.net.connect({ serverUrl: srv, roomCode: prevRoom, role: 'host' });
-              this.openVersusSetupModal('host');
+              this.el<HTMLInputElement>('vs-join-room-input').value = prevRoom;
+              this.el('vs-join-error').textContent = '';
+              this.openVersusSetupModal('join');
             }
           );
-        } else {
-          this.showNetNoticeModal(
-            '対戦ルームが終了しました',
-            `ホストがルーム（${prevRoom}）を終了したため観戦を終了しました。`,
-            'OK',
-            () => {}
+        } else if (prevRole === 'spectator' || this.spectatorWatchActive) {
+          // Spectator: hide play screen and automatically watch for room recovery to resume spectating!
+          this.spectatorWatchActive = true;
+          this.spectatorWatchRoom = prevRoom;
+          this.showSpectatorWaitOverlay(
+            prevRoom,
+            'ルーム回復を待機中…',
+            'ルームが終了しました。同じルーム番号が回復すると自動で観戦画面を再開します。'
           );
+          this.ensureSpectatorReconnectTimer();
         }
       },
     });
@@ -7119,25 +7197,9 @@ class Vf1ViewerApp {
         this.el('net-error-msg').textContent = '先に VF1 の ROM (vf.zip) を読み込んでください。';
         return;
       }
-      const srv = normalizeServerHttpUrl(urlInput.value) || DEFAULT_NET_SERVER_URL;
-      urlInput.value = `${srv}/`;
-      this.netServerUrl = srv;
-      try {
-        window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, srv);
-      } catch {
-        // ignore
-      }
-      const desiredCode = normalizeRoomCodeInput(roomInput.value) || DEFAULT_NET_ROOM_CODE;
-      roomInput.value = desiredCode;
-      this.vsWinsP1 = 0;
-      this.vsWinsP2 = 0;
-      this.vsMatchCounted = false;
-      this.netGuestReady = false;
-      this.netGuestInputMask = 0;
-      this.netGuestEdgeAccum = 0;
-      this.el('net-error-msg').textContent = '';
-      void this.net.connect({ serverUrl: srv, roomCode: desiredCode, role: 'host' });
-      this.openVersusSetupModal('host');
+      const code = normalizeRoomCodeInput(roomInput.value) || DEFAULT_NET_ROOM_CODE;
+      roomInput.value = code;
+      this.connectAsOnlineHost(code);
     });
 
     this.el('btn-net-join').addEventListener('click', () => {
@@ -7145,22 +7207,9 @@ class Vf1ViewerApp {
         this.el('net-error-msg').textContent = '先に VF1 の ROM (vf.zip) を読み込んでください。';
         return;
       }
-      const srv = normalizeServerHttpUrl(urlInput.value) || DEFAULT_NET_SERVER_URL;
-      urlInput.value = `${srv}/`;
-      this.netServerUrl = srv;
-      try {
-        window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, srv);
-      } catch {
-        // ignore
-      }
       const code = normalizeRoomCodeInput(roomInput.value) || DEFAULT_NET_ROOM_CODE;
       roomInput.value = code;
-      this.netLatestFrame = null;
-      this.netLoadedMatchKey = '';
-      this.netGuestReady = false;
-      this.el('net-error-msg').textContent = '';
-      void this.net.connect({ serverUrl: srv, roomCode: code, role: 'guest' });
-      this.openVersusSetupModal('guest');
+      this.connectAsOnlineGuest(code);
     });
 
     this.el('btn-net-spectate').addEventListener('click', () => {
@@ -7168,33 +7217,32 @@ class Vf1ViewerApp {
         this.el('net-error-msg').textContent = '先に VF1 の ROM (vf.zip) を読み込んでください。';
         return;
       }
-      const srv = normalizeServerHttpUrl(urlInput.value) || DEFAULT_NET_SERVER_URL;
-      urlInput.value = `${srv}/`;
-      this.netServerUrl = srv;
-      try {
-        window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, srv);
-      } catch {
-        // ignore
-      }
       const code = normalizeRoomCodeInput(roomInput.value) || DEFAULT_NET_ROOM_CODE;
       roomInput.value = code;
-      this.netLatestFrame = null;
-      this.netLoadedMatchKey = '';
-      this.el('net-error-msg').textContent = '';
-      this.setSidebarOpen(false);
-      void this.net.connect({ serverUrl: srv, roomCode: code, role: 'spectator' });
+      this.connectAsOnlineSpectator(code);
     });
 
     this.el('btn-net-copy-invite').addEventListener('click', () => this.copyInviteToClipboard());
     this.el('btn-vs-lobby-copy').addEventListener('click', () => this.copyInviteToClipboard());
     this.el('btn-net-lobby-open').addEventListener('click', () => {
       if (this.netRole === 'host' || this.netRole === 'guest') {
+        this.hideArenaForOnlineLobby();
         this.openVersusSetupModal(this.netRole);
       }
     });
     this.el('btn-net-leave').addEventListener('click', () => this.leaveOnlineRoom(false));
     this.el('btn-vs-setup-leave').addEventListener('click', () => this.leaveOnlineRoom(false));
-    this.el('btn-vs-setup-close').addEventListener('click', () => this.closeVersusSetupModal());
+    this.el('btn-vs-setup-close').addEventListener('click', () => {
+      if (this.netRole === 'host' || this.netRole === 'guest') {
+        this.leaveOnlineRoom(false);
+      } else {
+        this.closeVersusSetupModal();
+        if (this.onlineLobbyHidden) {
+          this.showArenaForOnlineMatch();
+          if (this.romSet) this.startAttractDemo(false);
+        }
+      }
+    });
 
     // Setup modal fighter / stage selectors
     this.el<HTMLSelectElement>('vs-p1-select').addEventListener('change', (e) => {
@@ -7307,7 +7355,23 @@ class Vf1ViewerApp {
     this.el<HTMLSelectElement>('play-ring-select').value = this.stageRingId;
     this.syncVersusSetupUi();
 
-    if (!cfg.inMatch) return;
+    if (!cfg.inMatch) {
+      // Match not started yet (or opponent left and host returned to waiting room):
+      // Keep the play screen strictly HIDDEN until the match actually begins!
+      this.hideArenaForOnlineLobby();
+      if (this.netRole === 'guest' && !this.netNoticeOpen) {
+        this.openVersusSetupModal('guest');
+      } else if (this.netRole === 'spectator' && !this.netNoticeOpen) {
+        this.showSpectatorWaitOverlay(
+          this.spectatorWatchRoom || this.netStatus.roomCode || DEFAULT_NET_ROOM_CODE,
+          '観戦待機中',
+          'ホストが対戦を開始するのを待っています…（試合が始まると自動で観戦を再開します）'
+        );
+      }
+      return;
+    }
+
+    this.showArenaForOnlineMatch();
     this.closeVersusSetupModal();
     this.setSidebarOpen(false);
     this.arcadeModeActive = false;
@@ -7338,6 +7402,9 @@ class Vf1ViewerApp {
       // For Guest, normal 1P controls (keyboard/gamepad/virtual pad) drive remote P2!
       this.input.setLocal2P(false);
       this.input.setEnabled(this.netRole === 'guest');
+    } else {
+      this.el('viewport-wrap').classList.add('playing');
+      this.input.setEnabled(this.netRole === 'guest');
     }
     void this.audio.unlock().then((ok) => {
       if (ok) this.startPlayBgmIfReady();
@@ -7345,8 +7412,173 @@ class Vf1ViewerApp {
     });
   }
 
-  private openVersusSetupModal(mode: 'local' | 'host' | 'guest'): void {
+  private resolveCurrentNetServerUrl(): string {
+    const urlInput = this.el<HTMLInputElement>('net-server-url');
+    const srv = normalizeServerHttpUrl(urlInput.value) || DEFAULT_NET_SERVER_URL;
+    urlInput.value = `${srv}/`;
+    this.netServerUrl = srv;
+    try {
+      window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, srv);
+    } catch {
+      // ignore
+    }
+    return srv;
+  }
+
+  private connectAsOnlineHost(roomCode: string): void {
+    const srv = this.resolveCurrentNetServerUrl();
+    this.stopSpectatorReconnectTimer();
+    this.spectatorWatchActive = false;
+    this.hideSpectatorWaitOverlay();
+    this.vsWinsP1 = 0;
+    this.vsWinsP2 = 0;
+    this.vsMatchCounted = false;
+    this.netGuestReady = false;
+    this.netGuestInputMask = 0;
+    this.netGuestEdgeAccum = 0;
+    this.el('net-error-msg').textContent = '';
+    this.hideArenaForOnlineLobby();
+    void this.net.connect({ serverUrl: srv, roomCode, role: 'host' });
+    this.openVersusSetupModal('host');
+  }
+
+  private connectAsOnlineGuest(roomCode: string): void {
+    const srv = this.resolveCurrentNetServerUrl();
+    this.stopSpectatorReconnectTimer();
+    this.spectatorWatchActive = false;
+    this.hideSpectatorWaitOverlay();
+    this.netLatestFrame = null;
+    this.netLastRemoteHud = null;
+    this.netLoadedMatchKey = '';
+    this.netGuestReady = false;
+    this.el('net-error-msg').textContent = '';
+    this.hideArenaForOnlineLobby();
+    void this.net.connect({ serverUrl: srv, roomCode, role: 'guest' });
+    this.openVersusSetupModal('guest');
+  }
+
+  private connectAsOnlineSpectator(roomCode: string): void {
+    const srv = this.resolveCurrentNetServerUrl();
+    this.stopSpectatorReconnectTimer();
+    this.spectatorWatchActive = true;
+    this.spectatorWatchRoom = roomCode;
+    this.netLatestFrame = null;
+    this.netLastRemoteHud = null;
+    this.netLoadedMatchKey = '';
+    this.el('net-error-msg').textContent = '';
+    this.closeVersusSetupModal();
+    this.setSidebarOpen(false);
+    this.hideArenaForOnlineLobby();
+    this.showSpectatorWaitOverlay(
+      roomCode,
+      '観戦接続中…',
+      'ルームへ接続しています。対戦が始まると自動で観戦画面を表示します。'
+    );
+    void this.net.connect({ serverUrl: srv, roomCode, role: 'spectator' });
+  }
+
+  /** Hide 3D arena, HUD, virtual pad, and attract demo cleanly while inside online lobby / waiting states */
+  private hideArenaForOnlineLobby(): void {
+    this.onlineLobbyHidden = true;
+    if (this.isPaused) {
+      this.isPaused = false;
+      this.viewer.setPlayPaused(false);
+      this.el('viewport-wrap').classList.remove('play-paused');
+      const pBtn = document.getElementById('btn-hud-pause');
+      if (pBtn) {
+        pBtn.textContent = '⏸';
+        pBtn.classList.remove('paused');
+      }
+    }
+    this.attractDemo.stop();
+    this.bgm.stop();
+    this.moveTester.stopAuto();
+    this.input.setEnabled(false);
+    this.charSelectActive = false;
+    this.endingActive = false;
+    this.nameEntry.stop();
+    this.el('hud-match-end-actions').classList.remove('visible');
+    this.matchEndWasVisible = false;
+    this.el('attract-overlay').classList.remove('visible');
+    this.el('attract-full-logo').classList.remove('visible');
+    this.el('attract-ranking-overlay').classList.remove('visible');
+    this.el('char-select-overlay').classList.remove('visible');
+    this.el('ending-overlay').classList.remove('visible');
+    this.el('name-entry-overlay').classList.remove('visible');
+    this.el('hud-arcade-footer').classList.remove('visible');
+    this.el('hud-vs-score').classList.remove('visible');
+    this.lastVsScoreKey = '';
+    const wrap = this.el('viewport-wrap');
+    wrap.classList.remove(
+      'playing',
+      'attract-mode',
+      'attract-solo',
+      'attract-ranking-bg',
+      'char-select-mode',
+      'ending-mode',
+      'name-entry-mode'
+    );
+    wrap.classList.add('online-lobby-mode');
+  }
+
+  /** Reveal 3D play screen right when an online match / spectate stream actually begins */
+  private showArenaForOnlineMatch(): void {
+    this.onlineLobbyHidden = false;
+    this.hideSpectatorWaitOverlay();
+    this.el('viewport-wrap').classList.remove('online-lobby-mode');
+    this.viewer.triggerResize();
+  }
+
+  private showSpectatorWaitOverlay(roomCode: string, title: string, body: string): void {
+    this.updateSpectatorWaitCard(roomCode, title, body);
+    this.el('net-spectate-wait-overlay').classList.add('visible');
+  }
+
+  private updateSpectatorWaitCard(roomCode: string, title: string, body: string): void {
+    this.el('spec-wait-room').textContent = `ROOM: ${roomCode}`;
+    this.el('spec-wait-title').textContent = title;
+    this.el('spec-wait-body').textContent = body;
+  }
+
+  private hideSpectatorWaitOverlay(): void {
+    this.el('net-spectate-wait-overlay').classList.remove('visible');
+  }
+
+  private ensureSpectatorReconnectTimer(): void {
+    if (this.spectatorReconnectTimer !== null || !this.spectatorWatchActive) return;
+    this.spectatorReconnectTimer = window.setInterval(() => {
+      if (!this.spectatorWatchActive) {
+        this.stopSpectatorReconnectTimer();
+        return;
+      }
+      if (this.netRole === 'offline') {
+        const srv = this.netServerUrl || DEFAULT_NET_SERVER_URL;
+        void this.net.connect({
+          serverUrl: srv,
+          roomCode: this.spectatorWatchRoom,
+          role: 'spectator',
+        });
+      }
+    }, 2500);
+  }
+
+  private stopSpectatorReconnectTimer(): void {
+    if (this.spectatorReconnectTimer !== null) {
+      window.clearInterval(this.spectatorReconnectTimer);
+      this.spectatorReconnectTimer = null;
+    }
+  }
+
+  private stopSpectatorWatchAndLeave(): void {
+    this.spectatorWatchActive = false;
+    this.stopSpectatorReconnectTimer();
+    this.hideSpectatorWaitOverlay();
+    this.leaveOnlineRoom(false);
+  }
+
+  private openVersusSetupModal(mode: 'local' | 'host' | 'guest' | 'join'): void {
     this.vsSetupOpen = true;
+    this.vsSetupMode = mode;
     this.setSidebarOpen(false);
     this.el<HTMLSelectElement>('vs-p1-select').value = this.p1FighterId;
     this.el<HTMLSelectElement>('vs-p2-select').value = this.p2FighterId;
@@ -7383,13 +7615,22 @@ class Vf1ViewerApp {
     this.el('vs-setup-overlay').classList.remove('visible');
   }
 
-  private syncVersusSetupUi(explicitMode?: 'local' | 'host' | 'guest'): void {
-    const mode: 'local' | 'host' | 'guest' =
+  private syncVersusSetupUi(explicitMode?: 'local' | 'host' | 'guest' | 'join'): void {
+    const mode: 'local' | 'host' | 'guest' | 'join' =
       explicitMode ??
-      (this.netRole === 'host' ? 'host' : this.netRole === 'guest' ? 'guest' : 'local');
+      (this.vsSetupMode === 'join' && this.netRole === 'offline'
+        ? 'join'
+        : this.netRole === 'host'
+          ? 'host'
+          : this.netRole === 'guest'
+            ? 'guest'
+            : 'local');
+    this.vsSetupMode = mode;
     const titleEl = this.el('vs-setup-title');
     const subEl = this.el('vs-setup-sub');
     const roomBar = this.el('vs-lobby-room-bar');
+    const joinForm = this.el('vs-join-form');
+    const pickArea = this.el('vs-fighter-pick-area');
     const p1Sel = this.el<HTMLSelectElement>('vs-p1-select');
     const p2Sel = this.el<HTMLSelectElement>('vs-p2-select');
     const stageSel = this.el<HTMLSelectElement>('vs-stage-select');
@@ -7397,12 +7638,26 @@ class Vf1ViewerApp {
     const p2Note = this.el('vs-p2-role-note');
     const startBtn = this.el<HTMLButtonElement>('btn-vs-start-match');
     const readyBtn = this.el<HTMLButtonElement>('btn-vs-guest-ready');
+    const joinConnectBtn = this.el<HTMLButtonElement>('btn-vs-join-connect');
+    const joinHostBtn = this.el<HTMLButtonElement>('btn-vs-join-host');
     const leaveBtn = this.el<HTMLButtonElement>('btn-vs-setup-leave');
     const hintEl = this.el('vs-setup-hint');
 
     this.el('vs-setup-score-text').textContent = `${this.vsWinsP1} - ${this.vsWinsP2}`;
+    joinForm.style.display = mode === 'join' ? 'block' : 'none';
+    pickArea.style.display = mode === 'join' ? 'none' : '';
+    joinConnectBtn.style.display = mode === 'join' ? '' : 'none';
+    joinHostBtn.style.display = mode === 'join' ? '' : 'none';
 
-    if (mode === 'local') {
+    if (mode === 'join') {
+      titleEl.textContent = '🎮 対戦参加メニュー (2P)';
+      subEl.textContent = 'ルーム番号を入力して対戦に参加、または自分がルームを作成できます';
+      roomBar.style.display = 'none';
+      startBtn.style.display = 'none';
+      readyBtn.style.display = 'none';
+      leaveBtn.style.display = 'none';
+      hintEl.textContent = 'ホストがルームを開き直したら「🎮 対戦参加 (2P)」で再入室できます。';
+    } else if (mode === 'local') {
       titleEl.textContent = '⚔ LOCAL 2P VERSUS';
       const summary = this.input.getConnectedGamepadSummary();
       subEl.textContent =
@@ -7422,7 +7677,7 @@ class Vf1ViewerApp {
       leaveBtn.style.display = 'none';
       hintEl.textContent = '1P/2P それぞれのコントローラ（左右で変更・決定で開始）またはタップで選べます。';
     } else if (mode === 'host') {
-      titleEl.textContent = '🏠 ONLINE ROOM (1P HOST)';
+      titleEl.textContent = '🏠 ルーム待受メニュー (1P HOST)';
       subEl.textContent = 'ルーム番号を相手・観戦者へ伝えてください（同一Wi-Fi / インターネット共通）';
       roomBar.style.display = 'flex';
       this.el('vs-lobby-code').textContent = this.netStatus.roomCode || '----';
@@ -7450,7 +7705,7 @@ class Vf1ViewerApp {
           ? `観戦者 ${this.netStatus.spectatorCount} 名が接続中 · いつでも途中観戦可能です。`
           : '相手が「対戦参加 (2P)」で入室するとスタートできます（観戦者は試合中でも参加OK）。';
     } else {
-      titleEl.textContent = '🎮 ONLINE ROOM (2P GUEST)';
+      titleEl.textContent = '🎮 対戦参加待機 (2P GUEST)';
       subEl.textContent = 'ホストのルームに接続中 — 2Pキャラを選んで準備OKを押してください';
       roomBar.style.display = 'flex';
       this.el('vs-lobby-code').textContent = this.netStatus.roomCode || '----';
@@ -7466,7 +7721,7 @@ class Vf1ViewerApp {
       readyBtn.style.display = '';
       readyBtn.textContent = this.netGuestReady ? '✓ 準備完了（ホスト開始待ち…）' : '✓ 準備OK (2P READY)';
       leaveBtn.style.display = '';
-      hintEl.textContent = 'ホストが「対戦スタート」を押すと自動で試合が始まります。';
+      hintEl.textContent = 'ホストが「対戦スタート」を押すと対戦画面へ切り替わります。';
     }
   }
 
@@ -7482,7 +7737,11 @@ class Vf1ViewerApp {
       sel.selectedIndex = (sel.selectedIndex + delta + sel.options.length) % sel.options.length;
       sel.dispatchEvent(new Event('change'));
     };
-    if (this.netRole === 'offline') {
+    if (this.vsSetupMode === 'join') {
+      if (gpSys.startPressed || gpSys.confirmPressed) {
+        this.el('btn-vs-join-connect').click();
+      }
+    } else if (this.netRole === 'offline') {
       const p2Nav = this.input.pollP2UiNav();
       if (gpSys.leftPressed) cycleSelect('vs-p1-select', -1);
       if (gpSys.rightPressed) cycleSelect('vs-p1-select', 1);
@@ -7508,6 +7767,7 @@ class Vf1ViewerApp {
 
   private startLocalVersusMatch(): void {
     if (!this.romSet || !this.catalog) return;
+    this.showArenaForOnlineMatch();
     this.closeVersusSetupModal();
     this.setSidebarOpen(false);
     this.localVersusActive = true;
@@ -7548,6 +7808,7 @@ class Vf1ViewerApp {
 
   private startOnlineHostMatch(): void {
     if (!this.romSet || !this.catalog || this.netRole !== 'host') return;
+    this.showArenaForOnlineMatch();
     this.closeVersusSetupModal();
     this.setSidebarOpen(false);
     this.localVersusActive = false;
@@ -7592,6 +7853,9 @@ class Vf1ViewerApp {
   }
 
   private leaveOnlineRoom(silent: boolean): void {
+    this.spectatorWatchActive = false;
+    this.stopSpectatorReconnectTimer();
+    this.hideSpectatorWaitOverlay();
     this.net.disconnect(silent);
     this.netRole = 'offline';
     this.netLatestFrame = null;
@@ -7604,15 +7868,22 @@ class Vf1ViewerApp {
     this.lastVsScoreKey = '';
     this.updateNetStatusUi();
     this.updateVersusModeBadge();
+    if (this.onlineLobbyHidden) {
+      this.showArenaForOnlineMatch();
+      if (this.romSet && !silent) {
+        this.startAttractDemo(false);
+      }
+    }
   }
 
   private updateNetStatusUi(): void {
-    const key = `${this.netRole}|${this.netStatus.roomCode}|${this.netStatus.connected ? 1 : 0}|${this.netStatus.transport}|${this.netStatus.pingMs ?? ''}|${this.netStatus.hasGuest ? 1 : 0}|${this.netStatus.spectatorCount}|${this.netStatus.errorText}`;
+    const errText = this.spectatorWatchActive ? '' : this.netStatus.errorText;
+    const key = `${this.netRole}|${this.netStatus.roomCode}|${this.netStatus.connected ? 1 : 0}|${this.netStatus.transport}|${this.netStatus.pingMs ?? ''}|${this.netStatus.hasGuest ? 1 : 0}|${this.netStatus.spectatorCount}|${errText}`;
     if (key === this.lastNetStatusUiKey) return;
     this.lastNetStatusUiKey = key;
     const box = document.getElementById('net-status-box');
     const errEl = document.getElementById('net-error-msg');
-    if (errEl) errEl.textContent = this.netStatus.errorText || '';
+    if (errEl) errEl.textContent = errText;
     if (!box) return;
     if (this.netRole === 'offline') {
       box.style.display = 'none';

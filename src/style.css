@@ -3469,14 +3469,25 @@ input[type='range'] {
   padding: 0 3px;
 }
 
-/* 2P Local / Online Versus Setup Modal */
+/* Hide 3D play screen, HUD, virtual pad, and input bar cleanly while in Online Lobby / Join Menu / Spectator Wait! */
+.viewport-wrap.online-lobby-mode #viewport,
+.viewport-wrap.online-lobby-mode #arcade-hud,
+.viewport-wrap.online-lobby-mode #virtual-pad,
+.viewport-wrap.online-lobby-mode #input-monitor-hud,
+.viewport-wrap.online-lobby-mode #btn-vpad-quick-edit,
+.viewport-wrap.online-lobby-mode #hud-match-end-actions,
+.viewport-wrap.online-lobby-mode #hud-bottom {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+/* 2P Local / Online Versus Setup Modal (Opaque clean backdrop — NO play screen visible behind it!) */
 .vs-setup-overlay {
   display: none;
   position: absolute;
   inset: 0;
   z-index: 52;
-  background: rgba(2, 6, 18, 0.74);
-  backdrop-filter: blur(3px);
+  background: radial-gradient(circle at 50% 25%, #0c1a3a 0%, #04070f 100%);
   align-items: center;
   justify-content: center;
   padding: 14px;
@@ -3484,6 +3495,54 @@ input[type='range'] {
 
 .vs-setup-overlay.visible {
   display: flex;
+}
+
+.vs-join-form {
+  background: rgba(0, 22, 82, 0.55);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.net-spectate-wait-overlay {
+  display: none;
+  position: absolute;
+  inset: 0;
+  z-index: 54;
+  background: radial-gradient(circle at 50% 25%, #0c1a3a 0%, #04070f 100%);
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.net-spectate-wait-overlay.visible {
+  display: flex;
+}
+
+.spectate-wait-card {
+  border-color: #38bdf8;
+}
+
+.spec-wait-badge {
+  display: inline-block;
+  align-self: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #7dd3fc;
+  background: rgba(14, 116, 144, 0.28);
+  border: 1px solid rgba(56, 189, 248, 0.5);
+  border-radius: 999px;
+  padding: 2px 10px;
+}
+
+.spec-wait-room {
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 900;
+  letter-spacing: 0.1em;
+  color: #fde047;
 }
 
 .vs-setup-card {
@@ -3643,8 +3702,7 @@ input[type='range'] {
   position: absolute;
   inset: 0;
   z-index: 62;
-  background: rgba(2, 6, 18, 0.78);
-  backdrop-filter: blur(3px);
+  background: radial-gradient(circle at 50% 25%, #0c1a3a 0%, #04070f 100%);
   align-items: center;
   justify-content: center;
   padding: 16px;
