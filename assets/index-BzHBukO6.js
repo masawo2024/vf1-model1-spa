@@ -4004,7 +4004,7 @@ void main() {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v172 · 2027-01-02 13:58 JST</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v173 · 2027-01-02 15:06 JST</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
