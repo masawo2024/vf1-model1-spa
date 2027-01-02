@@ -401,6 +401,7 @@ class Vf1ViewerApp {
   private vsStreakP2 = 0;
   private vsMatchCounted = false;
   private localPlayerName = '';
+  private localPreferredFighterId = 'akira';
   private p1PlayerName = '';
   private p2PlayerName = '';
   private net!: VersusNetClient;
@@ -535,7 +536,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v191 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v192 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -598,7 +599,7 @@ class Vf1ViewerApp {
                   <button type="button" id="btn-net-host" class="btn btn-sm" style="flex:0 0 auto;">🏠 ルーム作成</button>
                 </div>
                 <div class="row" style="margin-top:6px;">
-                  <button type="button" id="btn-net-join" class="btn amber btn-sm" style="flex:1">🎮 対戦参加 (2P)</button>
+                  <button type="button" id="btn-net-join" class="btn amber btn-sm" style="flex:1">🎮 対戦/観戦参加(2P)</button>
                   <button type="button" id="btn-net-spectate" class="btn secondary btn-sm" style="flex:1">👁 観戦参加</button>
                 </div>
                 <div id="net-status-box" class="net-status-box" style="display:none;">
@@ -1228,6 +1229,7 @@ class Vf1ViewerApp {
                       <span id="hud-timer-sec" class="vf-timer-sec">30</span><span id="hud-timer-cs-wrap" class="vf-timer-cs-wrap"><span class="vf-timer-quote">"</span><span id="hud-timer-cs" class="vf-timer-cs">00</span></span>
                     </div>
                   </div>
+                  <span id="hud-room-host-badge" class="vf-room-host-badge" style="display:none;">ROOM HOST</span>
                 </div>
 
                 <div class="vf-side p2">
@@ -1447,7 +1449,7 @@ class Vf1ViewerApp {
               <div id="vs-setup-hint" class="vs-setup-hint">1P/2P それぞれのコントローラまたはタップでキャラを選び「対戦スタート」を押してください。</div>
 
               <div class="vs-setup-actions">
-                <button type="button" id="btn-vs-join-connect" class="btn amber" style="display:none;flex:1;">🎮 対戦参加 (2P)</button>
+                <button type="button" id="btn-vs-join-connect" class="btn amber" style="display:none;flex:1;">🎮 対戦/観戦参加(2P)</button>
                 <button type="button" id="btn-vs-host-reopen" class="btn amber" style="display:none;flex:1;">🏠 ルーム作成 (1P)</button>
                 <button type="button" id="btn-vs-guest-ready" class="btn amber" style="display:none;flex:1;">✓ 準備OK (2P READY)</button>
                 <button type="button" id="btn-vs-start-match" class="btn amber" style="flex:1;">▶ 対戦スタート (FIGHT!)</button>
@@ -2260,6 +2262,7 @@ class Vf1ViewerApp {
 
     this.el<HTMLSelectElement>('play-p1-select').addEventListener('change', (e) => {
       this.p1FighterId = (e.target as HTMLSelectElement).value;
+      this.setLocalPreferredFighter(this.p1FighterId);
       this.el<HTMLSelectElement>('p1-fighter-select').value = this.p1FighterId;
       this.enterPlayMode(true);
     });
@@ -5555,6 +5558,11 @@ class Vf1ViewerApp {
       }
     }
 
+    const hostBadgeEl = document.getElementById('hud-room-host-badge');
+    if (hostBadgeEl) {
+      hostBadgeEl.style.display = this.netRole === 'host' ? '' : 'none';
+    }
+
     // Bottom-Right Online Spectator Overlay:
     //  - Watching (spectator or queued): shows "👁 観戦中" (+ queue position if waiting!)
     //  - Active Player (1P or 2P): shows compact list of currently spectating player names!
@@ -7519,6 +7527,16 @@ class Vf1ViewerApp {
     this.startOnlineHostMatch();
   }
 
+  private setLocalPreferredFighter(fid: string): void {
+    if (!VF1_FIGHTER_BLOCKS.some((f) => f.id === fid)) return;
+    this.localPreferredFighterId = fid;
+    try {
+      window.localStorage.setItem('vf1_preferred_fighter_v1', fid);
+    } catch {
+      // ignore
+    }
+  }
+
   private openTurnOrRematchModal(mode: 'turn' | 'rematch_char'): void {
     this.turnModalOpen = true;
     this.turnModalMode = mode;
@@ -7534,8 +7552,8 @@ class Vf1ViewerApp {
     const mySlot = mode === 'turn'
       ? (this.netRole === 'host' ? this.hostPendingTurnSlot : this.netPendingTurnSlot)
       : this.getMyActivePlayerSlot();
-    const curFighter = mySlot === 2 ? this.p2FighterId : this.p1FighterId;
-    fighterSel.value = curFighter;
+    // Always preserve the player's own chosen fighter (never overwritten by remote fighters during queue/spectate!)
+    fighterSel.value = this.localPreferredFighterId;
     nameInput.value = this.localPlayerName;
 
     if (mode === 'turn') {
@@ -7672,10 +7690,16 @@ class Vf1ViewerApp {
       this.netServerUrl = saved && !isOldTypo ? saved : DEFAULT_NET_SERVER_URL;
       if (isOldTypo) window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, this.netServerUrl);
       this.localPlayerName = (window.localStorage.getItem(NET_PLAYER_NAME_STORAGE_KEY) || '').trim().slice(0, 16);
+      const savedFighter = window.localStorage.getItem('vf1_preferred_fighter_v1') || '';
+      if (savedFighter && VF1_FIGHTER_BLOCKS.some((f) => f.id === savedFighter)) {
+        this.localPreferredFighterId = savedFighter;
+      }
     } catch {
       this.netServerUrl = DEFAULT_NET_SERVER_URL;
       this.localPlayerName = '';
     }
+    this.el<HTMLSelectElement>('vs-join-p2-select').value = this.localPreferredFighterId;
+    this.el<HTMLSelectElement>('vs-turn-fighter-select').value = this.localPreferredFighterId;
     this.p1PlayerName = this.localPlayerName;
     const sanitizePlayerName = (raw: string): string => raw.trim().slice(0, 16);
     const saveLocalPlayerName = (name: string) => {
@@ -7775,6 +7799,7 @@ class Vf1ViewerApp {
       const fid = this.el<HTMLSelectElement>('vs-turn-fighter-select').value;
       const nm = sanitizePlayerName(this.el<HTMLInputElement>('vs-turn-name-input').value);
       const mode = this.turnModalMode;
+      this.setLocalPreferredFighter(fid);
       this.closeTurnOrRematchModal();
       if (mode === 'turn') {
         saveLocalPlayerName(nm);
@@ -7857,7 +7882,7 @@ class Vf1ViewerApp {
           this.net.sendCtrl({
             kind: 'peer_hello',
             name: this.localPlayerName,
-            fighterId: this.p2FighterId,
+            fighterId: this.localPreferredFighterId,
             wantsQueue: this.netWantsQueue,
           });
         }
@@ -7865,9 +7890,10 @@ class Vf1ViewerApp {
         if (st.role === 'guest' && st.connected && st.peerId === 'guest' && !this.netGuestAcceptedSfxPlayed) {
           this.netGuestAcceptedSfxPlayed = true;
           this.netGuestReady = true;
+          this.p2FighterId = this.localPreferredFighterId;
           this.net.sendCtrl({
             kind: 'guest_pick',
-            p2Id: this.p2FighterId,
+            p2Id: this.localPreferredFighterId,
             ready: true,
             p2PlayerName: this.p2PlayerName,
           });
@@ -8178,7 +8204,7 @@ class Vf1ViewerApp {
       const code = normalizeRoomCodeInput(roomInput.value) || DEFAULT_NET_ROOM_CODE;
       roomInput.value = code;
       this.el<HTMLInputElement>('vs-join-room-input').value = code;
-      this.el<HTMLSelectElement>('vs-join-p2-select').value = this.p2FighterId;
+      this.el<HTMLSelectElement>('vs-join-p2-select').value = this.localPreferredFighterId;
       this.el('vs-join-error').textContent = '';
       this.hideArenaForOnlineLobby();
       this.openVersusSetupModal('join');
@@ -8231,6 +8257,7 @@ class Vf1ViewerApp {
     // Setup modal fighter / stage selectors
     this.el<HTMLSelectElement>('vs-p1-select').addEventListener('change', (e) => {
       this.p1FighterId = (e.target as HTMLSelectElement).value;
+      this.setLocalPreferredFighter(this.p1FighterId);
       this.el<HTMLSelectElement>('play-p1-select').value = this.p1FighterId;
       this.el<HTMLSelectElement>('p1-fighter-select').value = this.p1FighterId;
       if (this.netRole === 'host') {
@@ -8238,25 +8265,31 @@ class Vf1ViewerApp {
       }
     });
     this.el<HTMLSelectElement>('vs-join-p2-select').addEventListener('change', (e) => {
-      this.p2FighterId = (e.target as HTMLSelectElement).value;
-      this.el<HTMLSelectElement>('play-p2-select').value = this.p2FighterId;
-      this.el<HTMLSelectElement>('p2-fighter-select').value = this.p2FighterId;
-      this.el<HTMLSelectElement>('vs-p2-select').value = this.p2FighterId;
+      const fid = (e.target as HTMLSelectElement).value;
+      this.setLocalPreferredFighter(fid);
+      this.p2FighterId = fid;
+      this.el<HTMLSelectElement>('play-p2-select').value = fid;
+      this.el<HTMLSelectElement>('p2-fighter-select').value = fid;
+      this.el<HTMLSelectElement>('vs-p2-select').value = fid;
     });
     this.el<HTMLSelectElement>('vs-p2-select').addEventListener('change', (e) => {
-      this.p2FighterId = (e.target as HTMLSelectElement).value;
-      this.el<HTMLSelectElement>('play-p2-select').value = this.p2FighterId;
-      this.el<HTMLSelectElement>('p2-fighter-select').value = this.p2FighterId;
-      this.el<HTMLSelectElement>('vs-join-p2-select').value = this.p2FighterId;
+      const fid = (e.target as HTMLSelectElement).value;
+      this.p2FighterId = fid;
+      if (this.netRole === 'guest' || this.vsSetupMode === 'guest') {
+        this.setLocalPreferredFighter(fid);
+      }
+      this.el<HTMLSelectElement>('play-p2-select').value = fid;
+      this.el<HTMLSelectElement>('p2-fighter-select').value = fid;
+      this.el<HTMLSelectElement>('vs-join-p2-select').value = this.localPreferredFighterId;
       if (this.netRole === 'host') {
         this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(false) });
       } else if (this.netRole === 'guest') {
         this.net.sendCtrl({
-        kind: 'guest_pick',
-        p2Id: this.p2FighterId,
-        ready: this.netGuestReady,
-        p2PlayerName: this.p2PlayerName,
-      });
+          kind: 'guest_pick',
+          p2Id: fid,
+          ready: this.netGuestReady,
+          p2PlayerName: this.p2PlayerName,
+        });
       }
     });
     this.el<HTMLSelectElement>('vs-stage-select').addEventListener('change', (e) => {
@@ -8632,6 +8665,7 @@ class Vf1ViewerApp {
     this.netSpectatorList = [];
     this.netGuestReady = false;
     this.netGuestJoinedSfxPlayed = false;
+    this.p1FighterId = this.localPreferredFighterId;
     this.p1PlayerName = this.localPlayerName;
     this.p2PlayerName = '';
     this.lastHudKey = '';
@@ -8671,6 +8705,7 @@ class Vf1ViewerApp {
     this.netPendingTurnPeerId = '';
     this.netGuestReady = false;
     this.netGuestAcceptedSfxPlayed = false;
+    this.p2FighterId = this.localPreferredFighterId;
     this.p2PlayerName = this.localPlayerName;
     this.lastHudKey = '';
     this.lastSpectatorOverlayKey = '';
@@ -8836,9 +8871,11 @@ class Vf1ViewerApp {
     this.vsSetupOpen = true;
     this.vsSetupMode = mode;
     this.setSidebarOpen(false);
-    this.el<HTMLSelectElement>('vs-p1-select').value = this.p1FighterId;
-    this.el<HTMLSelectElement>('vs-p2-select').value = this.p2FighterId;
-    this.el<HTMLSelectElement>('vs-join-p2-select').value = this.p2FighterId;
+    this.el<HTMLSelectElement>('vs-p1-select').value =
+      mode === 'host' ? this.localPreferredFighterId : this.p1FighterId;
+    this.el<HTMLSelectElement>('vs-p2-select').value =
+      mode === 'guest' ? this.localPreferredFighterId : this.p2FighterId;
+    this.el<HTMLSelectElement>('vs-join-p2-select').value = this.localPreferredFighterId;
     this.el<HTMLSelectElement>('vs-stage-select').value = this.stageRingId;
     this.el('vs-setup-overlay').classList.add('visible');
     this.syncVersusSetupUi(mode);
@@ -8961,13 +8998,13 @@ class Vf1ViewerApp {
     hostReopenBtn.style.display = mode === 'host_create' ? '' : 'none';
 
     if (mode === 'join') {
-      titleEl.textContent = '🎮 対戦参加メニュー (2P)';
-      subEl.textContent = 'ルーム番号・プレイヤー名・2P キャラを選んで「対戦参加 (2P)」を押すと対戦が始まります';
+      titleEl.textContent = '🎮 対戦/観戦参加メニュー (2P)';
+      subEl.textContent = 'ルーム番号・プレイヤー名・使用キャラを選んで「対戦/観戦参加(2P)」を押すと参加できます';
       roomBar.style.display = 'none';
       startBtn.style.display = 'none';
       readyBtn.style.display = 'none';
       leaveBtn.style.display = 'none';
-      hintEl.textContent = '「🎮 対戦参加 (2P)」を押すとコイン投入音が鳴り、確認不要で対戦が始まります。';
+      hintEl.textContent = '「🎮 対戦/観戦参加(2P)」を押すと対戦に参加します（既に対戦中の場合は観戦しながら順番待ちになります）。';
     } else if (mode === 'host_create') {
       titleEl.textContent = '🏠 ルーム作成メニュー (1P HOST)';
       subEl.textContent = 'ルームを終了しました。再度ルームを作成して 2P を待ち受けできます';
@@ -9027,7 +9064,7 @@ class Vf1ViewerApp {
       hintEl.textContent =
         this.netStatus.spectatorCount > 0
           ? `観戦者 ${this.netStatus.spectatorCount} 名が接続中 · 2Pが参加すると自動で対戦が始まります。`
-          : '2Pが「対戦参加 (2P)」を押すと確認不要で自動的に対戦が始まります（観戦はいつでも参加OK）。';
+          : '2Pが「対戦/観戦参加(2P)」を押すと確認不要で自動的に対戦が始まります（観戦はいつでも参加OK）。';
     } else {
       titleEl.textContent = '🎮 対戦参加中 (2P GUEST)';
       subEl.textContent = this.netStatus.connected

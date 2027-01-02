@@ -1344,6 +1344,23 @@ input[type='range'] {
   box-shadow: 0 0 0 1.5px #020617, 0 4px 12px rgba(0, 0, 0, 0.8);
 }
 
+.vf-room-host-badge {
+  margin-top: 2px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(6, 18, 52, 0.32);
+  border: 1px solid rgba(250, 204, 21, 0.58);
+  color: #fef08a;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  text-shadow: 1px 1px 2px rgba(0, 0, 0, 0.95);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
 /* Authentic 1993 VF1 Arcade Bold Condensed Pure-Yellow Timer Digits (28"56) */
 .vf-timer {
   display: inline-flex;
