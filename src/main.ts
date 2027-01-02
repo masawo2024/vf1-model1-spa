@@ -424,6 +424,7 @@ class Vf1ViewerApp {
   private netServerUrl = DEFAULT_NET_SERVER_URL;
   private netNoticeOpen = false;
   private netNoticeAction: (() => void) | null = null;
+  private netNoticeAutoTimer: number | null = null;
   private onlineLobbyHidden = false;
   private vsSetupMode: 'local' | 'host' | 'guest' | 'join' = 'local';
   private spectatorWatchActive = false;
@@ -491,7 +492,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v181 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v182 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -7152,12 +7153,17 @@ class Vf1ViewerApp {
             this.hideArenaForOnlineLobby();
             this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(false) });
             this.showNetNoticeModal(
-              '対戦相手が退出しました',
-              `確認後、ルーム（${roomCode}）の待受メニュー（2P参加待ち）へ戻ります。`,
-              'OK（待受メニューへ）',
+              '対戦相手が切断されました',
+              `まもなくルーム（${roomCode}）の待受メニュー（2P参加待ち）へ自動で戻ります…`,
+              '今すぐ待受メニューへ',
               () => {
-                this.openVersusSetupModal('host');
-              }
+                if (this.netRole === 'host' && this.netStatus.hasGuest) {
+                  this.startOnlineHostMatch();
+                } else {
+                  this.openVersusSetupModal('host');
+                }
+              },
+              2200
             );
           }
         }
@@ -7465,6 +7471,13 @@ class Vf1ViewerApp {
     const srv = this.resolveCurrentNetServerUrl();
     void this.audio.unlock();
     this.stopSpectatorReconnectTimer();
+    if (this.netNoticeAutoTimer !== null) {
+      window.clearTimeout(this.netNoticeAutoTimer);
+      this.netNoticeAutoTimer = null;
+    }
+    this.netNoticeOpen = false;
+    this.netNoticeAction = null;
+    this.el('net-notice-overlay').classList.remove('visible');
     this.spectatorWatchActive = false;
     this.hideSpectatorWaitOverlay();
     this.vsWinsP1 = 0;
@@ -7484,6 +7497,13 @@ class Vf1ViewerApp {
     const srv = this.resolveCurrentNetServerUrl();
     void this.audio.unlock();
     this.stopSpectatorReconnectTimer();
+    if (this.netNoticeAutoTimer !== null) {
+      window.clearTimeout(this.netNoticeAutoTimer);
+      this.netNoticeAutoTimer = null;
+    }
+    this.netNoticeOpen = false;
+    this.netNoticeAction = null;
+    this.el('net-notice-overlay').classList.remove('visible');
     this.spectatorWatchActive = false;
     this.hideSpectatorWaitOverlay();
     this.netLatestFrame = null;
@@ -7610,6 +7630,13 @@ class Vf1ViewerApp {
   }
 
   private stopSpectatorWatchAndLeave(): void {
+    if (this.netNoticeAutoTimer !== null) {
+      window.clearTimeout(this.netNoticeAutoTimer);
+      this.netNoticeAutoTimer = null;
+    }
+    this.netNoticeOpen = false;
+    this.netNoticeAction = null;
+    this.el('net-notice-overlay').classList.remove('visible');
     this.spectatorWatchActive = false;
     this.stopSpectatorReconnectTimer();
     this.hideSpectatorWaitOverlay();
@@ -7631,17 +7658,34 @@ class Vf1ViewerApp {
     title: string,
     body: string,
     okLabel: string,
-    onConfirm: () => void
+    onConfirm: () => void,
+    autoConfirmMs = 0
   ): void {
+    if (this.netNoticeAutoTimer !== null) {
+      window.clearTimeout(this.netNoticeAutoTimer);
+      this.netNoticeAutoTimer = null;
+    }
     this.netNoticeOpen = true;
     this.netNoticeAction = onConfirm;
     this.el('net-notice-title').textContent = title;
     this.el('net-notice-body').textContent = body;
     this.el('btn-net-notice-ok').textContent = okLabel;
     this.el('net-notice-overlay').classList.add('visible');
+    if (autoConfirmMs > 0) {
+      this.netNoticeAutoTimer = window.setTimeout(() => {
+        this.netNoticeAutoTimer = null;
+        if (this.netNoticeOpen) {
+          this.confirmNetNoticeModal();
+        }
+      }, autoConfirmMs);
+    }
   }
 
   private confirmNetNoticeModal(): void {
+    if (this.netNoticeAutoTimer !== null) {
+      window.clearTimeout(this.netNoticeAutoTimer);
+      this.netNoticeAutoTimer = null;
+    }
     if (!this.netNoticeOpen) return;
     this.netNoticeOpen = false;
     this.el('net-notice-overlay').classList.remove('visible');
@@ -7899,6 +7943,13 @@ class Vf1ViewerApp {
       this.netStatus.roomCode ||
       normalizeRoomCodeInput(this.el<HTMLInputElement>('net-room-code').value) ||
       DEFAULT_NET_ROOM_CODE;
+    if (this.netNoticeAutoTimer !== null) {
+      window.clearTimeout(this.netNoticeAutoTimer);
+      this.netNoticeAutoTimer = null;
+    }
+    this.netNoticeOpen = false;
+    this.netNoticeAction = null;
+    this.el('net-notice-overlay').classList.remove('visible');
     this.spectatorWatchActive = false;
     this.stopSpectatorReconnectTimer();
     this.hideSpectatorWaitOverlay();
