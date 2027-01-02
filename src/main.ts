@@ -415,6 +415,8 @@ class Vf1ViewerApp {
   private netGuestInputSeq = 0;
   private netLastP1FacingRight = true;
   private netLatestFrame: NetFramePacket | null = null;
+  private netLastRemoteHud: MatchHudSnapshot | null = null;
+  private lastNetStatusUiKey = '';
   private netLoadedMatchKey = '';
   private netGuestReady = false;
   private netServerUrl = DEFAULT_NET_SERVER_URL;
@@ -482,7 +484,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v176 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v177 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -3044,11 +3046,15 @@ class Vf1ViewerApp {
           this.vsWinsP2 = pkt.w2;
           applyNetFighter(this.combat.p1, pkt.p1);
           applyNetFighter(this.combat.p2, pkt.p2);
-          this.renderArcadeHud(pkt.hud);
+          if (pkt.hud) {
+            this.netLastRemoteHud = pkt.hud;
+          }
+          const activeHud = this.netLastRemoteHud ?? this.combat.getHudSnapshot();
+          this.renderArcadeHud(activeHud);
           const remoteFrame: CombatRenderFrame = {
             p1: this.combat.p1,
             p2: this.combat.p2,
-            phase: pkt.hud.phase,
+            phase: activeHud.phase,
             cameraShake: pkt.sh,
             replayProgress: pkt.rp,
             replayWinnerSlot: pkt.rw,
@@ -6990,7 +6996,9 @@ class Vf1ViewerApp {
         this.netRole = st.role;
         this.updateNetStatusUi();
         this.updateVersusModeBadge();
-        this.syncVersusSetupUi();
+        if (this.vsSetupOpen) {
+          this.syncVersusSetupUi();
+        }
       },
       onRemoteInput: (mask) => {
         // Preserve 1-frame rising edges across jitter by OR-accumulating edge bits until next 60Hz combat tick!
@@ -7047,6 +7055,7 @@ class Vf1ViewerApp {
         this.el('hud-match-end-actions').classList.remove('visible');
         this.matchEndWasVisible = false;
         this.netLatestFrame = null;
+        this.netLastRemoteHud = null;
         this.netLoadedMatchKey = '';
         if (prevRole === 'guest') {
           this.showNetNoticeModal(
@@ -7586,6 +7595,7 @@ class Vf1ViewerApp {
     this.net.disconnect(silent);
     this.netRole = 'offline';
     this.netLatestFrame = null;
+    this.netLastRemoteHud = null;
     this.netLoadedMatchKey = '';
     this.netGuestInputMask = 0;
     this.netGuestEdgeAccum = 0;
@@ -7597,6 +7607,9 @@ class Vf1ViewerApp {
   }
 
   private updateNetStatusUi(): void {
+    const key = `${this.netRole}|${this.netStatus.roomCode}|${this.netStatus.connected ? 1 : 0}|${this.netStatus.transport}|${this.netStatus.pingMs ?? ''}|${this.netStatus.hasGuest ? 1 : 0}|${this.netStatus.spectatorCount}|${this.netStatus.errorText}`;
+    if (key === this.lastNetStatusUiKey) return;
+    this.lastNetStatusUiKey = key;
     const box = document.getElementById('net-status-box');
     const errEl = document.getElementById('net-error-msg');
     if (errEl) errEl.textContent = this.netStatus.errorText || '';
