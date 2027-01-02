@@ -419,6 +419,8 @@ class Vf1ViewerApp {
   private lastNetStatusUiKey = '';
   private netLoadedMatchKey = '';
   private netGuestReady = false;
+  private netGuestJoinedSfxPlayed = false;
+  private netGuestAcceptedSfxPlayed = false;
   private netServerUrl = DEFAULT_NET_SERVER_URL;
   private netNoticeOpen = false;
   private netNoticeAction: (() => void) | null = null;
@@ -489,7 +491,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v179 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v180 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -7047,6 +7049,13 @@ class Vf1ViewerApp {
       onStatus: (st) => {
         this.netStatus = st;
         this.netRole = st.role;
+        // Play authentic 1993 VF1 ROM Coin Insert chime on Guest the instant 2P join is accepted (`welcome` -> peerId='guest')!
+        if (st.role === 'guest' && st.connected && st.peerId === 'guest' && !this.netGuestAcceptedSfxPlayed) {
+          this.netGuestAcceptedSfxPlayed = true;
+          void this.audio.unlock().then(() => {
+            this.playCombatSfx({ kind: 'coin' });
+          });
+        }
         // If Spectator auto-reconnect detected room recovery (`welcome` -> connected as spectator), update wait card!
         if (this.spectatorWatchActive) {
           if (st.role === 'spectator' && st.connected) {
@@ -7100,6 +7109,13 @@ class Vf1ViewerApp {
         if (this.netRole !== 'host') return;
         if (role === 'guest') {
           this.netGuestReady = false;
+          // Play authentic 1993 VF1 ROM Coin Insert chime on Host (once per 2P join!)
+          if (!this.netGuestJoinedSfxPlayed) {
+            this.netGuestJoinedSfxPlayed = true;
+            void this.audio.unlock().then(() => {
+              this.playCombatSfx({ kind: 'coin' });
+            });
+          }
         }
         // Immediately sync current match config (fighters, stage, ring size, win stars, live match state)
         const inMatch = !this.vsSetupOpen && !this.onlineLobbyHidden && this.isPlayMode && !this.attractDemo.active;
@@ -7111,6 +7127,7 @@ class Vf1ViewerApp {
           this.netGuestInputMask = 0;
           this.netGuestEdgeAccum = 0;
           this.netGuestReady = false;
+          this.netGuestJoinedSfxPlayed = false;
           const roomCode = this.netStatus.roomCode || DEFAULT_NET_ROOM_CODE;
           if (this.netRole === 'host') {
             this.hideArenaForOnlineLobby();
@@ -7427,6 +7444,7 @@ class Vf1ViewerApp {
 
   private connectAsOnlineHost(roomCode: string): void {
     const srv = this.resolveCurrentNetServerUrl();
+    void this.audio.unlock();
     this.stopSpectatorReconnectTimer();
     this.spectatorWatchActive = false;
     this.hideSpectatorWaitOverlay();
@@ -7434,6 +7452,7 @@ class Vf1ViewerApp {
     this.vsWinsP2 = 0;
     this.vsMatchCounted = false;
     this.netGuestReady = false;
+    this.netGuestJoinedSfxPlayed = false;
     this.netGuestInputMask = 0;
     this.netGuestEdgeAccum = 0;
     this.el('net-error-msg').textContent = '';
@@ -7444,6 +7463,7 @@ class Vf1ViewerApp {
 
   private connectAsOnlineGuest(roomCode: string): void {
     const srv = this.resolveCurrentNetServerUrl();
+    void this.audio.unlock();
     this.stopSpectatorReconnectTimer();
     this.spectatorWatchActive = false;
     this.hideSpectatorWaitOverlay();
@@ -7451,6 +7471,7 @@ class Vf1ViewerApp {
     this.netLastRemoteHud = null;
     this.netLoadedMatchKey = '';
     this.netGuestReady = false;
+    this.netGuestAcceptedSfxPlayed = false;
     this.el('net-error-msg').textContent = '';
     this.hideArenaForOnlineLobby();
     void this.net.connect({ serverUrl: srv, roomCode, role: 'guest' });
