@@ -425,6 +425,8 @@ class Vf1ViewerApp {
   private netGuestReady = false;
   private netGuestJoinedSfxPlayed = false;
   private netGuestAcceptedSfxPlayed = false;
+  private netPendingAutoStart = false;
+  private netAutoStartTimer: number | null = null;
   private netServerUrl = DEFAULT_NET_SERVER_URL;
   private netNoticeOpen = false;
   private netNoticeAction: (() => void) | null = null;
@@ -496,7 +498,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v186 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v187 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -7219,19 +7221,24 @@ class Vf1ViewerApp {
             });
           }
           if (shouldAutoStart) {
+            this.netPendingAutoStart = true;
             this.syncVersusSetupUi();
-            // Short 350ms beat so the authentic arcade Coin Insert chime rings & guest's fighter pick arrives,
-            // then automatically start the match without requiring Host confirmation!
-            window.setTimeout(() => {
+            // Wait briefly for Guest's `guest_pick` (player name + fighter) so both reflect on Host before match starts;
+            // safety fallback starts automatically within 900ms even if guest_pick is delayed!
+            this.clearNetAutoStartTimer();
+            this.netAutoStartTimer = window.setTimeout(() => {
+              this.netAutoStartTimer = null;
               if (
+                this.netPendingAutoStart &&
                 this.netRole === 'host' &&
                 this.netStatus.hasGuest &&
                 (this.vsSetupOpen || this.onlineLobbyHidden) &&
                 !this.netNoticeOpen
               ) {
+                this.netPendingAutoStart = false;
                 this.startOnlineHostMatch();
               }
-            }, 350);
+            }, 900);
             return;
           }
         }
@@ -7246,6 +7253,8 @@ class Vf1ViewerApp {
           this.netGuestEdgeAccum = 0;
           this.netGuestReady = false;
           this.netGuestJoinedSfxPlayed = false;
+          this.netPendingAutoStart = false;
+          this.clearNetAutoStartTimer();
           this.p2PlayerName = '';
           this.lastHudKey = '';
           const roomCode = this.netStatus.roomCode || DEFAULT_NET_ROOM_CODE;
@@ -7372,9 +7381,17 @@ class Vf1ViewerApp {
     this.el('btn-net-copy-invite').addEventListener('click', () => this.copyInviteToClipboard());
     this.el('btn-vs-lobby-copy').addEventListener('click', () => this.copyInviteToClipboard());
     this.el('btn-net-lobby-open').addEventListener('click', () => {
-      if (this.netRole === 'host' || this.netRole === 'guest') {
+      if (this.netRole === 'host') {
+        this.netPendingAutoStart = false;
+        this.clearNetAutoStartTimer();
         this.hideArenaForOnlineLobby();
-        this.openVersusSetupModal(this.netRole);
+        this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(false) });
+        this.openVersusSetupModal('host');
+      } else if (this.netRole === 'guest') {
+        this.netGuestReady = false;
+        this.hideArenaForOnlineLobby();
+        this.net.sendCtrl({ kind: 'lobby_req' });
+        this.openVersusSetupModal('guest');
       }
     });
     this.el('btn-net-leave').addEventListener('click', () => this.leaveOnlineRoom(false, true));
@@ -7484,6 +7501,15 @@ class Vf1ViewerApp {
       }
       return;
     }
+    if (msg.kind === 'lobby_req' && this.netRole === 'host') {
+      this.netPendingAutoStart = false;
+      this.clearNetAutoStartTimer();
+      this.netGuestReady = false;
+      this.hideArenaForOnlineLobby();
+      this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(false) });
+      this.openVersusSetupModal('host');
+      return;
+    }
     if (msg.kind === 'guest_pick' && this.netRole === 'host') {
       this.p2FighterId = msg.p2Id;
       this.netGuestReady = msg.ready;
@@ -7494,8 +7520,29 @@ class Vf1ViewerApp {
       this.el<HTMLSelectElement>('play-p2-select').value = this.p2FighterId;
       this.el<HTMLSelectElement>('p2-fighter-select').value = this.p2FighterId;
       this.el<HTMLSelectElement>('vs-p2-select').value = this.p2FighterId;
-      this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(!this.vsSetupOpen) });
+      this.el<HTMLInputElement>('vs-p2-player-input').value = this.p2PlayerName;
+      this.net.sendCtrl({
+        kind: 'match_config',
+        config: this.buildHostMatchConfig(!this.vsSetupOpen && !this.onlineLobbyHidden),
+      });
       this.syncVersusSetupUi();
+      // If waiting to auto-start right after initial 2P join, start smoothly ~350ms after 2P's pick lands!
+      if (this.netPendingAutoStart && (this.vsSetupOpen || this.onlineLobbyHidden) && !this.netNoticeOpen) {
+        this.clearNetAutoStartTimer();
+        this.netAutoStartTimer = window.setTimeout(() => {
+          this.netAutoStartTimer = null;
+          if (
+            this.netPendingAutoStart &&
+            this.netRole === 'host' &&
+            this.netStatus.hasGuest &&
+            (this.vsSetupOpen || this.onlineLobbyHidden) &&
+            !this.netNoticeOpen
+          ) {
+            this.netPendingAutoStart = false;
+            this.startOnlineHostMatch();
+          }
+        }, 350);
+      }
       return;
     }
     if (msg.kind === 'rematch_req' && this.netRole === 'host') {
@@ -7877,6 +7924,9 @@ class Vf1ViewerApp {
     if (document.activeElement !== p1NameEl) p1NameEl.value = this.p1PlayerName;
     if (document.activeElement !== p2NameEl) p2NameEl.value = this.p2PlayerName;
     if (document.activeElement !== joinNameEl) joinNameEl.value = this.localPlayerName;
+    if (document.activeElement !== p1Sel) p1Sel.value = this.p1FighterId;
+    if (document.activeElement !== p2Sel) p2Sel.value = this.p2FighterId;
+    if (document.activeElement !== stageSel) stageSel.value = this.stageRingId;
 
     this.el('vs-setup-score-text').textContent = `${this.vsWinsP1} - ${this.vsWinsP2}`;
     joinForm.style.display = mode === 'join' || mode === 'host_create' ? 'block' : 'none';
@@ -7935,12 +7985,13 @@ class Vf1ViewerApp {
         : '2P 待機中…';
       peerBadge.classList.toggle('ok', this.netStatus.hasGuest);
       p1Sel.disabled = false;
-      p2Sel.disabled = false;
+      p2Sel.disabled = true;
       p1NameEl.disabled = false;
       p2NameEl.disabled = true;
+      p2NameEl.placeholder = this.netStatus.hasGuest ? '(2P 名前未入力)' : '2P 待機中…';
       stageSel.disabled = false;
       p1Note.textContent = '(あなた · HOST)';
-      p2Note.textContent = this.netStatus.hasGuest ? '(参加済み)' : '(待機中)';
+      p2Note.textContent = this.netStatus.hasGuest ? '(2P選択 · 自動同期)' : '(2P待機中)';
       startBtn.style.display = '';
       startBtn.disabled = !this.netStatus.hasGuest;
       startBtn.textContent = this.netStatus.hasGuest
@@ -8064,8 +8115,17 @@ class Vf1ViewerApp {
     this.updateArcadeDebugButtonLabel();
   }
 
+  private clearNetAutoStartTimer(): void {
+    if (this.netAutoStartTimer !== null) {
+      window.clearTimeout(this.netAutoStartTimer);
+      this.netAutoStartTimer = null;
+    }
+  }
+
   private startOnlineHostMatch(): void {
     if (!this.romSet || !this.catalog || this.netRole !== 'host') return;
+    this.netPendingAutoStart = false;
+    this.clearNetAutoStartTimer();
     this.showArenaForOnlineMatch();
     this.closeVersusSetupModal();
     this.setSidebarOpen(false);
@@ -8134,6 +8194,8 @@ class Vf1ViewerApp {
     this.netGuestInputMask = 0;
     this.netGuestEdgeAccum = 0;
     this.netGuestReady = false;
+    this.netPendingAutoStart = false;
+    this.clearNetAutoStartTimer();
     this.lastVsScoreKey = '';
     this.updateNetStatusUi();
     this.updateVersusModeBadge();

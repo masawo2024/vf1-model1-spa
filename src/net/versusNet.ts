@@ -265,6 +265,7 @@ export type NetCtrlMessage =
   | { kind: 'match_config'; config: NetMatchConfig }
   | { kind: 'sfx'; events: CombatSfxEvent[] }
   | { kind: 'guest_pick'; p2Id: string; ready: boolean; p2PlayerName?: string }
+  | { kind: 'lobby_req' }
   | { kind: 'rematch_req' }
   | { kind: 'pause_state'; paused: boolean };
 
