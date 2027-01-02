@@ -489,7 +489,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v178 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v179 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1734,7 +1734,7 @@ class Vf1ViewerApp {
       this.matchEndWasVisible = false;
       if (this.isPaused) this.togglePauseState();
       if (this.netRole !== 'offline') {
-        this.leaveOnlineRoom(false);
+        this.leaveOnlineRoom(false, false);
       }
       this.localVersusActive = false;
       this.arcadeModeActive = false;
@@ -7170,7 +7170,7 @@ class Vf1ViewerApp {
         return;
       }
       if (this.netRole !== 'offline') {
-        this.leaveOnlineRoom(false);
+        this.leaveOnlineRoom(true, false);
       }
       this.openVersusSetupModal('local');
     });
@@ -7230,11 +7230,11 @@ class Vf1ViewerApp {
         this.openVersusSetupModal(this.netRole);
       }
     });
-    this.el('btn-net-leave').addEventListener('click', () => this.leaveOnlineRoom(false));
-    this.el('btn-vs-setup-leave').addEventListener('click', () => this.leaveOnlineRoom(false));
+    this.el('btn-net-leave').addEventListener('click', () => this.leaveOnlineRoom(false, true));
+    this.el('btn-vs-setup-leave').addEventListener('click', () => this.leaveOnlineRoom(false, true));
     this.el('btn-vs-setup-close').addEventListener('click', () => {
       if (this.netRole === 'host' || this.netRole === 'guest') {
-        this.leaveOnlineRoom(false);
+        this.leaveOnlineRoom(false, true);
       } else {
         this.closeVersusSetupModal();
         if (this.onlineLobbyHidden) {
@@ -7573,7 +7573,7 @@ class Vf1ViewerApp {
     this.spectatorWatchActive = false;
     this.stopSpectatorReconnectTimer();
     this.hideSpectatorWaitOverlay();
-    this.leaveOnlineRoom(false);
+    this.leaveOnlineRoom(false, true);
   }
 
   private openVersusSetupModal(mode: 'local' | 'host' | 'guest' | 'join'): void {
@@ -7852,7 +7852,11 @@ class Vf1ViewerApp {
     this.updateArcadeDebugButtonLabel();
   }
 
-  private leaveOnlineRoom(silent: boolean): void {
+  private leaveOnlineRoom(silent: boolean, returnToJoinMenu = true): void {
+    const prevRoom =
+      this.netStatus.roomCode ||
+      normalizeRoomCodeInput(this.el<HTMLInputElement>('net-room-code').value) ||
+      DEFAULT_NET_ROOM_CODE;
     this.spectatorWatchActive = false;
     this.stopSpectatorReconnectTimer();
     this.hideSpectatorWaitOverlay();
@@ -7864,10 +7868,18 @@ class Vf1ViewerApp {
     this.netGuestInputMask = 0;
     this.netGuestEdgeAccum = 0;
     this.netGuestReady = false;
-    this.closeVersusSetupModal();
     this.lastVsScoreKey = '';
     this.updateNetStatusUi();
     this.updateVersusModeBadge();
+    if (returnToJoinMenu) {
+      // Stop local/CPU simulation & hide play screen completely, then return cleanly to Join/Host menu!
+      this.hideArenaForOnlineLobby();
+      this.el<HTMLInputElement>('vs-join-room-input').value = prevRoom;
+      this.el('vs-join-error').textContent = '';
+      this.openVersusSetupModal('join');
+      return;
+    }
+    this.closeVersusSetupModal();
     if (this.onlineLobbyHidden) {
       this.showArenaForOnlineMatch();
       if (this.romSet && !silent) {
