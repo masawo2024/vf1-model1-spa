@@ -1179,8 +1179,9 @@ export class Model1Viewer {
             customCamera = null,
           } = this.latestPlayFrame;
           this.renderFrameParity = (this.renderFrameParity + 1) % 6;
-          const hairDt =
-            this.options.qualityPreset === 'ultra'
+          const hairDt = this.spectatorRenderHalfRate
+            ? 0
+            : this.options.qualityPreset === 'ultra'
               ? this.renderFrameParity % 3 === 0
                 ? dtSec * 3
                 : 0
@@ -1219,9 +1220,14 @@ export class Model1Viewer {
             }
           }
           const usePlanar =
-            !this.charSelectMode && this.options.showShadow && !this.isLowGpuPreset();
+            !this.spectatorRenderHalfRate &&
+            !this.charSelectMode &&
+            this.options.showShadow &&
+            !this.isLowGpuPreset();
           const showDisc =
-            !this.charSelectMode && this.options.showShadow && this.isLowGpuPreset();
+            !this.charSelectMode &&
+            this.options.showShadow &&
+            (this.spectatorRenderHalfRate || this.isLowGpuPreset());
           if (this.charSelectMode && this.charSelectSkyTex) {
             // Exact V60 0xFCE5F8 (add.h #2, 70A006): smooth horizontal cloud scroll behind 1P 3D head
             this.charSelectSkyTex.offset.x = (this.charSelectSkyTex.offset.x + dtSec * (60 / 512)) % 1;

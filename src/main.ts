@@ -420,6 +420,9 @@ class Vf1ViewerApp {
   private netGuestInputSeq = 0;
   private netLastP1FacingRight = true;
   private netLatestFrame: NetFramePacket | null = null;
+  private netFrameQueue: NetFramePacket[] = [];
+  private netLastReceivedSeq = 0;
+  private netMissedFrameStreak = 0;
   private netLastRemoteHud: MatchHudSnapshot | null = null;
   private lastNetStatusUiKey = '';
   private netLoadedMatchKey = '';
@@ -432,6 +435,8 @@ class Vf1ViewerApp {
   private netNoticeOpen = false;
   private netNoticeAction: (() => void) | null = null;
   private netNoticeAutoTimer: number | null = null;
+  private netLeaveConfirmOpen = false;
+  private netLeaveConfirmAction: (() => void) | null = null;
   private onlineLobbyHidden = false;
   private vsSetupMode: 'local' | 'host' | 'guest' | 'join' | 'host_create' = 'local';
   private spectatorWatchActive = false;
@@ -530,7 +535,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v190 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v191 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1471,6 +1476,18 @@ class Vf1ViewerApp {
             </div>
           </div>
 
+          <!-- Online Leave Room Confirmation Modal -->
+          <div id="net-leave-confirm-overlay" class="net-notice-overlay" style="z-index:66;">
+            <div class="net-notice-card">
+              <h3 id="net-leave-confirm-title">ルームから退出しますか？</h3>
+              <p id="net-leave-confirm-body">現在のルームから退出します。よろしいですか？</p>
+              <div class="vs-setup-actions" style="margin-top:4px;">
+                <button type="button" id="btn-net-leave-cancel" class="btn secondary" style="flex:1;">キャンセル</button>
+                <button type="button" id="btn-net-leave-confirm" class="btn amber" style="flex:1;">退出する</button>
+              </div>
+            </div>
+          </div>
+
           <!-- Queued Challenger Turn-Ready & Character-Change Rematch Modal -->
           <div id="vs-turn-overlay" class="vs-turn-overlay">
             <div class="net-notice-card vs-turn-card">
@@ -1854,17 +1871,24 @@ class Vf1ViewerApp {
       const now = performance.now();
       if (now - lastMatchEndActionAt < 300) return;
       lastMatchEndActionAt = now;
-      this.el('hud-match-end-actions').classList.remove('visible');
-      this.matchEndWasVisible = false;
-      if (this.isPaused) this.togglePauseState();
+      const doExit = () => {
+        this.el('hud-match-end-actions').classList.remove('visible');
+        this.matchEndWasVisible = false;
+        if (this.isPaused) this.togglePauseState();
+        if (this.netRole !== 'offline') {
+          this.leaveOnlineRoom(false, false);
+        }
+        this.localVersusActive = false;
+        this.arcadeModeActive = false;
+        this.spectateMode = false;
+        this.el<HTMLInputElement>('chk-spectate-mode').checked = false;
+        this.startAttractDemo(false);
+      };
       if (this.netRole !== 'offline') {
-        this.leaveOnlineRoom(false, false);
+        this.requestLeaveOnlineConfirm(doExit);
+        return;
       }
-      this.localVersusActive = false;
-      this.arcadeModeActive = false;
-      this.spectateMode = false;
-      this.el<HTMLInputElement>('chk-spectate-mode').checked = false;
-      this.startAttractDemo(false);
+      doExit();
     };
     this.triggerHudRematchFn = triggerHudRematch;
     this.triggerHudRematchCharFn = triggerHudRematchChar;
@@ -3179,22 +3203,47 @@ class Vf1ViewerApp {
       // === ONLINE REMOTE CLIENT (ACTIVE PLAYER 1P/2P OR SPECTATOR/QUEUED WATCHER) ===
       if (this.netRole === 'guest' || this.netRole === 'spectator') {
         const mySlot = this.getMyActivePlayerSlot();
-        if (mySlot !== 0 && !this.vsSetupOpen && !this.turnModalOpen) {
+        if (mySlot !== 0 && !this.vsSetupOpen && !this.turnModalOpen && !this.netLeaveConfirmOpen) {
           const facingRight = mySlot === 1 ? this.netLastP1FacingRight : !this.netLastP1FacingRight;
           const localIn = this.input.sampleP1(facingRight);
           const mask = packFighterInputMask(localIn);
           this.net.sendPlayerInput(mask, ++this.netGuestInputSeq);
           this.renderInputMonitorHud(localIn, facingRight);
         }
-        const pkt = this.netLatestFrame;
+        // Adaptive 1-frame jitter buffer: drains 1 monotonic packet per 60Hz tick (eliminates freeze-then-skip-2 beat!)
+        let pkt: NetFramePacket | null = null;
+        if (this.netFrameQueue.length > 0) {
+          // If burst > 2 frames, trim oldest so latency never drifts above 1-2 frames!
+          while (this.netFrameQueue.length > 2) {
+            this.netFrameQueue.shift();
+          }
+          pkt = this.netFrameQueue.shift()!;
+          this.netLatestFrame = pkt;
+          this.netMissedFrameStreak = 0;
+        } else if (this.netLatestFrame) {
+          pkt = this.netLatestFrame;
+          this.netMissedFrameStreak++;
+        }
         if (pkt) {
           this.netLastP1FacingRight = pkt.f1r === 1;
           this.vsWinsP1 = pkt.w1;
           this.vsWinsP2 = pkt.w2;
           if (pkt.s1 !== undefined) this.vsStreakP1 = pkt.s1;
           if (pkt.s2 !== undefined) this.vsStreakP2 = pkt.s2;
-          applyNetFighter(this.combat.p1, pkt.p1);
-          applyNetFighter(this.combat.p2, pkt.p2);
+          if (this.netMissedFrameStreak === 0) {
+            applyNetFighter(this.combat.p1, pkt.p1);
+            applyNetFighter(this.combat.p2, pkt.p2);
+          } else if (this.netMissedFrameStreak === 1 && this.netLastRemoteHud?.phase === 'fighting') {
+            // 1-tick micro-extrapolation bridges a 2-5ms Wi-Fi arrival jitter without freezing motion!
+            const stepdt = 1 / 60;
+            for (const f of [this.combat.p1, this.combat.p2]) {
+              f.x += f.vx * stepdt;
+              f.y = Math.max(-0.5, f.y + f.vy * stepdt);
+              f.z += f.vz * stepdt;
+              f.stateFrame++;
+              if (f.moveId) f.moveFrame++;
+            }
+          }
           if (pkt.hud) {
             this.netLastRemoteHud = pkt.hud;
           } else if (this.netLastRemoteHud) {
@@ -3318,22 +3367,10 @@ class Vf1ViewerApp {
       // Authentic 1993 VF1 has NO 3D starburst hit sparks — drain queue without rendering sparks
       this.combat.consumeSparks();
       const sfxBatch = this.combat.consumeSfx();
-      for (const sfx of sfxBatch) {
-        this.playCombatSfx(sfx);
-      }
-      if (isOnlineHost && sfxBatch.length > 0) {
-        this.net.sendCtrl({ kind: 'sfx', events: sfxBatch });
-      }
-
       const hudSnap = this.combat.getHudSnapshot();
-      this.renderArcadeHud(hudSnap);
-      if (!isOnlineHost || this.activeP1PeerId === 'host') {
-        this.renderInputMonitorHud(p1In, p1FacingRight);
-      } else if (this.activeP2PeerId === 'host' && p2In) {
-        this.renderInputMonitorHud(p2In, !p1FacingRight);
-      }
-
       const renderFrame = this.combat.getRenderFrame();
+
+      // TX-FIRST on Host: flush 60Hz frame & SFX packets IMMEDIATELY before local DOM/audio work to minimize jitter!
       if (isOnlineHost) {
         this.net.broadcastFrame(
           renderFrame,
@@ -3344,6 +3381,20 @@ class Vf1ViewerApp {
           this.vsStreakP1,
           this.vsStreakP2
         );
+        if (sfxBatch.length > 0) {
+          this.net.sendCtrl({ kind: 'sfx', events: sfxBatch });
+        }
+      }
+
+      for (const sfx of sfxBatch) {
+        this.playCombatSfx(sfx);
+      }
+
+      this.renderArcadeHud(hudSnap);
+      if (!isOnlineHost || this.activeP1PeerId === 'host') {
+        this.renderInputMonitorHud(p1In, p1FacingRight);
+      } else if (this.activeP2PeerId === 'host' && p2In) {
+        this.renderInputMonitorHud(p2In, !p1FacingRight);
       }
       return renderFrame;
     });
@@ -7706,7 +7757,15 @@ class Vf1ViewerApp {
     });
 
     this.el('btn-net-notice-ok').addEventListener('click', () => this.confirmNetNoticeModal());
-    this.el('btn-spec-wait-leave').addEventListener('click', () => this.stopSpectatorWatchAndLeave());
+    this.el('btn-net-leave-cancel').addEventListener('click', () => this.closeLeaveOnlineConfirm());
+    this.el('btn-net-leave-confirm').addEventListener('click', () => {
+      const cb = this.netLeaveConfirmAction;
+      this.closeLeaveOnlineConfirm();
+      cb?.();
+    });
+    this.el('btn-spec-wait-leave').addEventListener('click', () => {
+      this.requestLeaveOnlineConfirm(() => this.stopSpectatorWatchAndLeave());
+    });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
         void this.syncWakeLock();
@@ -7752,10 +7811,14 @@ class Vf1ViewerApp {
     });
     this.el('btn-vs-turn-cancel').addEventListener('click', () => {
       const wasTurn = this.turnModalMode === 'turn';
-      this.closeTurnOrRematchModal();
       if (wasTurn && this.netRole !== 'offline' && this.netRole !== 'host') {
-        this.leaveOnlineRoom(false, true);
+        this.requestLeaveOnlineConfirm(() => {
+          this.closeTurnOrRematchModal();
+          this.leaveOnlineRoom(false, true);
+        });
+        return;
       }
+      this.closeTurnOrRematchModal();
     });
     this.el('btn-vs-join-connect').addEventListener('click', () => {
       const code =
@@ -7873,7 +7936,18 @@ class Vf1ViewerApp {
         slot.edgeAccum |= mask & NET_INPUT_EDGE_MASK;
       },
       onRemoteFrame: (pkt) => {
-        this.netLatestFrame = pkt;
+        // Strict monotonic sequence filter: never overwrite newer state with an older out-of-order UDP packet!
+        if (this.netLastReceivedSeq > 0 && pkt.seq <= this.netLastReceivedSeq && this.netLastReceivedSeq - pkt.seq < 120) {
+          return;
+        }
+        this.netLastReceivedSeq = pkt.seq;
+        this.netFrameQueue.push(pkt);
+        if (this.netFrameQueue.length > 4) {
+          this.netFrameQueue.splice(0, this.netFrameQueue.length - 2);
+        }
+        if (!this.netLatestFrame) {
+          this.netLatestFrame = pkt;
+        }
         // If Spectator/Queued/Guest is waiting for match start and a live frame arrives, reveal arena immediately!
         if (
           this.onlineLobbyHidden &&
@@ -8136,11 +8210,15 @@ class Vf1ViewerApp {
         this.openVersusSetupModal('guest');
       }
     });
-    this.el('btn-net-leave').addEventListener('click', () => this.leaveOnlineRoom(false, true));
-    this.el('btn-vs-setup-leave').addEventListener('click', () => this.leaveOnlineRoom(false, true));
+    this.el('btn-net-leave').addEventListener('click', () => {
+      this.requestLeaveOnlineConfirm(() => this.leaveOnlineRoom(false, true));
+    });
+    this.el('btn-vs-setup-leave').addEventListener('click', () => {
+      this.requestLeaveOnlineConfirm(() => this.leaveOnlineRoom(false, true));
+    });
     this.el('btn-vs-setup-close').addEventListener('click', () => {
       if (this.netRole === 'host' || this.netRole === 'guest') {
-        this.leaveOnlineRoom(false, true);
+        this.requestLeaveOnlineConfirm(() => this.leaveOnlineRoom(false, true));
       } else {
         this.closeVersusSetupModal();
         if (this.onlineLobbyHidden) {
@@ -8582,6 +8660,9 @@ class Vf1ViewerApp {
     this.netWantsQueue = true;
     this.netHelloSentPeerId = '';
     this.netLatestFrame = null;
+    this.netFrameQueue = [];
+    this.netLastReceivedSeq = 0;
+    this.netMissedFrameStreak = 0;
     this.netLastRemoteHud = null;
     this.netLoadedMatchKey = '';
     this.netLastMatchRevision = -1;
@@ -8609,6 +8690,9 @@ class Vf1ViewerApp {
     this.spectatorWatchActive = true;
     this.spectatorWatchRoom = roomCode;
     this.netLatestFrame = null;
+    this.netFrameQueue = [];
+    this.netLastReceivedSeq = 0;
+    this.netMissedFrameStreak = 0;
     this.netLastRemoteHud = null;
     this.netLoadedMatchKey = '';
     this.netLastMatchRevision = -1;
@@ -8785,6 +8869,31 @@ class Vf1ViewerApp {
         }
       }, autoConfirmMs);
     }
+  }
+
+  private requestLeaveOnlineConfirm(onConfirm: () => void): void {
+    this.netLeaveConfirmOpen = true;
+    this.netLeaveConfirmAction = onConfirm;
+    const titleEl = this.el('net-leave-confirm-title');
+    const bodyEl = this.el('net-leave-confirm-body');
+    if (this.netRole === 'host') {
+      titleEl.textContent = 'ルームを終了して退出しますか？';
+      bodyEl.textContent =
+        'ルーム開設者が退出するとルームが閉じられ、対戦中・観戦中の全員が切断されます。本当に退出しますか？';
+    } else if (this.netRole === 'spectator' && !this.netWantsQueue) {
+      titleEl.textContent = '観戦を終了しますか？';
+      bodyEl.textContent = '観戦を終了してルームから退出します。よろしいですか？';
+    } else {
+      titleEl.textContent = 'ルームから退出しますか？';
+      bodyEl.textContent = '現在のルームから退出します。本当に退出しますか？';
+    }
+    this.el('net-leave-confirm-overlay').classList.add('visible');
+  }
+
+  private closeLeaveOnlineConfirm(): void {
+    this.netLeaveConfirmOpen = false;
+    this.netLeaveConfirmAction = null;
+    this.el('net-leave-confirm-overlay').classList.remove('visible');
   }
 
   private confirmNetNoticeModal(): void {
@@ -9130,12 +9239,16 @@ class Vf1ViewerApp {
     this.netSpectatorList = [];
     this.netPendingTurnPeerId = '';
     this.netLatestFrame = null;
+    this.netFrameQueue = [];
+    this.netLastReceivedSeq = 0;
+    this.netMissedFrameStreak = 0;
     this.netLastRemoteHud = null;
     this.netLoadedMatchKey = '';
     this.netLastMatchRevision = -1;
     this.netGuestReady = false;
     this.netPendingAutoStart = false;
     this.clearNetAutoStartTimer();
+    this.closeLeaveOnlineConfirm();
     this.lastVsScoreKey = '';
     this.lastSpectatorOverlayKey = '';
     this.el('hud-spectator-box').classList.remove('visible');
