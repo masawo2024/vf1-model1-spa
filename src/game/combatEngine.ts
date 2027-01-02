@@ -186,6 +186,8 @@ export interface FighterState extends PoseInputState {
   pounceHitFrame60: number;
   /** True when executing V60 278[R17] high-leap pounce (vs 208[R17] short-hop pounce) */
   pounceIsHigh: boolean;
+  /** True when a pounce targets an opponent lying outside the ring deck (must clear the ring rim to OUTER_GROUND_Y!) */
+  pounceTargetOffDeck: boolean;
   /** Per-pounce gravity (0 = use VF1_GRAVITY) so high-leap pounce hits exact arcade apex & landing frame */
   pounceGravity: number;
   /** MoveFrame at which a high-leap pounce actually touched down (0 while still airborne) */
@@ -671,6 +673,7 @@ function createFighter(slot: 0 | 1, name: string, fighterId: string): FighterSta
     pounceStepZ: 0,
     pounceHitFrame60: 0,
     pounceIsHigh: false,
+    pounceTargetOffDeck: false,
     pounceGravity: 0,
     pounceLandedAtFrame: 0,
     pounceHold66F: 18,
@@ -1668,8 +1671,7 @@ export class Vf1CombatEngine {
     const isOutsideDescending =
       this.ringOutEnabled &&
       f.y > OUTER_GROUND_Y + 0.005 &&
-      (Math.abs(f.x) > this.ringDeckHalfExtent || Math.abs(f.z) > this.ringDeckHalfExtent) &&
-      (f.y < -0.005 || f.vy < -0.05);
+      (Math.abs(f.x) > this.ringDeckHalfExtent || Math.abs(f.z) > this.ringDeckHalfExtent);
     if (
       f.state !== 'knockdown' &&
       (f.y > 0 || f.vy > 0 || f.state === 'jump' || f.state === 'juggle' || isOutsideDescending)
@@ -1728,12 +1730,14 @@ export class Vf1CombatEngine {
         // (up to 24f while rising f.vy > 0) so holding ↑ slightly longer before pressing P never drops pounce!
         const maxPounceFrame = isHighPounceIntent && f.vy > 0 ? 24 : 14;
         const oppTargetableForPounce =
-          this.isOpponentDownTargetable(opp, isHighPounceIntent ? 1.45 : 0.95) && !opp.downHitTaken;
+          this.isOpponentDownTargetable(opp, isHighPounceIntent ? 1.45 : 0.95) &&
+          (!opp.downHitTaken || opp.state === 'ringout');
+        const maxJumpPounceDist = opp.state === 'ringout' ? 9.0 : 6.5;
         if (
           f.stateFrame <= maxPounceFrame &&
           pounceTriggerP &&
           oppTargetableForPounce &&
-          Math.hypot(opp.x - f.x, opp.z - f.z) < 6.5
+          Math.hypot(opp.x - f.x, opp.z - f.z) < maxJumpPounceDist
         ) {
           this.clearRecoveryEdges(sIdx);
           const highLeapY = isHighPounceIntent ? Math.max(f.y, 0.72) : 0;
@@ -1798,6 +1802,29 @@ export class Vf1CombatEngine {
         // V60 FECC8B..FECCBC: exact per-frame homing step until hitFrame659, then stop!
         if (f.moveId === 'pounce') {
           if (f.moveFrame <= f.pounceHitFrame60) {
+            if (f.pounceTargetOffDeck && opp.state === 'ringout') {
+              // Dynamically track a tumbling ringed-out opponent past the ring edge onto OUTER_GROUND_Y!
+              const remF = Math.max(1, f.pounceHitFrame60 - f.moveFrame + 1);
+              const tdx = opp.x - f.x;
+              const tdz = opp.z - f.z;
+              const td = Math.hypot(tdx, tdz);
+              const tux = td > 0.001 ? tdx / td : Math.sin(f.facingYaw);
+              const tuz = td > 0.001 ? tdz / td : Math.cos(f.facingYaw);
+              let liveTx = opp.x - tux * 0.30;
+              let liveTz = opp.z - tuz * 0.30;
+              if (
+                Math.abs(liveTx) <= this.ringDeckHalfExtent + 0.18 &&
+                Math.abs(liveTz) <= this.ringDeckHalfExtent + 0.18
+              ) {
+                const outSignX = Math.abs(opp.x) >= Math.abs(opp.z) ? Math.sign(opp.x) || Math.sign(tux) || 1 : 0;
+                const outSignZ = Math.abs(opp.z) > Math.abs(opp.x) ? Math.sign(opp.z) || Math.sign(tuz) || 1 : 0;
+                if (outSignX !== 0) liveTx = outSignX * Math.max(Math.abs(opp.x), this.ringDeckHalfExtent + 0.38);
+                if (outSignZ !== 0) liveTz = outSignZ * Math.max(Math.abs(opp.z), this.ringDeckHalfExtent + 0.38);
+              }
+              f.pounceStepX = (liveTx - f.x) / remF;
+              f.pounceStepZ = (liveTz - f.z) / remF;
+              if (td > 0.15) f.facingYaw = Math.atan2(tdx, tdz);
+            }
             f.x += f.pounceStepX;
             f.z += f.pounceStepZ;
           } else {
@@ -1836,7 +1863,14 @@ export class Vf1CombatEngine {
       // V60 0xfed6a9..0xfed7a1 / 0xff0d59: ONLY outside the solid stone edge (ringDeckHalfExtent = V60 501276)
       // does floor height drop to OUTER_GROUND_Y (-0.50m)! Landing anywhere on the stone rim (<= ringDeckHalfExtent)
       // lands solidly at y=0 (zero sinking through stone!), then triggers V60 0xFED558 rim balance-loss Ring-Out!
-      const floorY = isOutsideNow ? OUTER_GROUND_Y : 0;
+      // Exception: a pounce intentionally leaping OVER the ring rim onto a ringed-out opponent (pounceTargetOffDeck)
+      // must NOT snag early at y=0 on the rim while traveling toward OUTER_GROUND_Y (-0.50m)!
+      const pounceVaultingOffDeck =
+        f.state === 'attack' &&
+        f.moveId === 'pounce' &&
+        f.pounceTargetOffDeck &&
+        f.moveFrame <= f.pounceHitFrame60 + 4;
+      const floorY = isOutsideNow || pounceVaultingOffDeck ? OUTER_GROUND_Y : 0;
 
       if (f.y <= floorY && f.vy <= 0) {
         f.y = floorY;
@@ -2433,9 +2467,9 @@ export class Vf1CombatEngine {
         f.moveFrame <= 4 &&
         inp.up &&
         !inp.g &&
-        !opp.downHitTaken &&
+        (!opp.downHitTaken || opp.state === 'ringout') &&
         this.isOpponentDownTargetable(opp, 0.95) &&
-        Math.hypot(opp.x - f.x, opp.z - f.z) < 6.5
+        Math.hypot(opp.x - f.x, opp.z - f.z) < (opp.state === 'ringout' ? 9.0 : 6.5)
       ) {
         this.startPounceAttack(f, opp, this.upHoldFrames[sIdx] >= 3 ? 0.72 : 0);
         return;
@@ -2670,9 +2704,10 @@ export class Vf1CombatEngine {
     // 1. Check VF1 Down Attacks (追い討ち) using unified V60 bit 0xF check (0xfedc8b..0xfee1b6)
     const isHeldUpHighPounce = effInp.up && this.upHoldFrames[sIdx] >= 3;
     const oppDownOrLanding = this.isOpponentDownTargetable(opp, isHeldUpHighPounce ? 1.45 : 0.95);
-    if (oppDownOrLanding && !opp.downHitTaken) {
+    if (oppDownOrLanding && (!opp.downHitTaken || opp.state === 'ringout')) {
       const distToDown = Math.hypot(opp.x - f.x, opp.z - f.z);
-      if (effInp.pPressed && effInp.up && distToDown < 6.5) {
+      const maxPounceDist = opp.state === 'ringout' ? 9.0 : 6.5;
+      if (effInp.pPressed && effInp.up && distToDown < maxPounceDist) {
         this.startPounceAttack(f, opp, isHeldUpHighPounce ? 0.72 : 0);
         return;
       }
@@ -3579,30 +3614,62 @@ export class Vf1CombatEngine {
     const rawDist = Math.hypot(rawDx, rawDz);
     const ux = rawDist > 0.001 ? rawDx / rawDist : Math.sin(f.facingYaw);
     const uz = rawDist > 0.001 ? rawDz / rawDist : Math.cos(f.facingYaw);
-    const targetX = opp.x - ux * 0.45;
-    const targetZ = opp.z - uz * 0.45;
+    let targetX = opp.x - ux * 0.45;
+    let targetZ = opp.z - uz * 0.45;
+    // When targeting a ringed-out opponent lying (or still tumbling) outside the ring deck,
+    // NEVER let the 0.45m standoff pull the landing point back onto the ring deck!
+    const oppIsOffDeck =
+      this.ringOutEnabled &&
+      (opp.state === 'ringout' ||
+        Math.abs(opp.x) > this.ringDeckHalfExtent ||
+        Math.abs(opp.z) > this.ringDeckHalfExtent);
+    if (oppIsOffDeck) {
+      const targetStillOnDeck =
+        Math.abs(targetX) <= this.ringDeckHalfExtent + 0.18 &&
+        Math.abs(targetZ) <= this.ringDeckHalfExtent + 0.18;
+      if (targetStillOnDeck) {
+        const outSignX = Math.abs(opp.x) >= Math.abs(opp.z) ? Math.sign(opp.x) || Math.sign(ux) || 1 : 0;
+        const outSignZ = Math.abs(opp.z) > Math.abs(opp.x) ? Math.sign(opp.z) || Math.sign(uz) || 1 : 0;
+        targetX = outSignX !== 0 ? outSignX * Math.max(Math.abs(opp.x), this.ringDeckHalfExtent + 0.38) : opp.x;
+        targetZ = outSignZ !== 0 ? outSignZ * Math.max(Math.abs(opp.z), this.ringDeckHalfExtent + 0.38) : opp.z;
+      }
+    }
+    f.pounceTargetOffDeck = oppIsOffDeck;
     const dx = targetX - f.x;
     const dz = targetZ - f.z;
     const pTbl = this.getPounceTbl(f.fighterId);
     f.pounceHold66F = pTbl?.highHold66F ?? 18;
     f.pounceImpact670 = pTbl?.highImpact670 ?? 19;
+    const targetFloorY = oppIsOffDeck ? OUTER_GROUND_Y : this.getFloorYAt(targetX, targetZ);
     if (isHigh && pTbl) {
       // Exact 1:1 port of V60 fe01f9 (0x3C32675B = 9.80001 m/s^2) + fec966..feca19:
       //   eff_g = 669[R25] * 9.80001 m/s^2    (1.0 / 2.0 / 3.0 from sec[6]!)
       //   T     = 170A[R25] / 30 s            (exact 30Hz high-leap pounce flight duration @ 0xFEC966!)
-      //   vy    = 0.5 * eff_g * T + (0 - startY) / T
+      //   vy    = 0.5 * eff_g * T + (targetFloorY - startY) / T
       const V60_G = 9.80001;
       const effG = pTbl.highG669 * V60_G;
       const tFrames30 = pTbl.high170A;
       const flightTime = tFrames30 / 30;
       const flightFrames60 = tFrames30 * 2;
-      const targetFloorY = this.getFloorYAt(targetX, targetZ);
       f.y = startY;
       f.vy = 0.5 * effG * flightTime + (targetFloorY - startY) / flightTime;
       f.pounceGravity = -effG;
       f.pounceHitFrame60 = flightFrames60;
       f.pounceStepX = dx / flightFrames60;
       f.pounceStepZ = dz / flightFrames60;
+    } else if (oppIsOffDeck) {
+      // Short-hop pounce vaulting off the ring deck onto a ringed-out opponent at OUTER_GROUND_Y (-0.50m):
+      // launch a crisp real parabolic arc over the stone rim so it lands directly on the outer-ground target!
+      f.pounceIsHigh = false;
+      const hitFrame60 = Math.max(18, timing.startup60);
+      const flightTime = hitFrame60 / 60;
+      const effG = 14.5;
+      f.pounceHitFrame60 = hitFrame60;
+      f.pounceStepX = dx / hitFrame60;
+      f.pounceStepZ = dz / hitFrame60;
+      f.y = Math.max(f.y, 0.04);
+      f.vy = 0.5 * effG * flightTime + (targetFloorY - f.y) / flightTime;
+      f.pounceGravity = -effG;
     } else {
       // Grounded short-hop pounce (V60 208[R17] -> FEE054): drive vertical arc from ROM Bank 2 rY curve.
       f.pounceIsHigh = false;

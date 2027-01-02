@@ -74,19 +74,19 @@ export function createModel1ShaderMaterial(): THREE.ShaderMaterial {
             float fresnel = pow(1.0 - max(dot(n, v), 0.0), 2.5) * 0.22;
             chromeRgb = clamp(baseCol * (envCol * 0.72 + vec3(keyDiff * 0.38)) + vec3(spec + fresnel), 0.0, 0.98);
           } else {
-            // Authentic 1993 VF1 Arcade 1P Dural: deep charcoal-gunmetal liquid steel with
-            // near-black shadowed facets and crisp metallic specular highlights!
-            vec3 skyCol = vec3(0.26, 0.31, 0.39);
-            vec3 horizonCol = vec3(0.03, 0.04, 0.06);
-            vec3 groundCol = vec3(0.10, 0.11, 0.14);
+            // Authentic 1993 VF1 Arcade 1P Dural: rich dark gunmetal liquid steel with
+            // deep shadowed facets and crisp metallic specular highlights (balanced brightness).
+            vec3 skyCol = vec3(0.35, 0.42, 0.52);
+            vec3 horizonCol = vec3(0.05, 0.07, 0.10);
+            vec3 groundCol = vec3(0.16, 0.18, 0.23);
             vec3 envCol = h >= 0.0
-              ? mix(horizonCol, skyCol, pow(h, 0.95))
-              : mix(horizonCol, groundCol, pow(-h, 1.05));
+              ? mix(horizonCol, skyCol, pow(h, 0.85))
+              : mix(horizonCol, groundCol, pow(-h, 0.95));
 
-            float keyDiff = 0.03 + ndotl * 0.26 + max(dot(n, backLight), 0.0) * 0.05;
-            float spec = pow(max(dot(n, halfVec), 0.0), 36.0) * 0.52;
-            float rim = pow(1.0 - max(dot(n, v), 0.0), 3.6) * 0.08;
-            chromeRgb = clamp(baseCol * (envCol * 0.62 + vec3(keyDiff * 0.38)) + vec3(spec + rim), 0.0, 0.86);
+            float keyDiff = 0.06 + ndotl * 0.34 + max(dot(n, backLight), 0.0) * 0.07;
+            float spec = pow(max(dot(n, halfVec), 0.0), 34.0) * 0.60;
+            float rim = pow(1.0 - max(dot(n, v), 0.0), 3.4) * 0.11;
+            chromeRgb = clamp(baseCol * (envCol * 0.64 + vec3(keyDiff * 0.40)) + vec3(spec + rim), 0.0, 0.92);
           }
           if (uMode == 0) {
             chromeRgb = floor(chromeRgb * 31.0 + 0.5) / 31.0;
