@@ -68,6 +68,7 @@ import {
   DEFAULT_NET_ROOM_CODE,
   DEFAULT_NET_SERVER_URL,
   NET_INPUT_EDGE_MASK,
+  NET_PLAYER_NAME_STORAGE_KEY,
   NET_SERVER_URL_STORAGE_KEY,
   normalizeRoomCodeInput,
   normalizeServerHttpUrl,
@@ -395,6 +396,9 @@ class Vf1ViewerApp {
   private vsWinsP1 = 0;
   private vsWinsP2 = 0;
   private vsMatchCounted = false;
+  private localPlayerName = '';
+  private p1PlayerName = '';
+  private p2PlayerName = '';
   private net!: VersusNetClient;
   private netRole: NetRole = 'offline';
   private netStatus: NetStatusSnapshot = {
@@ -492,7 +496,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v185 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v186 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1156,7 +1160,10 @@ class Vf1ViewerApp {
                     <div id="hud-p1-fill" class="vf-hp-fill" style="width:100%"></div>
                   </div>
                   <div class="vf-name-row">
-                    <span id="hud-p1-name" class="vf-name">AKIRA</span>
+                    <div class="vf-name-group">
+                      <span id="hud-p1-name" class="vf-name">AKIRA</span>
+                      <span id="hud-p1-player" class="vf-player-name" style="display:none;"></span>
+                    </div>
                     <div class="vf-win-wrap">
                       <span class="vf-win-tag">WIN</span>
                       <div class="vf-pips">
@@ -1190,7 +1197,10 @@ class Vf1ViewerApp {
                     <div id="hud-p2-fill" class="vf-hp-fill" style="width:100%"></div>
                   </div>
                   <div class="vf-name-row">
-                    <span id="hud-p2-name" class="vf-name">DURAL</span>
+                    <div class="vf-name-group">
+                      <span id="hud-p2-name" class="vf-name">DURAL</span>
+                      <span id="hud-p2-player" class="vf-player-name" style="display:none;"></span>
+                    </div>
                     <div class="vf-win-wrap">
                       <span class="vf-win-tag">WIN</span>
                       <div class="vf-pips">
@@ -1355,6 +1365,10 @@ class Vf1ViewerApp {
                   <input id="vs-join-room-input" type="text" class="text-input" style="text-transform:uppercase;font-family:var(--font-mono);font-size:15px;font-weight:800;letter-spacing:0.08em;" maxlength="16" value="VF-1234" placeholder="VF-1234" />
                 </label>
                 <label class="field" style="margin:8px 0 0;">
+                  プレイヤー名（任意）
+                  <input id="vs-join-player-input" type="text" class="text-input" maxlength="16" placeholder="プレイヤー名を入力" />
+                </label>
+                <label class="field" style="margin:8px 0 0;">
                   2P FIGHTER（使用キャラ）
                   <select id="vs-join-p2-select" class="vs-select"></select>
                 </label>
@@ -1365,10 +1379,12 @@ class Vf1ViewerApp {
                 <div class="vs-setup-grid">
                   <div class="vs-setup-col p1">
                     <div class="vs-col-tag p1">1P FIGHTER <span id="vs-p1-role-note"></span></div>
+                    <input id="vs-p1-player-input" type="text" class="text-input vs-player-input" maxlength="16" placeholder="1P プレイヤー名（任意）" />
                     <select id="vs-p1-select" class="vs-select"></select>
                   </div>
                   <div class="vs-setup-col p2">
                     <div class="vs-col-tag p2">2P FIGHTER <span id="vs-p2-role-note"></span></div>
+                    <input id="vs-p2-player-input" type="text" class="text-input vs-player-input" maxlength="16" placeholder="2P プレイヤー名（任意）" />
                     <select id="vs-p2-select" class="vs-select"></select>
                   </div>
                 </div>
@@ -5380,12 +5396,22 @@ class Vf1ViewerApp {
       this.arcadeModeActive ? 1 : 0,
       this.arcadeStageIdx,
       this.spectateMode ? 1 : 0,
+      isVsSession ? this.p1PlayerName : '',
+      isVsSession ? this.p2PlayerName : '',
     ].join('|');
     if (key === this.lastHudKey) return;
     this.lastHudKey = key;
 
     this.el('hud-p1-name').textContent = snap.p1.name;
     this.el('hud-p2-name').textContent = snap.p2.name;
+    const p1PlEl = this.el('hud-p1-player');
+    const p2PlEl = this.el('hud-p2-player');
+    const p1Pl = isVsSession ? this.p1PlayerName.trim() : '';
+    const p2Pl = isVsSession ? this.p2PlayerName.trim() : '';
+    p1PlEl.textContent = p1Pl;
+    p1PlEl.style.display = p1Pl ? '' : 'none';
+    p2PlEl.textContent = p2Pl;
+    p2PlEl.style.display = p2Pl ? '' : 'none';
 
     const p1Fill = this.el('hud-p1-fill');
     p1Fill.style.width = `${p1Pct}%`;
@@ -7001,9 +7027,64 @@ class Vf1ViewerApp {
       const isOldTypo = saved.includes('vf1-versus-relay.vf1-versus-relay.workers.dev');
       this.netServerUrl = saved && !isOldTypo ? saved : DEFAULT_NET_SERVER_URL;
       if (isOldTypo) window.localStorage.setItem(NET_SERVER_URL_STORAGE_KEY, this.netServerUrl);
+      this.localPlayerName = (window.localStorage.getItem(NET_PLAYER_NAME_STORAGE_KEY) || '').trim().slice(0, 16);
     } catch {
       this.netServerUrl = DEFAULT_NET_SERVER_URL;
+      this.localPlayerName = '';
     }
+    this.p1PlayerName = this.localPlayerName;
+    const sanitizePlayerName = (raw: string): string => raw.trim().slice(0, 16);
+    const saveLocalPlayerName = (name: string) => {
+      this.localPlayerName = sanitizePlayerName(name);
+      try {
+        window.localStorage.setItem(NET_PLAYER_NAME_STORAGE_KEY, this.localPlayerName);
+      } catch {
+        // ignore
+      }
+    };
+    const p1NameInput = this.el<HTMLInputElement>('vs-p1-player-input');
+    const p2NameInput = this.el<HTMLInputElement>('vs-p2-player-input');
+    const joinNameInput = this.el<HTMLInputElement>('vs-join-player-input');
+    p1NameInput.value = this.localPlayerName;
+    joinNameInput.value = this.localPlayerName;
+
+    p1NameInput.addEventListener('input', () => {
+      const nm = sanitizePlayerName(p1NameInput.value);
+      this.p1PlayerName = nm;
+      if (this.netRole === 'host' || this.vsSetupMode === 'host') {
+        saveLocalPlayerName(nm);
+        joinNameInput.value = nm;
+        this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(false) });
+      }
+      this.lastHudKey = '';
+    });
+    p2NameInput.addEventListener('input', () => {
+      const nm = sanitizePlayerName(p2NameInput.value);
+      this.p2PlayerName = nm;
+      if (this.netRole === 'guest' || this.vsSetupMode === 'guest') {
+        saveLocalPlayerName(nm);
+        joinNameInput.value = nm;
+        this.net.sendCtrl({
+          kind: 'guest_pick',
+          p2Id: this.p2FighterId,
+          ready: this.netGuestReady,
+          p2PlayerName: nm,
+        });
+      }
+      this.lastHudKey = '';
+    });
+    joinNameInput.addEventListener('input', () => {
+      const nm = sanitizePlayerName(joinNameInput.value);
+      saveLocalPlayerName(nm);
+      if (this.vsSetupMode === 'host_create') {
+        this.p1PlayerName = nm;
+        p1NameInput.value = nm;
+      } else {
+        this.p2PlayerName = nm;
+        p2NameInput.value = nm;
+      }
+      this.lastHudKey = '';
+    });
     const params = new URLSearchParams(window.location.search);
     const paramRelay = params.get('relay') || params.get('server') || '';
     const paramRoom = params.get('room') || '';
@@ -7037,6 +7118,9 @@ class Vf1ViewerApp {
       const code =
         normalizeRoomCodeInput(this.el<HTMLInputElement>('vs-join-room-input').value) ||
         DEFAULT_NET_ROOM_CODE;
+      const nm = sanitizePlayerName(joinNameInput.value);
+      saveLocalPlayerName(nm);
+      this.p2PlayerName = nm;
       roomInput.value = code;
       this.el<HTMLInputElement>('vs-join-room-input').value = code;
       this.el('vs-join-error').textContent = '';
@@ -7046,6 +7130,9 @@ class Vf1ViewerApp {
       const code =
         normalizeRoomCodeInput(this.el<HTMLInputElement>('vs-join-room-input').value) ||
         DEFAULT_NET_ROOM_CODE;
+      const nm = sanitizePlayerName(joinNameInput.value);
+      saveLocalPlayerName(nm);
+      this.p1PlayerName = nm;
       roomInput.value = code;
       this.el<HTMLInputElement>('vs-join-room-input').value = code;
       this.el('vs-join-error').textContent = '';
@@ -7060,7 +7147,12 @@ class Vf1ViewerApp {
         if (st.role === 'guest' && st.connected && st.peerId === 'guest' && !this.netGuestAcceptedSfxPlayed) {
           this.netGuestAcceptedSfxPlayed = true;
           this.netGuestReady = true;
-          this.net.sendCtrl({ kind: 'guest_pick', p2Id: this.p2FighterId, ready: true });
+          this.net.sendCtrl({
+            kind: 'guest_pick',
+            p2Id: this.p2FighterId,
+            ready: true,
+            p2PlayerName: this.p2PlayerName,
+          });
           void this.audio.unlock().then(() => {
             this.playCombatSfx({ kind: 'coin' });
           });
@@ -7154,6 +7246,8 @@ class Vf1ViewerApp {
           this.netGuestEdgeAccum = 0;
           this.netGuestReady = false;
           this.netGuestJoinedSfxPlayed = false;
+          this.p2PlayerName = '';
+          this.lastHudKey = '';
           const roomCode = this.netStatus.roomCode || DEFAULT_NET_ROOM_CODE;
           if (this.netRole === 'host') {
             this.hideArenaForOnlineLobby();
@@ -7320,7 +7414,12 @@ class Vf1ViewerApp {
       if (this.netRole === 'host') {
         this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(false) });
       } else if (this.netRole === 'guest') {
-        this.net.sendCtrl({ kind: 'guest_pick', p2Id: this.p2FighterId, ready: this.netGuestReady });
+        this.net.sendCtrl({
+        kind: 'guest_pick',
+        p2Id: this.p2FighterId,
+        ready: this.netGuestReady,
+        p2PlayerName: this.p2PlayerName,
+      });
       }
     });
     this.el<HTMLSelectElement>('vs-stage-select').addEventListener('change', (e) => {
@@ -7335,7 +7434,12 @@ class Vf1ViewerApp {
     this.el('btn-vs-guest-ready').addEventListener('click', () => {
       if (this.netRole !== 'guest') return;
       this.netGuestReady = !this.netGuestReady;
-      this.net.sendCtrl({ kind: 'guest_pick', p2Id: this.p2FighterId, ready: this.netGuestReady });
+      this.net.sendCtrl({
+        kind: 'guest_pick',
+        p2Id: this.p2FighterId,
+        ready: this.netGuestReady,
+        p2PlayerName: this.p2PlayerName,
+      });
       this.syncVersusSetupUi();
     });
 
@@ -7355,6 +7459,8 @@ class Vf1ViewerApp {
     return {
       p1Id: this.p1FighterId,
       p2Id: this.p2FighterId,
+      p1PlayerName: this.p1PlayerName,
+      p2PlayerName: this.p2PlayerName,
       stageRingId: this.stageRingId,
       ringSize: this.ringSizeMode,
       roundsToWin: this.roundsToWin,
@@ -7381,6 +7487,10 @@ class Vf1ViewerApp {
     if (msg.kind === 'guest_pick' && this.netRole === 'host') {
       this.p2FighterId = msg.p2Id;
       this.netGuestReady = msg.ready;
+      if (typeof msg.p2PlayerName === 'string') {
+        this.p2PlayerName = msg.p2PlayerName.trim().slice(0, 16);
+        this.lastHudKey = '';
+      }
       this.el<HTMLSelectElement>('play-p2-select').value = this.p2FighterId;
       this.el<HTMLSelectElement>('p2-fighter-select').value = this.p2FighterId;
       this.el<HTMLSelectElement>('vs-p2-select').value = this.p2FighterId;
@@ -7400,6 +7510,15 @@ class Vf1ViewerApp {
   private applyRemoteMatchConfig(cfg: NetMatchConfig): void {
     this.p1FighterId = cfg.p1Id;
     this.p2FighterId = cfg.p2Id;
+    if (typeof cfg.p1PlayerName === 'string') {
+      this.p1PlayerName = cfg.p1PlayerName.trim().slice(0, 16);
+    }
+    if (typeof cfg.p2PlayerName === 'string' && this.netRole !== 'guest') {
+      this.p2PlayerName = cfg.p2PlayerName.trim().slice(0, 16);
+    } else if (typeof cfg.p2PlayerName === 'string' && cfg.p2PlayerName.trim()) {
+      this.p2PlayerName = cfg.p2PlayerName.trim().slice(0, 16);
+    }
+    this.lastHudKey = '';
     this.stageRingId = cfg.stageRingId;
     this.ringSizeMode = (cfg.ringSize as RingSizeMode) || '12';
     this.roundsToWin = cfg.roundsToWin || 2;
@@ -7503,6 +7622,9 @@ class Vf1ViewerApp {
     this.vsMatchCounted = false;
     this.netGuestReady = false;
     this.netGuestJoinedSfxPlayed = false;
+    this.p1PlayerName = this.localPlayerName;
+    this.p2PlayerName = '';
+    this.lastHudKey = '';
     this.netGuestInputMask = 0;
     this.netGuestEdgeAccum = 0;
     this.el('net-error-msg').textContent = '';
@@ -7529,6 +7651,8 @@ class Vf1ViewerApp {
     this.netLoadedMatchKey = '';
     this.netGuestReady = false;
     this.netGuestAcceptedSfxPlayed = false;
+    this.p2PlayerName = this.localPlayerName;
+    this.lastHudKey = '';
     this.el('net-error-msg').textContent = '';
     this.hideArenaForOnlineLobby();
     void this.net.connect({ serverUrl: srv, roomCode, role: 'guest' });
@@ -7737,6 +7861,9 @@ class Vf1ViewerApp {
     const pickArea = this.el('vs-fighter-pick-area');
     const p1Sel = this.el<HTMLSelectElement>('vs-p1-select');
     const p2Sel = this.el<HTMLSelectElement>('vs-p2-select');
+    const p1NameEl = this.el<HTMLInputElement>('vs-p1-player-input');
+    const p2NameEl = this.el<HTMLInputElement>('vs-p2-player-input');
+    const joinNameEl = this.el<HTMLInputElement>('vs-join-player-input');
     const stageSel = this.el<HTMLSelectElement>('vs-stage-select');
     const p1Note = this.el('vs-p1-role-note');
     const p2Note = this.el('vs-p2-role-note');
@@ -7747,6 +7874,10 @@ class Vf1ViewerApp {
     const leaveBtn = this.el<HTMLButtonElement>('btn-vs-setup-leave');
     const hintEl = this.el('vs-setup-hint');
 
+    if (document.activeElement !== p1NameEl) p1NameEl.value = this.p1PlayerName;
+    if (document.activeElement !== p2NameEl) p2NameEl.value = this.p2PlayerName;
+    if (document.activeElement !== joinNameEl) joinNameEl.value = this.localPlayerName;
+
     this.el('vs-setup-score-text').textContent = `${this.vsWinsP1} - ${this.vsWinsP2}`;
     joinForm.style.display = mode === 'join' || mode === 'host_create' ? 'block' : 'none';
     if (joinP2Field) joinP2Field.style.display = mode === 'join' ? '' : 'none';
@@ -7756,7 +7887,7 @@ class Vf1ViewerApp {
 
     if (mode === 'join') {
       titleEl.textContent = '🎮 対戦参加メニュー (2P)';
-      subEl.textContent = 'ルーム番号と 2P キャラを選んで「対戦参加 (2P)」を押すと対戦が始まります';
+      subEl.textContent = 'ルーム番号・プレイヤー名・2P キャラを選んで「対戦参加 (2P)」を押すと対戦が始まります';
       roomBar.style.display = 'none';
       startBtn.style.display = 'none';
       readyBtn.style.display = 'none';
@@ -7780,6 +7911,8 @@ class Vf1ViewerApp {
       roomBar.style.display = 'none';
       p1Sel.disabled = false;
       p2Sel.disabled = false;
+      p1NameEl.disabled = false;
+      p2NameEl.disabled = false;
       stageSel.disabled = false;
       p1Note.textContent = '(1P操作)';
       p2Note.textContent = '(2P操作)';
@@ -7803,6 +7936,8 @@ class Vf1ViewerApp {
       peerBadge.classList.toggle('ok', this.netStatus.hasGuest);
       p1Sel.disabled = false;
       p2Sel.disabled = false;
+      p1NameEl.disabled = false;
+      p2NameEl.disabled = true;
       stageSel.disabled = false;
       p1Note.textContent = '(あなた · HOST)';
       p2Note.textContent = this.netStatus.hasGuest ? '(参加済み)' : '(待機中)';
@@ -7829,6 +7964,8 @@ class Vf1ViewerApp {
       peerBadge.classList.toggle('ok', this.netStatus.connected);
       p1Sel.disabled = true;
       p2Sel.disabled = false;
+      p1NameEl.disabled = true;
+      p2NameEl.disabled = false;
       stageSel.disabled = true;
       p1Note.textContent = '(HOST選択)';
       p2Note.textContent = '(あなた · 2P)';

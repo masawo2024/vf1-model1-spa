@@ -23,6 +23,7 @@ export type NetRole = 'offline' | 'host' | 'guest' | 'spectator';
 export type NetTransportKind = 'connecting' | 'p2p_lan' | 'p2p' | 'turn' | 'ws_relay';
 
 export const NET_SERVER_URL_STORAGE_KEY = 'vf1_net_server_url_v1';
+export const NET_PLAYER_NAME_STORAGE_KEY = 'vf1_player_name_v1';
 export const DEFAULT_NET_SERVER_URL = 'https://vf1-versus-relay.musicawa.workers.dev';
 export const DEFAULT_NET_ROOM_CODE = 'VF-1234';
 
@@ -249,6 +250,8 @@ export interface NetFramePacket {
 export interface NetMatchConfig {
   p1Id: string;
   p2Id: string;
+  p1PlayerName?: string;
+  p2PlayerName?: string;
   stageRingId: string;
   ringSize: string;
   roundsToWin: number;
@@ -261,7 +264,7 @@ export interface NetMatchConfig {
 export type NetCtrlMessage =
   | { kind: 'match_config'; config: NetMatchConfig }
   | { kind: 'sfx'; events: CombatSfxEvent[] }
-  | { kind: 'guest_pick'; p2Id: string; ready: boolean }
+  | { kind: 'guest_pick'; p2Id: string; ready: boolean; p2PlayerName?: string }
   | { kind: 'rematch_req' }
   | { kind: 'pause_state'; paused: boolean };
 
