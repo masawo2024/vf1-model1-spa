@@ -530,7 +530,7 @@ class Vf1ViewerApp {
             <div>
               <h1>VF1 / SEGA MODEL 1</h1>
               <div class="sub">M3: Playable 1v1 + Real ROM Engine</div>
-              <div class="sidebar-build-ts" id="sidebar-build-ts">v188 · ${__VF1_BUILD_TIME__}</div>
+              <div class="sidebar-build-ts" id="sidebar-build-ts">v189 · ${__VF1_BUILD_TIME__}</div>
             </div>
             <span class="badge" id="rom-badge">NO ROM</span>
           </div>
@@ -1250,6 +1250,8 @@ class Vf1ViewerApp {
                     <span id="hud-p2-move" class="vf-move-tag"></span>
                     <span id="hud-p2-callout" class="vf-callout"></span>
                   </div>
+                  <!-- Online Top-Right Translucent Spectator Badge ("観戦中" / Spectator Name List) directly below 2P move HUD! -->
+                  <div id="hud-spectator-box" class="vf-spectator-box" aria-live="polite"></div>
                 </div>
               </div>
 
@@ -1282,8 +1284,6 @@ class Vf1ViewerApp {
                   <span id="hud-vs-p2-streak" class="vf-vs-streak p2" style="display:none;"></span>
                 </div>
               </div>
-              <!-- Online Bottom-Right Spectator Badge ("観戦中" for watchers / Spectator Name List for active players!) -->
-              <div id="hud-spectator-box" class="vf-spectator-box" aria-live="polite"></div>
               <!-- 1993 VF1 Opening Attract Demo & Runtime ROM Title Logo / Ranking / ROM Logos Overlay -->
               <div id="attract-overlay" class="attract-overlay">
                 <div id="attract-title-box" class="attract-title-box">
@@ -1837,10 +1837,17 @@ class Vf1ViewerApp {
       const now = performance.now();
       if (now - lastMatchEndActionAt < 300) return;
       lastMatchEndActionAt = now;
-      if (this.netRole === 'offline' || this.netRole === 'host') return;
-      if (this.getMyActivePlayerSlot() === 0 || this.netQueueList.length === 0) return;
+      if (this.netRole === 'offline') return;
+      const mySlot = this.getMyActivePlayerSlot();
+      if (mySlot === 0 || this.netQueueList.length === 0) return;
       this.el('hud-match-end-actions').classList.remove('visible');
       this.matchEndWasVisible = false;
+      if (this.netRole === 'host') {
+        if (this.hostWaitQueue.length > 0) {
+          this.rotateHostSlotToNextInQueue(mySlot, 'host', true);
+        }
+        return;
+      }
       this.net.sendCtrl({ kind: 'yield_to_queue' });
     };
     const triggerHudExitDemo = () => {
@@ -5416,13 +5423,6 @@ class Vf1ViewerApp {
     // Always keep top-level REMATCH / キャラ変更 / 対戦待ち観戦 / 終了してデモへ overlay synchronized outside the HUD cache key!
     const isVsSession = this.isVersusSessionActive();
     const myOnlineSlot = this.getMyActivePlayerSlot();
-    const hostLoserAutoRotating =
-      this.netRole === 'host' &&
-      myOnlineSlot !== 0 &&
-      this.hostWaitQueue.length > 0 &&
-      snap.phase === 'match_end' &&
-      ((myOnlineSlot === 1 && snap.p1.wins < snap.p2.wins) ||
-        (myOnlineSlot === 2 && snap.p2.wins < snap.p1.wins));
     const pendingTurnActive = !!(this.netRole === 'host' ? this.hostPendingTurnPeerId : this.netPendingTurnPeerId);
     const showEndChoices =
       snap.phase === 'match_end' &&
@@ -5431,7 +5431,6 @@ class Vf1ViewerApp {
       !this.spectateMode &&
       !this.turnModalOpen &&
       !pendingTurnActive &&
-      !hostLoserAutoRotating &&
       (this.netRole === 'offline' || myOnlineSlot !== 0) &&
       !this.attractDemo.active &&
       !this.charSelectActive;
@@ -5510,7 +5509,6 @@ class Vf1ViewerApp {
     if (showEndChoices) {
       const showYieldBtn =
         this.netRole !== 'offline' &&
-        this.netRole !== 'host' &&
         myOnlineSlot !== 0 &&
         this.netQueueList.length > 0;
       const showCharRematchBtn = !this.arcadeModeActive;
@@ -7357,9 +7355,22 @@ class Vf1ViewerApp {
     this.netPendingTurnPeerId = this.hostPendingTurnPeerId;
     this.netPendingTurnSlot = this.hostPendingTurnSlot;
     this.net.setActivePlayerPeerIds(this.activeP1PeerId, this.activeP2PeerId);
+    this.syncSpectatorRenderRate();
     this.lastHudKey = '';
     this.lastVsScoreKey = '';
     this.lastSpectatorOverlayKey = '';
+  }
+
+  /**
+   * Throttle ONLY WebGL rendering to 30FPS whenever THIS device is spectating (including Host when spectating!)
+   * so Host's 60Hz sim + 60Hz broadcast gives both active remote players rock-solid 60FPS!
+   */
+  private syncSpectatorRenderRate(): void {
+    const isOnlineWatching =
+      this.netRole !== 'offline' &&
+      !this.onlineLobbyHidden &&
+      this.getMyActivePlayerSlot() === 0;
+    this.viewer.setSpectatorRenderHalfRate(isOnlineWatching);
   }
 
   private clearHostAutoRotateTimer(): void {
@@ -7380,23 +7391,6 @@ class Vf1ViewerApp {
       this.incrementHostPairWin(winnerPeerId, loserPeerId);
     }
     this.net.sendCtrl({ kind: 'match_config', config: this.buildHostMatchConfig(true) });
-
-    // Rule: Room creator (Host player) automatically joins the tail of the waiting queue & spectates when losing if anyone is waiting!
-    if (loserPeerId === 'host' && this.hostWaitQueue.length > 0) {
-      this.clearHostAutoRotateTimer();
-      this.hostAutoRotateTimer = window.setTimeout(() => {
-        this.hostAutoRotateTimer = null;
-        if (
-          this.netRole === 'host' &&
-          this.combat.phase === 'match_end' &&
-          this.hostWaitQueue.length > 0 &&
-          ((loserSlot === 1 && this.activeP1PeerId === 'host') ||
-            (loserSlot === 2 && this.activeP2PeerId === 'host'))
-        ) {
-          this.rotateHostSlotToNextInQueue(loserSlot, 'host', true);
-        }
-      }, 2400);
-    }
   }
 
   private rotateHostSlotToNextInQueue(
@@ -8499,6 +8493,7 @@ class Vf1ViewerApp {
       this.input.setEnabled(mySlot !== 0);
     }
     this.renderOnlineSpectatorOverlay();
+    this.syncSpectatorRenderRate();
     void this.audio.unlock().then((ok) => {
       if (ok) this.startPlayBgmIfReady();
       this.updateAudioPillUi();
@@ -8631,6 +8626,7 @@ class Vf1ViewerApp {
   /** Hide 3D arena, HUD, virtual pad, and attract demo cleanly while inside online lobby / waiting states */
   private hideArenaForOnlineLobby(): void {
     this.onlineLobbyHidden = true;
+    this.syncSpectatorRenderRate();
     if (this.isPaused) {
       this.isPaused = false;
       this.viewer.setPlayPaused(false);
@@ -8679,6 +8675,7 @@ class Vf1ViewerApp {
   /** Reveal 3D play screen right when an online match / spectate stream actually begins */
   private showArenaForOnlineMatch(): void {
     this.onlineLobbyHidden = false;
+    this.syncSpectatorRenderRate();
     this.hideSpectatorWaitOverlay();
     this.el('viewport-wrap').classList.remove('online-lobby-mode');
     // Reset camera yaw/dist/FOV/viewOffset & refresh WebGL viewport on next paint (fixes intermittent white screen & camera clip!)
@@ -9133,6 +9130,7 @@ class Vf1ViewerApp {
     this.lastVsScoreKey = '';
     this.lastSpectatorOverlayKey = '';
     this.el('hud-spectator-box').classList.remove('visible');
+    this.syncSpectatorRenderRate();
     void this.syncWakeLock();
     this.updateNetStatusUi();
     this.updateVersusModeBadge();

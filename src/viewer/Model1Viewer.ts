@@ -166,6 +166,8 @@ export class Model1Viewer {
   private simAccumSec = 0;
   private combatStepCallback: (() => PlayCameraFrame | null) | null = null;
   private latestPlayFrame: PlayCameraFrame | null = null;
+  private spectatorRenderHalfRate = false;
+  private spectatorRenderParity = 0;
   private camCurrentPos = new THREE.Vector3(0.25, 1.55, 4.55);
   private camCurrentLook = new THREE.Vector3(0, 0.92, 0);
   private camDesiredPos = new THREE.Vector3(0.25, 1.55, 4.55);
@@ -482,6 +484,15 @@ export class Model1Viewer {
 
   public getPlayCameraYaw(): number {
     return this.camCurrentYaw;
+  }
+
+  /**
+   * Throttle ONLY WebGL pose/render to 30FPS while spectating (keeping the 60Hz combat simulation
+   * and 60Hz network broadcast to active players running at full 60Hz!).
+   */
+  public setSpectatorRenderHalfRate(enabled: boolean): void {
+    this.spectatorRenderHalfRate = enabled;
+    if (!enabled) this.spectatorRenderParity = 0;
   }
 
   public getRigs(): { p1: FighterRig | null; p2: FighterRig | null } {
@@ -1116,6 +1127,16 @@ export class Model1Viewer {
           }
         }
 
+        // Spectator 30FPS render throttle: runs AFTER the 60Hz sim/net loop so Host keeps broadcasting 60Hz
+        // to both active remote players while cutting its own GPU/JS render overhead in half!
+        if (this.spectatorRenderHalfRate && !this.playPaused) {
+          this.spectatorRenderParity = (this.spectatorRenderParity + 1) & 1;
+          if (this.spectatorRenderParity === 1) {
+            this.fpsAccum += dtMs;
+            return;
+          }
+        }
+
         if (this.playPaused) {
           // Frozen 3D gameplay scene with full interactive OrbitControls (drag orbit, wheel/pinch zoom, right-drag/2-finger pan)
           this.controls.update();
@@ -1322,7 +1343,12 @@ export class Model1Viewer {
         this.fpsAccum = 0;
 
         // Automatic Dynamic DPR Scaler for low-spec tablets in 'low' / 'ultra' 60FPS modes!
-        if (this.sceneMode === 'play' && this.options.fpsCap === 0 && this.isLowGpuPreset()) {
+        if (
+          this.sceneMode === 'play' &&
+          this.options.fpsCap === 0 &&
+          !this.spectatorRenderHalfRate &&
+          this.isLowGpuPreset()
+        ) {
           const minDpr = this.options.qualityPreset === 'ultra' ? 0.55 : 0.72;
           const maxDpr = Math.min(window.devicePixelRatio || 1, this.dynamicDprCeiling);
           const curDpr = this.renderer.getPixelRatio();

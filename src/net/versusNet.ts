@@ -1073,12 +1073,14 @@ export class VersusNetClient {
         if (((seq + mySlot) & 1) !== 0) continue;
       }
       if (link.rtDc && link.rtDc.readyState === 'open') {
-        const maxBuf = isSpec ? 8192 : 16384;
+        const maxBuf = isSpec ? 8192 : 32768;
         if (link.rtDc.bufferedAmount > maxBuf) continue;
         dcTargets.push(link);
       } else if (link.useWsFallback) {
-        // WS fallback: 30Hz for Active Players, 15Hz for Spectators (protects Host main thread & Free Plan quota!)
-        if (isSpec ? (seq & 3) === 0 : (seq & 1) === 0) {
+        // WS fallback: full 60Hz for Active Players (unless WS buffer congested), 15Hz for Spectators!
+        if (isSpec) {
+          if ((seq & 3) === 0) wsTargets.push(link);
+        } else if (!this.ws || this.ws.bufferedAmount < 32768 || (seq & 1) === 0) {
           wsTargets.push(link);
         }
       }
